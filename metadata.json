@@ -1,0 +1,6 @@
+{
+  "name": "PR SRY",
+  "description": "PR SRY : navigateur restreint exclusivement à PR.SOCIAL et Instagram avec double connexion obligatoire, bulle flottante Liquid Glass et cycles de 50 tâches (pause de 15 minutes).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

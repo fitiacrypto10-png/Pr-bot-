@@ -1,0 +1,832 @@
+package com.example.ui.screens
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.data.ScriptEntity
+import com.example.domain.ScriptTarget
+import com.example.ui.theme.BlockedRose
+import com.example.ui.theme.BlockedRoseContainer
+import com.example.ui.theme.EmeraldContainer
+import com.example.ui.theme.EmeraldOnPrimary
+import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.EmeraldText
+import com.example.ui.theme.InstagramContainer
+import com.example.ui.theme.InstagramMagenta
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ObsidianBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.PrSocialBlue
+import com.example.ui.theme.PrSocialBlueContainer
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.WarnAmber
+import com.example.ui.theme.WarnAmberContainer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun ScriptsScreen(
+    scripts: List<ScriptEntity>,
+    onCreateNew: (prefillCode: String) -> Unit,
+    onEdit: (ScriptEntity) -> Unit,
+    onRun: (ScriptEntity) -> Unit,
+    onToggleEnabled: (ScriptEntity) -> Unit,
+    onDuplicate: (ScriptEntity) -> Unit,
+    onDelete: (ScriptEntity) -> Unit,
+    onShowMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    var pendingDeleteScript by remember { mutableStateOf<ScriptEntity?>(null) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val content = readTextFromUri(context, uri)
+            if (content != null) {
+                onCreateNew(content)
+            } else {
+                onShowMessage("Impossible de lire le fichier sélectionné")
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg),
+    ) {
+        // Header
+        Surface(
+            color = ObsidianSurface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.scripts_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = TextPrimary,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.scripts_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = { onCreateNew("") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("new_script_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldPrimary,
+                            contentColor = EmeraldOnPrimary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.scripts_new),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            filePicker.launch(arrayOf("text/*", "application/javascript", "application/json"))
+                        },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("import_script_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ObsidianBorder),
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FileOpen,
+                            contentDescription = null,
+                            tint = TextPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.scripts_import_file),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (scripts.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(EmeraldContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Code,
+                            contentDescription = null,
+                            tint = EmeraldPrimary,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = stringResource(R.string.scripts_empty_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.scripts_empty_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(scripts, key = { it.id }) { script ->
+                    ScriptCard(
+                        script = script,
+                        onRun = { onRun(script) },
+                        onEdit = { onEdit(script) },
+                        onToggleEnabled = { onToggleEnabled(script) },
+                        onDuplicate = { onDuplicate(script) },
+                        onDelete = { pendingDeleteScript = script },
+                    )
+                }
+                item { Spacer(Modifier.height(12.dp)) }
+            }
+        }
+    }
+
+    pendingDeleteScript?.let { script ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteScript = null },
+            containerColor = ObsidianSurfaceElevated,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            title = { Text(stringResource(R.string.delete_dialog_title)) },
+            text = { Text(stringResource(R.string.delete_dialog_body, script.name)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDelete(script)
+                        pendingDeleteScript = null
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_delete),
+                        color = BlockedRose,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteScript = null }) {
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        color = TextSecondary,
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ScriptCard(
+    script: ScriptEntity,
+    onRun: () -> Unit,
+    onEdit: () -> Unit,
+    onToggleEnabled: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val target = ScriptTarget.fromKey(script.targetSite)
+    val (targetBg, targetFg) = when (target) {
+        ScriptTarget.PR_SOCIAL -> PrSocialBlueContainer to PrSocialBlue
+        ScriptTarget.INSTAGRAM -> InstagramContainer to InstagramMagenta
+        ScriptTarget.BOTH -> EmeraldContainer to EmeraldText
+    }
+    val formatter = remember { SimpleDateFormat("HH:mm", Locale.FRANCE) }
+
+    Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, if (script.isEnabled) ObsidianBorder else ObsidianBg),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = script.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SmallPill(text = target.displayLabel, bg = targetBg, fg = targetFg)
+                        if (script.runOnPageLoad) {
+                            SmallPill(text = "DÉMAR.", bg = WarnAmberContainer, fg = WarnAmber)
+                        }
+                        if (script.delayMs > 0) {
+                            SmallPill(
+                                text = "${script.delayMs}ms",
+                                bg = ObsidianSurfaceElevated,
+                                fg = TextSecondary,
+                            )
+                        }
+                        script.lastStatus?.let { status ->
+                            val isOk = status == "OK"
+                            SmallPill(
+                                text = if (script.lastRunAt != null) {
+                                    "$status ${formatter.format(Date(script.lastRunAt))}"
+                                } else status,
+                                bg = if (isOk) EmeraldContainer else BlockedRoseContainer,
+                                fg = if (isOk) EmeraldText else BlockedRose,
+                            )
+                        }
+                    }
+                }
+                Switch(
+                    checked = script.isEnabled,
+                    onCheckedChange = { onToggleEnabled() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = EmeraldOnPrimary,
+                        checkedTrackColor = EmeraldPrimary,
+                        uncheckedThumbColor = TextTertiary,
+                        uncheckedTrackColor = ObsidianSurfaceElevated,
+                    ),
+                    modifier = Modifier.testTag("toggle_script_${script.id}"),
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Monospace Code Preview
+            Surface(
+                color = ObsidianBg,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, ObsidianBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onEdit),
+            ) {
+                Text(
+                    text = script.code.lines().take(3).joinToString("\n").ifBlank { "// Code vide" },
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = TextSecondary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(10.dp),
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Button(
+                    onClick = onRun,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EmeraldPrimary,
+                        contentColor = EmeraldOnPrimary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("run_script_${script.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Exécuter",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.testTag("edit_script_${script.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "Modifier",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onDuplicate,
+                        modifier = Modifier.testTag("duplicate_script_${script.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = stringResource(R.string.script_duplicate),
+                            tint = TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("delete_script_${script.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = stringResource(R.string.script_delete),
+                            tint = BlockedRose,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallPill(text: String, bg: Color, fg: Color) {
+    Surface(
+        color = bg,
+        shape = CircleShape,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = fg,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+}
+
+@Composable
+fun ScriptEditorModal(
+    initialScript: ScriptEntity,
+    onSave: (ScriptEntity, runAfterSave: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    onShowMessage: (String) -> Unit,
+) {
+    BackHandler(onBack = onDismiss)
+
+    val context = LocalContext.current
+    var name by remember(initialScript) { mutableStateOf(initialScript.name) }
+    var target by remember(initialScript) { mutableStateOf(ScriptTarget.fromKey(initialScript.targetSite)) }
+    var code by remember(initialScript) { mutableStateOf(initialScript.code) }
+    var delayText by remember(initialScript) { mutableStateOf(initialScript.delayMs.toString()) }
+    var runOnLoad by remember(initialScript) { mutableStateOf(initialScript.runOnPageLoad) }
+    var isEnabled by remember(initialScript) { mutableStateOf(initialScript.isEnabled) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            readTextFromUri(context, uri)?.let { content ->
+                code = content
+                onShowMessage("Fichier importé")
+            }
+        }
+    }
+
+    val isEditingExisting = initialScript.id != 0L
+    val canSave = name.isNotBlank() && code.isNotBlank()
+
+    fun buildEntity(): ScriptEntity = initialScript.copy(
+        name = name.trim(),
+        targetSite = target.storageKey,
+        code = code,
+        isEnabled = isEnabled,
+        runOnPageLoad = runOnLoad,
+        delayMs = delayText.toLongOrNull()?.coerceIn(0L, 30_000L) ?: 0L,
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
+    ) {
+        // Editor Header
+        Surface(
+            color = ObsidianSurface,
+            border = BorderStroke(1.dp, ObsidianBorder),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("editor_close_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = stringResource(R.string.action_close),
+                        tint = TextPrimary,
+                    )
+                }
+                Text(
+                    text = stringResource(
+                        if (isEditingExisting) R.string.script_editor_edit_title
+                        else R.string.script_editor_new_title
+                    ),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                        if (!clipText.isNullOrBlank()) {
+                            code = clipText
+                            onShowMessage("Code collé depuis le presse-papiers")
+                        } else {
+                            onShowMessage("Presse-papiers vide")
+                        }
+                    },
+                    modifier = Modifier.testTag("editor_paste_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentPaste,
+                        contentDescription = stringResource(R.string.scripts_paste_clipboard),
+                        tint = EmeraldPrimary,
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        filePicker.launch(arrayOf("text/*", "application/javascript"))
+                    },
+                    modifier = Modifier.testTag("editor_import_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.FileOpen,
+                        contentDescription = stringResource(R.string.scripts_import_file),
+                        tint = TextSecondary,
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(stringResource(R.string.script_field_name)) },
+                placeholder = { Text(stringResource(R.string.script_field_name_hint)) },
+                singleLine = true,
+                colors = editorFieldColors(),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor_name_input"),
+            )
+
+            // Target Site Selector
+            Column {
+                Text(
+                    text = stringResource(R.string.script_field_target),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ScriptTarget.entries.forEach { option ->
+                        val selected = target == option
+                        val accent = when (option) {
+                            ScriptTarget.PR_SOCIAL -> PrSocialBlue
+                            ScriptTarget.INSTAGRAM -> InstagramMagenta
+                            ScriptTarget.BOTH -> EmeraldPrimary
+                        }
+                        Surface(
+                            color = if (selected) accent.copy(alpha = 0.2f) else ObsidianSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (selected) accent else ObsidianBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { target = option }
+                                .testTag("target_${option.storageKey.lowercase()}"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = option.displayLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) accent else TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Code Input
+            OutlinedTextField(
+                value = code,
+                onValueChange = { code = it },
+                label = { Text(stringResource(R.string.script_field_code)) },
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.script_field_code_hint),
+                        fontFamily = JetBrainsMonoFontFamily,
+                    )
+                },
+                textStyle = TextStyle(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = TextPrimary,
+                ),
+                minLines = 10,
+                maxLines = 20,
+                colors = editorFieldColors(),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor_code_input"),
+            )
+
+            OutlinedTextField(
+                value = delayText,
+                onValueChange = { delayText = it.filter { ch -> ch.isDigit() }.take(5) },
+                label = { Text(stringResource(R.string.script_field_delay)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                colors = editorFieldColors(),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Surface(
+                color = ObsidianSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, ObsidianBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.script_autorun_label),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = runOnLoad,
+                            onCheckedChange = { runOnLoad = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = EmeraldOnPrimary,
+                                checkedTrackColor = EmeraldPrimary,
+                            ),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.script_enabled_label),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = isEnabled,
+                            onCheckedChange = { isEnabled = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = EmeraldOnPrimary,
+                                checkedTrackColor = EmeraldPrimary,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom Actions
+        Surface(
+            color = ObsidianSurface,
+            border = BorderStroke(1.dp, ObsidianBorder),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { if (canSave) onSave(buildEntity(), false) },
+                    enabled = canSave,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("editor_save_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Save,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.script_save))
+                }
+                Button(
+                    onClick = { if (canSave) onSave(buildEntity(), true) },
+                    enabled = canSave,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EmeraldPrimary,
+                        contentColor = EmeraldOnPrimary,
+                        disabledContainerColor = ObsidianSurfaceElevated,
+                        disabledContentColor = TextTertiary,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("editor_save_run_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.script_run_now))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun editorFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = EmeraldPrimary,
+    unfocusedBorderColor = ObsidianBorder,
+    focusedLabelColor = EmeraldText,
+    unfocusedLabelColor = TextSecondary,
+    cursorColor = EmeraldPrimary,
+    focusedTextColor = TextPrimary,
+    unfocusedTextColor = TextPrimary,
+    focusedContainerColor = ObsidianSurface,
+    unfocusedContainerColor = ObsidianSurface,
+)
+
+private fun readTextFromUri(context: Context, uri: Uri): String? {
+    return try {
+        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+    } catch (_: Exception) {
+        null
+    }
+}

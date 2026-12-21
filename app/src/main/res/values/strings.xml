@@ -1,0 +1,99 @@
+<resources>
+    <string name="app_name">PR SRY</string>
+
+    <!-- Gate Screen -->
+    <string name="gate_badge_restricted">SANDBOX STRICT • 2 SITES</string>
+    <string name="gate_title">Connectez vos comptes</string>
+    <string name="gate_subtitle">Le navigateur est verrouillé tant que PR.SOCIAL et Instagram ne sont pas connectés. Aucun autre site ne peut être ouvert.</string>
+    <string name="gate_progress_label">%1$d / 2 comptes connectés</string>
+    <string name="gate_security_note">Vos identifiants restent exclusivement dans la session officielle de chaque site.</string>
+    <string name="gate_open_browser">Ouvrir le navigateur</string>
+    <string name="gate_open_browser_locked">Connectez les 2 comptes pour ouvrir</string>
+    <string name="gate_step_pr">01</string>
+    <string name="gate_step_ig">02</string>
+    <string name="gate_pr_name">PR.SOCIAL</string>
+    <string name="gate_pr_domain">pr.social</string>
+    <string name="gate_pr_desc">Plateforme sociale principale</string>
+    <string name="gate_ig_name">Instagram</string>
+    <string name="gate_ig_domain">instagram.com</string>
+    <string name="gate_ig_desc">Compte Instagram lié aux scripts</string>
+    <string name="status_connected">Connecté</string>
+    <string name="status_pending">Connexion requise</string>
+    <string name="action_connect">Connecter</string>
+    <string name="action_reconnect">Reconnecter</string>
+    <string name="action_verify_session">Valider la session</string>
+    <string name="action_close">Fermer</string>
+
+    <!-- Login Sheet -->
+    <string name="login_sheet_subtitle">Connexion sécurisée sur le domaine officiel</string>
+    <string name="login_auto_detected">Session détectée automatiquement !</string>
+    <string name="login_manual_hint">Une fois connecté sur la page, appuyez sur Valider la session.</string>
+
+    <!-- Navigation -->
+    <string name="nav_browser">Navigateur</string>
+    <string name="nav_scripts">Scripts</string>
+    <string name="nav_console">Console</string>
+
+    <!-- Browser -->
+    <string name="browser_blocked_banner">Bloqué : %1$s n\'est pas autorisé (pr.social &amp; instagram.com uniquement)</string>
+    <string name="browser_quick_scripts">Scripts rapides</string>
+    <string name="browser_run_script">Exécuter %1$s</string>
+    <string name="browser_no_scripts_hint">Ajoutez vos scripts dans l\'onglet Scripts</string>
+    <string name="browser_back_desc">Page précédente</string>
+    <string name="browser_forward_desc">Page suivante</string>
+    <string name="browser_reload_desc">Recharger la page</string>
+    <string name="browser_home_desc">Retour à l\'accueil du site</string>
+    <string name="browser_shield_desc">Tentatives bloquées</string>
+    <string name="browser_lock_desc">Domaine vérifié HTTPS</string>
+    <string name="browser_menu_gate">Portail de comptes</string>
+
+    <!-- Scripts Screen -->
+    <string name="scripts_title">Moteur de Scripts</string>
+    <string name="scripts_subtitle">Prêt pour vos scripts JavaScript à injecter sur PR.SOCIAL et Instagram</string>
+    <string name="scripts_new">Nouveau script</string>
+    <string name="scripts_import_file">Importer .js</string>
+    <string name="scripts_paste_clipboard">Coller</string>
+    <string name="scripts_empty_title">Aucun script enregistré</string>
+    <string name="scripts_empty_body">Créez un nouveau script, collez du JavaScript ou importez un fichier .js pour l\'exécuter sur PR.SOCIAL ou Instagram.</string>
+    <string name="script_editor_new_title">Nouveau script</string>
+    <string name="script_editor_edit_title">Modifier le script</string>
+    <string name="script_field_name">Nom du script</string>
+    <string name="script_field_name_hint">Ex: Vérifier profil PR.SOCIAL</string>
+    <string name="script_field_target">Site cible</string>
+    <string name="script_field_code">Code JavaScript</string>
+    <string name="script_field_code_hint">// Collez votre script ici\nconsole.log(document.title);</string>
+    <string name="script_field_delay">Délai avant exécution (ms)</string>
+    <string name="script_autorun_label">Exécution automatique au chargement</string>
+    <string name="script_enabled_label">Afficher dans la barre rapide</string>
+    <string name="script_save">Enregistrer</string>
+    <string name="script_run_now">Exécuter maintenant</string>
+    <string name="script_delete">Supprimer</string>
+    <string name="script_duplicate">Dupliquer</string>
+    <string name="target_pr">PR.SOCIAL</string>
+    <string name="target_ig">Instagram</string>
+    <string name="target_both">Les deux</string>
+
+    <!-- Console & Accounts Screen -->
+    <string name="console_title">Console &amp; Comptes</string>
+    <string name="console_subtitle">Journal d\'exécution, domaines bloqués et sessions</string>
+    <string name="console_filter_all">Tout</string>
+    <string name="console_filter_scripts">Scripts</string>
+    <string name="console_filter_errors">Erreurs</string>
+    <string name="console_filter_blocked">Bloqués</string>
+    <string name="console_clear">Effacer</string>
+    <string name="console_empty">Aucun événement enregistré pour l\'instant.</string>
+    <string name="accounts_section_title">Comptes &amp; Domaines autorisés</string>
+    <string name="whitelist_label">Liste blanche stricte</string>
+    <string name="action_disconnect_all">Déconnecter tout et verrouiller</string>
+    <string name="disconnect_dialog_title">Déconnecter les sessions ?</string>
+    <string name="disconnect_dialog_body">Tous les cookies de PR.SOCIAL et Instagram seront supprimés et le navigateur sera reverrouillé.</string>
+    <string name="action_cancel">Annuler</string>
+    <string name="action_confirm_disconnect">Déconnecter</string>
+    <string name="delete_dialog_title">Supprimer ce script ?</string>
+    <string name="delete_dialog_body">Cette action retirera définitivement « %1$s » de votre bibliothèque locale.</string>
+    <string name="action_delete">Supprimer</string>
+    <string name="blocked_sheet_title">Navigations bloquées</string>
+    <string name="blocked_sheet_empty">Aucune tentative de redirection externe bloquée.</string>
+    <string name="blocked_sheet_subtitle">Seuls pr.social et instagram.com (HTTPS) sont autorisés.</string>
+    <string name="hero_banner_desc">Portails sécurisés PR.SOCIAL et Instagram</string>
+</resources>

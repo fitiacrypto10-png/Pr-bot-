@@ -1,0 +1,84 @@
+(function () {
+  function vis(e) {
+    var r = e.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) {
+      return false;
+    }
+    var s = getComputedStyle(e);
+    return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
+  }
+
+  function label(e) {
+    var t = (e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || '');
+    return t.replace(/\s+/g, ' ').trim();
+  }
+
+  function find(re) {
+    var list = document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
+    for (var i = 0; i < list.length; i++) {
+      if (vis(list[i]) && re.test(label(list[i]))) {
+        return list[i];
+      }
+    }
+    return null;
+  }
+
+  function panelText() {
+    var close = find(/^Fermer/i);
+    var root = close;
+    for (var k = 0; k < 10 && root; k++) {
+      var t = (root.innerText || '').replace(/\s+/g, ' ').trim();
+      if (/R[ÉE]COMPENSE/i.test(t) && /Instagram/i.test(t)) {
+        return t;
+      }
+      root = root.parentElement;
+    }
+    return (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
+  }
+
+  var start = find(/^Commencer/i);
+  var check = find(/V[ée]rifier mon abonnement/i) || find(/V[ée]rifier mon j['’]aime/i);
+  var close = find(/^Fermer/i);
+  var text = panelText();
+
+  var confirmCancel = find(/^Oui, l['’]annuler/i);
+  if (confirmCancel) {
+    confirmCancel.click();
+    return JSON.stringify({ r: 'skipped' });
+  }
+
+  var isFollow = /Abonnement sur Instagram/i.test(text);
+  var isLike = /(J['’]aime|Like) sur Instagram/i.test(text) && !isFollow;
+  var isComment = /Commenter sur Instagram/i.test(text);
+  var allowLike = !!window.__pbAllowLike;
+
+  // Une tache qu'on ne veut pas (commentaire, autre reseau, j'aime hors phase)
+  // ne doit JAMAIS etre demarree : on l'annule ou on ferme la fiche.
+  if (isComment || (isLike && !allowLike) || (!isFollow && !isLike)) {
+    var cancel = find(/Annuler la t[âa]che/i);
+    if (cancel) {
+      cancel.click();
+      return JSON.stringify({ r: 'skipped', text: text.slice(0, 120) });
+    }
+    if (close) {
+      close.click();
+    }
+    return JSON.stringify({ r: 'skipped', text: text.slice(0, 120) });
+  }
+
+  var nextTask = find(/^T[âa]che suivante/i);
+  if (!start && !check && nextTask) {
+    nextTask.click();
+    return JSON.stringify({ r: 'skipped' });
+  }
+
+  var r = start ? 'start' : (check ? 'inprogress' : (close ? 'waiting' : 'next'));
+
+  return JSON.stringify({
+    r: r,
+    k: isLike ? 'like' : 'follow',
+    start: !!start,
+    check: !!check,
+    text: text.slice(0, 160)
+  });
+})()

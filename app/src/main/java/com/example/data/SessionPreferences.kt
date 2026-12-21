@@ -1,0 +1,43 @@
+package com.example.data
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/**
+ * Stores only non-sensitive UI confirmation flags (never passwords, cookies, or tokens).
+ */
+class SessionPreferences(context: Context) {
+    private val prefs: SharedPreferences = context.applicationContext
+        .getSharedPreferences("pr_browser_session_flags", Context.MODE_PRIVATE)
+
+    var prSocialConfirmed: Boolean
+        get() = prefs.getBoolean(KEY_PR_CONFIRMED, false)
+        set(value) = prefs.edit().putBoolean(KEY_PR_CONFIRMED, value).apply()
+
+    var instagramConfirmed: Boolean
+        get() = prefs.getBoolean(KEY_IG_CONFIRMED, false)
+        set(value) = prefs.edit().putBoolean(KEY_IG_CONFIRMED, value).apply()
+
+    var bubbleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BUBBLE_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_BUBBLE_ENABLED, value).apply()
+
+    var bubbleForceClassic: Boolean
+        get() = prefs.getBoolean(KEY_BUBBLE_FORCE_CLASSIC, false)
+        set(value) = prefs.edit().putBoolean(KEY_BUBBLE_FORCE_CLASSIC, value).apply()
+
+    fun clearAll() {
+        val keepBubble = bubbleEnabled
+        val keepClassic = bubbleForceClassic
+        prefs.edit().clear().apply()
+        bubbleEnabled = keepBubble
+        bubbleForceClassic = keepClassic
+    }
+
+    companion object {
+        private const val KEY_PR_CONFIRMED = "pr_social_confirmed"
+        private const val KEY_IG_CONFIRMED = "instagram_confirmed"
+        private const val KEY_BUBBLE_ENABLED = "bubble_enabled"
+        private const val KEY_BUBBLE_FORCE_CLASSIC = "bubble_force_classic"
+    }
+}
