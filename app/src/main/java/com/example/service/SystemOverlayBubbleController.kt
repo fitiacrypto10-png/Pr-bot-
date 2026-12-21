@@ -630,8 +630,8 @@ class SystemOverlayBubbleController(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { bottomMargin = dp(6f) }
         }
-        val (paidBox, paidVal) = createKpiTile("Payé", "#10E89F", "#4510E89F")
-        val (tasksBox, tasksVal) = createKpiTile("Tâches", "#60A5FA", "#4560A5FA")
+        val (paidBox, paidVal) = createKpiTile("Gagné / Payé", "#10E89F", "#4510E89F")
+        val (tasksBox, tasksVal) = createKpiTile("Validées", "#60A5FA", "#4560A5FA")
         kpiPaidValue = paidVal
         kpiTasksValue = tasksVal
         (paidBox.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6f)
@@ -647,7 +647,7 @@ class SystemOverlayBubbleController(
             ).apply { bottomMargin = dp(8f) }
         }
         val (verifBox, verifVal) = createKpiTile("En vérif.", "#FBBF24", "#45FBBF24")
-        val (rejBox, rejVal) = createKpiTile("Rejeté", "#FB7185", "#45FB7185")
+        val (rejBox, rejVal) = createKpiTile("Rejetées", "#FB7185", "#45FB7185")
         kpiVerifValue = verifVal
         kpiRejValue = rejVal
         (verifBox.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6f)
@@ -863,10 +863,23 @@ class SystemOverlayBubbleController(
             }
 
             val paid = runner.stats.balance ?: runner.stats.paidTotal ?: runner.stats.todayGain
-            kpiPaidValue?.text = if (paid != null) String.format(Locale.US, "$%.2f", paid) else "—"
-            kpiTasksValue?.text = "${runner.stats.todayCount ?: runner.completedTotal}"
+            kpiPaidValue?.text = when {
+                runner.stats.sessionEarned >= 0.0005 ->
+                    String.format(Locale.US, "+$%.3f", runner.stats.sessionEarned)
+                paid != null -> String.format(Locale.US, "$%.2f", paid)
+                else -> "—"
+            }
+            kpiTasksValue?.text = if (runner.stats.baselineValidated != null) {
+                "+${runner.stats.sessionValidated} (${runner.stats.validated ?: runner.stats.todayCount ?: runner.stats.baselineValidated})"
+            } else {
+                "${runner.stats.validated ?: runner.stats.todayCount ?: runner.completedTotal}"
+            }
             kpiVerifValue?.text = runner.stats.verifying?.toString() ?: "—"
-            kpiRejValue?.text = runner.stats.rejected?.toString() ?: "—"
+            kpiRejValue?.text = if (runner.stats.baselineRejected != null) {
+                "+${runner.stats.sessionRejected} (${runner.stats.rejected ?: runner.stats.baselineRejected})"
+            } else {
+                runner.stats.rejected?.toString() ?: "—"
+            }
 
             cardStatusText?.text = if (isResting) {
                 "Pause 15 min · reprise dans ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
@@ -874,7 +887,8 @@ class SystemOverlayBubbleController(
                 "${runner.phase.label} · ${runner.lastDetail}"
             }
             val userLabel = runner.igUsername?.let { "@$it" } ?: "Instagram"
-            cardAccountText?.text = "$userLabel · Cycle #${runner.cycleNumber}"
+            val balSuffix = paid?.let { String.format(Locale.US, " · $%.2f", it) } ?: ""
+            cardAccountText?.text = "$userLabel · Cycle #${runner.cycleNumber}$balSuffix"
 
             cardActionButton?.apply {
                 text = if (runner.isRunning) "Arrêter PR SRY" else "Lancer PR SRY"

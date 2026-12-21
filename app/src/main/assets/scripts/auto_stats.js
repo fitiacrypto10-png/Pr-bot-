@@ -1,18 +1,19 @@
 (function () {
+  var isMyTasks = location.href.indexOf('/my-tasks') >= 0;
   var text = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
-  var out = { r: 'none' };
+  var out = { r: 'none', source: isMyTasks ? 'my-tasks' : 'tasks' };
 
   // 1. Live header balance pill (e.g. "Tâches $0.30" before task reward prices like "$0.0057")
-  var balMatch = text.match(/(?:T[âa]ches|Tasks)\s*\$\s*(\d+(?:[.,]\d{1,2}))(?![\d])/i);
+  var balMatch = text.match(/(?:T[âa]ches|Tasks|Solde|Balance)\s*\$\s*(\d+(?:[.,]\d{1,2}))(?![\d])/i);
   if (balMatch) {
     var bVal = parseFloat(String(balMatch[1]).replace(',', '.'));
     if (isFinite(bVal)) out.balance = bVal;
   } else {
     var headerBtns = document.querySelectorAll('header *, nav *, [role="banner"] *, a, button, span, div');
-    for (var i = 0; i < headerBtns.length && i < 120; i++) {
+    for (var i = 0; i < headerBtns.length && i < 140; i++) {
       var el = headerBtns[i];
       var rect = el.getBoundingClientRect();
-      if (rect.top >= 0 && rect.top <= 160 && rect.width > 12 && rect.height > 10) {
+      if (rect.top >= 0 && rect.top <= 170 && rect.width > 12 && rect.height > 10) {
         var lbl = (el.innerText || '').replace(/\s+/g, ' ').trim();
         var pm = lbl.match(/^\$\s*(\d+(?:[.,]\d{1,2}))$/);
         if (pm) {
@@ -27,23 +28,51 @@
   }
 
   // 2. "En vérification" (strict isolated integer so surrounding prices/dates never merge)
-  var v = text.match(/(?:^|[^\d.,])(\d{1,5})\s*(?:t[âa]ches?\s*)?En v[ée]rification\b/i)
-    || text.match(/\bEn v[ée]rification\s*[:·•\-()]?\s*(\d{1,5})(?=[^\d.,]|$)/i);
+  var v = text.match(/(?:^|[^\d.,])(\d{1,6})\s*(?:t[âa]ches?\s*)?En v[ée]rification\b/i)
+    || text.match(/\bEn v[ée]rification\s*[:·•\-()]?\s*(\d{1,6})(?=[^\d.,$]|$)/i);
   if (v) {
     var vNum = parseInt(v[1], 10);
     if (isFinite(vNum)) out.verifying = vNum;
   }
 
   // 3. "Rejetée" / "Rejetées" (strict isolated integer)
-  var rj = text.match(/(?:^|[^\d.,])(\d{1,5})\s*(?:t[âa]ches?\s*)?Rejet[ée]e?s?\b/i)
-    || text.match(/\bRejet[ée]e?s?\s*[:·•\-()]?\s*(\d{1,5})(?=[^\d.,]|$)/i);
+  var rj = text.match(/(?:^|[^\d.,])(\d{1,6})\s*(?:t[âa]ches?\s*)?Rejet[ée]e?s?\b/i)
+    || text.match(/\bRejet[ée]e?s?\s*[:·•\-()]?\s*(\d{1,6})(?=[^\d.,$]|$)/i);
   if (rj) {
     var rjNum = parseInt(rj[1], 10);
     if (isFinite(rjNum)) out.rejected = rjNum;
   }
 
-  // 4. "AUJOURD'HUI $X.XX Y" — require whitespace/separator between gain and task count so "$0.30" never splits into "0.3" + "0"
-  var tFull = text.match(/AUJOURD.{0,3}HUI\s*\$\s*(\d+(?:[.,]\d+)?)(?:\s+|[^\d.,$]+\s*)(\d{1,5})(?=[^\d.,]|$)/i);
+  // 4. "Validée(s)" / "Payée(s)" / "Approuvée(s)" count (strict isolated integer, never a $ price)
+  var valM = text.match(/(?:^|[^\d.,$])(\d{1,6})\s*(?:t[âa]ches?\s*)?(?:Valid[ée]e?s?|Pay[ée]e?s?|Approuv[ée]e?s?)\b/i)
+    || text.match(/\b(?:Valid[ée]e?s?|Pay[ée]e?s?|Approuv[ée]e?s?)\s*[:·•\-()]?\s*(\d{1,6})(?=[^\d.,$]|$)/i);
+  if (valM) {
+    var valNum = parseInt(valM[1], 10);
+    if (isFinite(valNum)) out.validated = valNum;
+  }
+
+  // 5. Fallback on /my-tasks: if summary cards omit exact counts, count visible row status badges directly
+  if (isMyTasks) {
+    var badgeNodes = document.querySelectorAll('span, div, p, small, strong, b');
+    var cVerif = 0;
+    var cRej = 0;
+    var cVal = 0;
+    for (var b = 0; b < badgeNodes.length; b++) {
+      var node = badgeNodes[b];
+      if (node.children && node.children.length > 0) continue;
+      var bt = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!bt || bt.length > 26) continue;
+      if (/^En v[ée]rification$/i.test(bt)) cVerif++;
+      else if (/^Rejet[ée]e?s?$/i.test(bt)) cRej++;
+      else if (/^(?:Pay[ée]e?s?|Valid[ée]e?s?|Approuv[ée]e?s?)$/i.test(bt)) cVal++;
+    }
+    if (out.verifying === undefined && cVerif > 0) out.verifying = cVerif;
+    if (out.rejected === undefined && cRej > 0) out.rejected = cRej;
+    if (out.validated === undefined && cVal > 0) out.validated = cVal;
+  }
+
+  // 6. "AUJOURD'HUI $X.XX Y" — require whitespace/separator between gain and task count
+  var tFull = text.match(/AUJOURD.{0,3}HUI\s*\$\s*(\d+(?:[.,]\d+)?)(?:\s+|[^\d.,$]+\s*)(\d{1,6})(?=[^\d.,]|$)/i);
   if (tFull) {
     var gFull = parseFloat(String(tFull[1]).replace(',', '.'));
     var cFull = parseInt(tFull[2], 10);
@@ -57,7 +86,7 @@
     }
   }
 
-  // 5. "DEPUIS LE DÉBUT $X.XX" (total paid/earned)
+  // 7. "DEPUIS LE DÉBUT $X.XX" (total paid/earned)
   var paid = text.match(/DEPUIS LE D[ÉE]BUT\s*\$\s*(\d+(?:[.,]\d+)?)/i)
     || text.match(/\bPay[ée]e?s?\s*[:·]?\s*\$\s*(\d+(?:[.,]\d+)?)/i);
   if (paid) {
@@ -65,10 +94,15 @@
     if (isFinite(pVal)) out.paid_total = pVal;
   }
 
+  if (out.validated === undefined && out.count !== undefined) {
+    out.validated = out.count;
+  }
+
   if (
     out.balance !== undefined ||
     out.verifying !== undefined ||
     out.count !== undefined ||
+    out.validated !== undefined ||
     out.gain !== undefined ||
     out.rejected !== undefined ||
     out.paid_total !== undefined

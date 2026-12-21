@@ -44,7 +44,25 @@
   var confirmCancel = find(/^Oui, l['’]annuler/i);
   if (confirmCancel) {
     confirmCancel.click();
-    return JSON.stringify({ r: 'skipped' });
+    return JSON.stringify({ r: window.__pbForceCancel ? 'cancelled' : 'skipped' });
+  }
+
+  if (window.__pbForceCancel) {
+    var cancelForce = find(/Annuler la t[âa]che/i);
+    if (cancelForce) {
+      cancelForce.click();
+      return JSON.stringify({ r: 'confirming' });
+    }
+    var contForce = find(/Continuer/i);
+    if (contForce) {
+      contForce.click();
+      return JSON.stringify({ r: 'opening' });
+    }
+    if (close) {
+      close.click();
+      return JSON.stringify({ r: 'closed' });
+    }
+    return JSON.stringify({ r: 'none' });
   }
 
   var isFollow = /Abonnement sur Instagram/i.test(text);

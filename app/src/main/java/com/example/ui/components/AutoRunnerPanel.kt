@@ -244,23 +244,35 @@ fun AutoRunnerBar(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        val totalPaid = runner.stats.balance ?: runner.stats.todayGain ?: runner.stats.paidTotal
                         StatChip(
-                            label = "Solde / Gain",
-                            value = (runner.stats.balance ?: runner.stats.todayGain ?: runner.stats.paidTotal)?.let {
-                                String.format(Locale.US, "$%.2f", it)
-                            } ?: "—",
+                            label = if (runner.stats.baselineEarned != null) "Gagné" else "Solde",
+                            value = when {
+                                runner.stats.sessionEarned >= 0.0005 ->
+                                    String.format(Locale.US, "+$%.3f", runner.stats.sessionEarned)
+                                totalPaid != null -> String.format(Locale.US, "$%.2f", totalPaid)
+                                else -> "—"
+                            },
                             accent = EmeraldText,
                             modifier = Modifier.weight(1f),
                         )
                         StatChip(
-                            label = "En vérif.",
-                            value = runner.stats.verifying?.toString() ?: "—",
+                            label = "Validées",
+                            value = if (runner.stats.baselineValidated != null) {
+                                "+${runner.stats.sessionValidated} (${runner.stats.validated ?: runner.stats.todayCount ?: runner.stats.baselineValidated})"
+                            } else {
+                                "${runner.stats.validated ?: runner.stats.todayCount ?: runner.completedTotal}"
+                            },
                             accent = PrSocialBlue,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1.1f),
                         )
                         StatChip(
                             label = "Rejetées",
-                            value = runner.stats.rejected?.toString() ?: "—",
+                            value = if (runner.stats.baselineRejected != null) {
+                                "+${runner.stats.sessionRejected} (${runner.stats.rejected ?: runner.stats.baselineRejected})"
+                            } else {
+                                runner.stats.rejected?.toString() ?: "—"
+                            },
                             accent = BlockedRose,
                             modifier = Modifier.weight(1f),
                         )
@@ -268,7 +280,7 @@ fun AutoRunnerBar(
                             label = "IG",
                             value = runner.igUsername?.let { "@${it.take(10)}" } ?: "—",
                             accent = InstagramMagenta,
-                            modifier = Modifier.weight(1.25f),
+                            modifier = Modifier.weight(1.15f),
                         )
                     }
 

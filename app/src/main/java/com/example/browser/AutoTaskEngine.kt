@@ -3,6 +3,8 @@ package com.example.browser
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.webkit.WebView
 import com.example.domain.DomainWhitelist
 import com.example.domain.SiteTarget
@@ -21,6 +23,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.util.Locale
 import kotlin.coroutines.resume
 
 enum class TaskMode(val label: String) {
@@ -31,6 +34,7 @@ enum class TaskMode(val label: String) {
 
 enum class RunnerPhase(val label: String) {
     IDLE("En veille"),
+    CHECKING_STATS("Vérification Mes tâches"),
     CHECKING_IG("Vérification Instagram"),
     SELECTING_TASK("Sélection PR.SOCIAL"),
     OPENING_PANEL("Analyse de la fiche"),
@@ -53,9 +57,17 @@ data class PrSocialStats(
     val balance: Double? = null,
     val verifying: Int? = null,
     val rejected: Int? = null,
+    val validated: Int? = null,
     val todayGain: Double? = null,
     val todayCount: Int? = null,
     val paidTotal: Double? = null,
+    val baselineValidated: Int? = null,
+    val baselineRejected: Int? = null,
+    val baselineVerifying: Int? = null,
+    val baselineEarned: Double? = null,
+    val sessionValidated: Int = 0,
+    val sessionRejected: Int = 0,
+    val sessionEarned: Double = 0.0,
     val updatedAt: Long? = null,
 )
 
@@ -170,27 +182,67 @@ class AutoTaskEngine(
         scope.launch {
             val json = evalScriptJson(webView, "auto_stats.js") ?: return@launch
             if (json.optString("r") == "ok") {
-                val balance = json.optDouble("balance").takeIf { json.has("balance") && !it.isNaN() }
-                val verifying = if (json.has("verifying")) json.optInt("verifying") else null
-                val rejected = if (json.has("rejected")) json.optInt("rejected") else null
-                val todayGain = json.optDouble("gain").takeIf { json.has("gain") && !it.isNaN() }
-                val todayCount = if (json.has("count")) json.optInt("count") else null
-                val paidTotal = json.optDouble("paid_total").takeIf { json.has("paid_total") && !it.isNaN() }
-                _state.update { current ->
-                    val prev = current.stats
-                    current.copy(
-                        stats = PrSocialStats(
-                            balance = balance ?: prev.balance,
-                            verifying = verifying ?: prev.verifying,
-                            rejected = rejected ?: prev.rejected,
-                            todayGain = todayGain ?: prev.todayGain,
-                            todayCount = todayCount ?: prev.todayCount,
-                            paidTotal = paidTotal ?: prev.paidTotal,
-                            updatedAt = System.currentTimeMillis(),
-                        ),
-                    )
-                }
+                applyStatsJson(json, setAsBaseline = false)
             }
+        }
+    }
+
+    private fun applyStatsJson(json: JSONObject, setAsBaseline: Boolean) {
+        val balance = json.optDouble("balance").takeIf { json.has("balance") && !it.isNaN() }
+        val verifying = if (json.has("verifying")) json.optInt("verifying") else null
+        val rejected = if (json.has("rejected")) json.optInt("rejected") else null
+        val validatedRaw = if (json.has("validated")) json.optInt("validated") else null
+        val todayGain = json.optDouble("gain").takeIf { json.has("gain") && !it.isNaN() }
+        val todayCount = if (json.has("count")) json.optInt("count") else null
+        val paidTotal = json.optDouble("paid_total").takeIf { json.has("paid_total") && !it.isNaN() }
+
+        _state.update { current ->
+            val prev = current.stats
+            val nextBalance = balance ?: prev.balance
+            val nextVerifying = verifying ?: prev.verifying
+            val nextRejected = rejected ?: prev.rejected
+            val nextTodayGain = todayGain ?: prev.todayGain
+            val nextTodayCount = todayCount ?: prev.todayCount
+            val nextPaidTotal = paidTotal ?: prev.paidTotal
+            val nextValidated = validatedRaw ?: nextTodayCount ?: prev.validated
+            val currentEarnedMetric = nextPaidTotal ?: nextBalance ?: nextTodayGain
+
+            val baseVal = if (setAsBaseline) (nextValidated ?: 0) else prev.baselineValidated
+            val baseRej = if (setAsBaseline) (nextRejected ?: 0) else prev.baselineRejected
+            val baseVerif = if (setAsBaseline) (nextVerifying ?: 0) else prev.baselineVerifying
+            val baseEarn = if (setAsBaseline) (currentEarnedMetric ?: 0.0) else prev.baselineEarned
+
+            val sesVal = if (setAsBaseline) 0 else if (baseVal != null && nextValidated != null) {
+                (nextValidated - baseVal).coerceAtLeast(0)
+            } else prev.sessionValidated
+
+            val sesRej = if (setAsBaseline) 0 else if (baseRej != null && nextRejected != null) {
+                (nextRejected - baseRej).coerceAtLeast(0)
+            } else prev.sessionRejected
+
+            val sesEarn = if (setAsBaseline) 0.0 else if (baseEarn != null && currentEarnedMetric != null) {
+                (currentEarnedMetric - baseEarn).coerceAtLeast(0.0)
+            } else prev.sessionEarned
+
+            current.copy(
+                stats = PrSocialStats(
+                    balance = nextBalance,
+                    verifying = nextVerifying,
+                    rejected = nextRejected,
+                    validated = nextValidated,
+                    todayGain = nextTodayGain,
+                    todayCount = nextTodayCount,
+                    paidTotal = nextPaidTotal,
+                    baselineValidated = baseVal,
+                    baselineRejected = baseRej,
+                    baselineVerifying = baseVerif,
+                    baselineEarned = baseEarn,
+                    sessionValidated = sesVal,
+                    sessionRejected = sesRej,
+                    sessionEarned = sesEarn,
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
         }
     }
 
@@ -251,26 +303,26 @@ class AutoTaskEngine(
     private suspend fun runLoop(acc: WebViewAccessor) {
         val initialMode = _state.value.mode
         var skipContinue = false
+        var tasksSinceMyTasksSync = 0
+        var emptyReloadCount = 0
 
         _state.update {
             it.copy(
                 isRunning = true,
-                phase = RunnerPhase.SELECTING_TASK,
+                phase = RunnerPhase.CHECKING_STATS,
                 batchRestRemainingSeconds = 0,
-                lastDetail = "Cycle #${it.cycleNumber} · 0/${it.maxTasksPerSession} tâches",
+                lastDetail = "Lecture bilan initial (/my-tasks)...",
                 currentTaskKind = if (initialMode == TaskMode.LIKE_ONLY) "like" else "follow",
             )
         }
         log("INFO", "PR SRY", "Système", "Démarré (mode : ${initialMode.label}, limite ${BATCH_TASK_LIMIT} tâches puis pause 15 min).")
 
+        // First peek Instagram username & snapshot baseline from https://pr.social/my-tasks before starting tasks
+        refreshIgUsername()
         val prViewInit = acc.getWebView(SiteTarget.PR_SOCIAL)
         if (prViewInit != null) {
-            evalRaw(prViewInit, "window.__pbSorted = 0; window.__pbScroll = 0; window.__pbWaitInProgress = 0;")
+            syncStatsFromMyTasks(acc, prViewInit, setAsBaseline = true)
         }
-
-        // First peek Instagram username & PR stats silently
-        refreshIgUsername()
-        refreshPrStats()
 
         while (currentCoroutineContext().isActive) {
             try {
@@ -280,6 +332,11 @@ class AutoTaskEngine(
                 val allowLike = activeMode != TaskMode.FOLLOW_ONLY
 
                 if (current.completedInSession >= current.maxTasksPerSession) {
+                    val cooldownPrView = acc.getWebView(SiteTarget.PR_SOCIAL)
+                    if (cooldownPrView != null && tasksSinceMyTasksSync > 0) {
+                        syncStatsFromMyTasks(acc, cooldownPrView, setAsBaseline = false)
+                        tasksSinceMyTasksSync = 0
+                    }
                     // Mandatory 15-minute cooldown after 50 tasks before resuming the next cycle
                     log(
                         "INFO",
@@ -368,6 +425,12 @@ class AutoTaskEngine(
                         continue
                     }
                     "none" -> {
+                        emptyReloadCount++
+                        if (tasksSinceMyTasksSync > 0 || emptyReloadCount % 4 == 1) {
+                            syncStatsFromMyTasks(acc, prView, setAsBaseline = false)
+                            tasksSinceMyTasksSync = 0
+                            continue
+                        }
                         evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbWaitInProgress = 0;")
                         updatePhase(RunnerPhase.NO_TASKS, "Aucune tâche · actualisation en cours...")
                         val prTokenBeforeReload = prPageLoadToken
@@ -383,6 +446,7 @@ class AutoTaskEngine(
                         continue
                     }
                     "clicked", "continue" -> {
+                        emptyReloadCount = 0
                         val kind = selectRes?.optString("k", if (allowLike && !allowFollow) "like" else "follow") ?: "follow"
                         val isNew = selectRes?.optBoolean("isNew", false) == true
                         _state.update { it.copy(currentTaskKind = kind) }
@@ -490,9 +554,21 @@ class AutoTaskEngine(
                 val stateScript = if (taskKind == "like") "ig_like_state.js" else "auto_ig_state.js"
                 val expectedConfirmed = if (taskKind == "like") "liked" else "following"
 
-                val actionRes = evalScriptJson(igView, actionScript)
-                val actionCode = actionRes?.optString("r", "notfound") ?: "notfound"
-                val rateLimited = actionRes?.optBoolean("rate", false) == true
+                var actionRes = evalScriptJson(igView, actionScript)
+                var actionCode = actionRes?.optString("r", "notfound") ?: "notfound"
+                var rateLimited = actionRes?.optBoolean("rate", false) == true
+
+                var retryFind = 0
+                while (!rateLimited && (actionCode == "notfound" || actionCode == "dismissed" || actionCode == "error") && retryFind < 2) {
+                    retryFind++
+                    if (actionCode == "notfound") {
+                        evalRaw(igView, "window.scrollBy(0, 260);")
+                    }
+                    delay(1200)
+                    actionRes = evalScriptJson(igView, actionScript)
+                    actionCode = actionRes?.optString("r", "notfound") ?: "notfound"
+                    rateLimited = actionRes?.optBoolean("rate", false) == true
+                }
 
                 if (rateLimited) {
                     log("ERROR", actionScript, "Instagram", "Limite Instagram détectée — pause sécurité 5 min.")
@@ -511,30 +587,96 @@ class AutoTaskEngine(
                         }
                         continue
                     }
-                    "clicked" -> {
+                    "unavailable" -> {
+                        log("WARN", actionScript, "Instagram", "Publication Instagram indisponible — annulation de la tâche.")
+                        _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
+                        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                        delay(800)
+                        cancelCurrentPrTask(prView)
+                        delay(1000)
+                        continue
+                    }
+                    "clicked", "located" -> {
+                        if (actionCode == "located" && actionRes != null) {
+                            performNativeTap(
+                                webView = igView,
+                                cx = actionRes.optDouble("cx", 0.0),
+                                cy = actionRes.optDouble("cy", 0.0),
+                                vw = actionRes.optDouble("vw", 0.0),
+                                vh = actionRes.optDouble("vh", 0.0),
+                            )
+                        }
                         log("LOG", actionScript, "Instagram", "Action effectuée ($taskKind), confirmation...")
                         updatePhase(RunnerPhase.CONFIRMING_IG_ACTION, "Vérification de l'état sur Instagram...")
-                        delay(2000)
-                        val confirmRes = evalScriptJson(igView, stateScript)
+                        delay(1800)
+                        var confirmRes = evalScriptJson(igView, stateScript)
                         if (confirmRes?.optBoolean("rate", false) == true) {
                             log("ERROR", stateScript, "Instagram", "Limite détectée après clic — pause sécurité 5 min.")
                             waitSafetyCooldown(RATE_LIMIT_COOLDOWN_SECONDS, "Limite IG · pause")
                             continue
                         }
-                        val confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
+                        var confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
+
+                        // If Like still shows "not" or "unknown", perform a native Android touch tap directly on the heart button
+                        if (taskKind == "like" && confirmedState != expectedConfirmed) {
+                            evalRaw(igView, "window.__pbLocateOnly = 1;")
+                            val locRes = evalScriptJson(igView, "ig_like.js")
+                            evalRaw(igView, "window.__pbLocateOnly = 0;")
+                            val locCode = locRes?.optString("r", "") ?: ""
+                            if (locCode == "already") {
+                                confirmedState = "liked"
+                            } else if (locCode == "located" && locRes != null) {
+                                val tapped = performNativeTap(
+                                    webView = igView,
+                                    cx = locRes.optDouble("cx", 0.0),
+                                    cy = locRes.optDouble("cy", 0.0),
+                                    vw = locRes.optDouble("vw", 0.0),
+                                    vh = locRes.optDouble("vh", 0.0),
+                                )
+                                if (tapped) {
+                                    log("INFO", "ig_like.js", "Instagram", "Tapotage natif envoyé sur le bouton J'aime...")
+                                    delay(1800)
+                                    confirmRes = evalScriptJson(igView, stateScript)
+                                    if (confirmRes?.optBoolean("rate", false) == true) {
+                                        log("ERROR", stateScript, "Instagram", "Limite détectée — pause sécurité 5 min.")
+                                        waitSafetyCooldown(RATE_LIMIT_COOLDOWN_SECONDS, "Limite IG · pause")
+                                        continue
+                                    }
+                                    confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
+                                }
+                            }
+                        }
+
                         log("INFO", stateScript, "Instagram", "État confirmé : $confirmedState")
-                        if (confirmedState != expectedConfirmed) {
-                            delay(1500)
+                        if (taskKind == "like" && confirmedState != expectedConfirmed) {
+                            log("WARN", stateScript, "Instagram", "J'aime non confirmé ($confirmedState) — tâche annulée pour éviter un rejet.")
+                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
+                            acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                            delay(800)
+                            cancelCurrentPrTask(prView)
+                            delay(1000)
+                            continue
+                        }
+                        if (taskKind != "like" && confirmedState == "follow") {
+                            log("WARN", stateScript, "Instagram", "Abonnement non confirmé — tâche annulée pour éviter un rejet.")
+                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
+                            acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                            delay(800)
+                            cancelCurrentPrTask(prView)
+                            delay(1000)
+                            continue
                         }
                     }
                     "already" -> {
                         log("INFO", actionScript, "Instagram", "Action déjà effectuée ($taskKind).")
                     }
                     else -> {
-                        log("WARN", actionScript, "Instagram", "Bouton introuvable ($actionCode) — vérification ignorée.")
-                        _state.update { it.copy(skippedInSession = it.skippedInSession + 1) }
+                        log("WARN", actionScript, "Instagram", "Bouton introuvable ($actionCode) — tâche annulée sur PR.SOCIAL.")
+                        _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
                         acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                        delay(1500)
+                        delay(800)
+                        cancelCurrentPrTask(prView)
+                        delay(1000)
                         continue
                     }
                 }
@@ -561,6 +703,7 @@ class AutoTaskEngine(
                 evalRaw(prView, "window.__pbWaitInProgress = 0;")
 
                 if (verified) {
+                    tasksSinceMyTasksSync++
                     _state.update {
                         it.copy(
                             completedInSession = it.completedInSession + 1,
@@ -571,6 +714,10 @@ class AutoTaskEngine(
                     }
                     log("INFO", "auto_verify", "PR.SOCIAL", "Tâche validée ! Cycle #${_state.value.cycleNumber} : ${_state.value.completedInSession}/${_state.value.maxTasksPerSession}")
                     refreshPrStats()
+                    if (tasksSinceMyTasksSync >= MY_TASKS_SYNC_INTERVAL) {
+                        syncStatsFromMyTasks(acc, prView, setAsBaseline = false)
+                        tasksSinceMyTasksSync = 0
+                    }
                 } else {
                     _state.update {
                         it.copy(
@@ -630,6 +777,153 @@ class AutoTaskEngine(
         return decodeJsJsonResult(raw)
     }
 
+    private suspend fun performNativeTap(
+        webView: WebView,
+        cx: Double,
+        cy: Double,
+        vw: Double,
+        vh: Double,
+    ): Boolean {
+        if (vw <= 0.0 || vh <= 0.0 || cx <= 0.0 || cy <= 0.0) return false
+        val downSent = withTimeoutOrNull(2_000L) {
+            suspendCancellableCoroutine<Triple<Long, Float, Float>?> { cont ->
+                mainHandler.post {
+                    try {
+                        val w = webView.width
+                        val h = webView.height
+                        if (w <= 0 || h <= 0) {
+                            if (cont.isActive) cont.resume(null)
+                            return@post
+                        }
+                        val px = ((cx / vw) * w).toFloat().coerceIn(2f, (w - 2).toFloat())
+                        val py = ((cy / vh) * h).toFloat().coerceIn(2f, (h - 2).toFloat())
+                        val downTime = SystemClock.uptimeMillis()
+                        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, px, py, 0)
+                        webView.dispatchTouchEvent(down)
+                        down.recycle()
+                        if (cont.isActive) cont.resume(Triple(downTime, px, py))
+                    } catch (_: Exception) {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
+        } ?: return false
+
+        delay(70)
+
+        return withTimeoutOrNull(2_000L) {
+            suspendCancellableCoroutine<Boolean> { cont ->
+                mainHandler.post {
+                    try {
+                        val (downTime, px, py) = downSent
+                        val up = MotionEvent.obtain(
+                            downTime,
+                            SystemClock.uptimeMillis(),
+                            MotionEvent.ACTION_UP,
+                            px,
+                            py,
+                            0,
+                        )
+                        webView.dispatchTouchEvent(up)
+                        up.recycle()
+                        if (cont.isActive) cont.resume(true)
+                    } catch (_: Exception) {
+                        if (cont.isActive) cont.resume(false)
+                    }
+                }
+            }
+        } ?: false
+    }
+
+    private suspend fun syncStatsFromMyTasks(
+        acc: WebViewAccessor,
+        prView: WebView,
+        setAsBaseline: Boolean,
+    ) {
+        updatePhase(
+            RunnerPhase.CHECKING_STATS,
+            if (setAsBaseline) "Bilan initial sur Mes tâches..." else "Vérification validées / rejetées...",
+        )
+        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+
+        val tokenBeforeMyTasks = prPageLoadToken
+        acc.loadUrl(SiteTarget.PR_SOCIAL, PR_MY_TASKS_URL)
+        var waited = 0
+        while (prPageLoadToken == tokenBeforeMyTasks && waited < 7_000) {
+            delay(350)
+            waited += 350
+        }
+        delay(1200)
+
+        var statsJson = evalScriptJson(prView, "auto_stats.js")
+        if (statsJson?.optString("r") != "ok") {
+            delay(900)
+            statsJson = evalScriptJson(prView, "auto_stats.js")
+        }
+
+        if (statsJson != null && statsJson.optString("r") == "ok") {
+            applyStatsJson(statsJson, setAsBaseline = setAsBaseline)
+            val s = _state.value.stats
+            if (setAsBaseline) {
+                log(
+                    "INFO",
+                    "my_tasks",
+                    "PR.SOCIAL",
+                    "Avant activation : ${s.baselineValidated ?: 0} validées · ${s.baselineVerifying ?: 0} en vérif. · ${s.baselineRejected ?: 0} rejetées.",
+                )
+            } else {
+                log(
+                    "INFO",
+                    "my_tasks",
+                    "PR.SOCIAL",
+                    "Depuis activation : +${s.sessionValidated} validée(s) · +${s.sessionRejected} rejetée(s) · +$${String.format(Locale.US, "%.3f", s.sessionEarned)} gagné(s).",
+                )
+            }
+        } else if (setAsBaseline) {
+            _state.update { current ->
+                val p = current.stats
+                current.copy(
+                    stats = p.copy(
+                        baselineValidated = p.validated ?: p.todayCount ?: 0,
+                        baselineRejected = p.rejected ?: 0,
+                        baselineVerifying = p.verifying ?: 0,
+                        baselineEarned = p.paidTotal ?: p.balance ?: p.todayGain ?: 0.0,
+                        sessionValidated = 0,
+                        sessionRejected = 0,
+                        sessionEarned = 0.0,
+                    ),
+                )
+            }
+        }
+
+        // Return immediately to PR.SOCIAL tasks list so automation starts/continues
+        val tokenBeforeTasks = prPageLoadToken
+        acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
+        var waitedBack = 0
+        while (prPageLoadToken == tokenBeforeTasks && waitedBack < 7_000) {
+            delay(350)
+            waitedBack += 350
+        }
+        delay(900)
+        evalRaw(prView, "window.__pbSorted = 0; window.__pbScroll = 0; window.__pbWaitInProgress = 0;")
+    }
+
+    private suspend fun cancelCurrentPrTask(prView: WebView) {
+        evalRaw(prView, "window.__pbForceCancel = 1;")
+        try {
+            for (step in 1..5) {
+                val res = evalScriptJson(prView, "auto_panel.js")
+                val code = res?.optString("r", "none") ?: "none"
+                if (code == "cancelled" || code == "closed" || code == "none") {
+                    break
+                }
+                delay(700)
+            }
+        } finally {
+            evalRaw(prView, "window.__pbForceCancel = 0; window.__pbWaitInProgress = 0;")
+        }
+    }
+
     private suspend fun evalRaw(webView: WebView, js: String): String? =
         withTimeoutOrNull(12_000L) {
             suspendCancellableCoroutine { cont ->
@@ -648,6 +942,8 @@ class AutoTaskEngine(
         }
 
     companion object {
+        const val PR_MY_TASKS_URL = "https://pr.social/my-tasks"
+        const val MY_TASKS_SYNC_INTERVAL = 3
         const val BATCH_TASK_LIMIT = 50
         const val BATCH_COOLDOWN_SECONDS = 15 * 60 // 15 minutes
         const val RATE_LIMIT_COOLDOWN_SECONDS = 5 * 60 // 5 minutes safety cooldown

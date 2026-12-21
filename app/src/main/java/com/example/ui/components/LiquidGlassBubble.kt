@@ -974,8 +974,11 @@ private fun BubbleQuickControlPanel(
                         overflow = TextOverflow.Ellipsis,
                     )
                     val userSuffix = runner.igUsername?.let { " · @$it" } ?: ""
+                    val balSuffix = (runner.stats.balance ?: runner.stats.paidTotal)?.let {
+                        String.format(Locale.US, " · $%.2f", it)
+                    } ?: ""
                     Text(
-                        text = "$modeBadge$userSuffix",
+                        text = "$modeBadge$userSuffix$balSuffix",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 10.sp,
                         color = if (useLiquidGlass) EmeraldText else TextTertiary,
@@ -994,19 +997,35 @@ private fun BubbleQuickControlPanel(
             }
 
             val displayPaid = runner.stats.balance ?: runner.stats.paidTotal ?: runner.stats.todayGain
+            val paidValueText = when {
+                runner.stats.sessionEarned >= 0.0005 ->
+                    String.format(Locale.US, "+$%.3f", runner.stats.sessionEarned)
+                displayPaid != null -> String.format(Locale.US, "$%.2f", displayPaid)
+                else -> "—"
+            }
+            val validatedValueText = if (runner.stats.baselineValidated != null) {
+                "+${runner.stats.sessionValidated} (${runner.stats.validated ?: runner.stats.todayCount ?: runner.stats.baselineValidated})"
+            } else {
+                "${runner.stats.validated ?: runner.stats.todayCount ?: runner.completedTotal}"
+            }
+            val rejectedValueText = if (runner.stats.baselineRejected != null) {
+                "+${runner.stats.sessionRejected} (${runner.stats.rejected ?: runner.stats.baselineRejected})"
+            } else {
+                runner.stats.rejected?.toString() ?: "—"
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 MiniMetric(
-                    label = "Payé",
-                    value = displayPaid?.let { String.format(Locale.US, "$%.2f", it) } ?: "—",
+                    label = if (runner.stats.baselineEarned != null) "Gagné" else "Payé",
+                    value = paidValueText,
                     color = EmeraldText,
                     modifier = Modifier.weight(1f),
                 )
                 MiniMetric(
-                    label = "Tâches",
-                    value = "${runner.stats.todayCount ?: runner.completedTotal}",
+                    label = "Validées",
+                    value = validatedValueText,
                     color = PrSocialBlue,
                     modifier = Modifier.weight(1f),
                 )
@@ -1022,8 +1041,8 @@ private fun BubbleQuickControlPanel(
                     modifier = Modifier.weight(1f),
                 )
                 MiniMetric(
-                    label = "Rejeté",
-                    value = runner.stats.rejected?.toString() ?: "—",
+                    label = "Rejetées",
+                    value = rejectedValueText,
                     color = BlockedRose,
                     modifier = Modifier.weight(1f),
                 )

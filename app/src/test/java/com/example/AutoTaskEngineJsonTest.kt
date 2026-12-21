@@ -56,6 +56,34 @@ class AutoTaskEngineJsonTest {
         assertEquals(0.045, obj?.optDouble("gain") ?: -1.0, 0.0001)
         assertEquals(9, obj?.optInt("count"))
         assertEquals(1.85, obj?.optDouble("paid_total") ?: -1.0, 0.0001)
+        assertEquals("https://pr.social/my-tasks", AutoTaskEngine.PR_MY_TASKS_URL)
+    }
+
+    @Test
+    fun decodesMyTasksStatsPayload() {
+        val raw = "\"{\\\"r\\\":\\\"ok\\\",\\\"source\\\":\\\"my-tasks\\\",\\\"validated\\\":124,\\\"rejected\\\":3,\\\"verifying\\\":7,\\\"paid_total\\\":2.15}\""
+        val obj = AutoTaskEngine.decodeJsJsonResult(raw)
+        assertNotNull(obj)
+        assertEquals("my-tasks", obj?.optString("source"))
+        assertEquals(124, obj?.optInt("validated"))
+        assertEquals(3, obj?.optInt("rejected"))
+        assertEquals(7, obj?.optInt("verifying"))
+        assertEquals(2.15, obj?.optDouble("paid_total") ?: -1.0, 0.0001)
+    }
+
+    @Test
+    fun decodesLikeCoordinatesAndCancelResults() {
+        val locRaw = "\"{\\\"r\\\":\\\"located\\\",\\\"rate\\\":false,\\\"cx\\\":180.5,\\\"cy\\\":420.0,\\\"vw\\\":360,\\\"vh\\\":800}\""
+        val locObj = AutoTaskEngine.decodeJsJsonResult(locRaw)
+        assertNotNull(locObj)
+        assertEquals("located", locObj?.optString("r"))
+        assertEquals(180.5, locObj?.optDouble("cx") ?: -1.0, 0.01)
+        assertEquals(420.0, locObj?.optDouble("cy") ?: -1.0, 0.01)
+        assertEquals(360.0, locObj?.optDouble("vw") ?: -1.0, 0.01)
+        assertEquals(800.0, locObj?.optDouble("vh") ?: -1.0, 0.01)
+
+        val cancelObj = AutoTaskEngine.decodeJsJsonResult("\"{\\\"r\\\":\\\"cancelled\\\"}\"")
+        assertEquals("cancelled", cancelObj?.optString("r"))
     }
 
     @Test
