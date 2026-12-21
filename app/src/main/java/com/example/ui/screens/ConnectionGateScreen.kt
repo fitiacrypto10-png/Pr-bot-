@@ -598,6 +598,7 @@ fun AccountLoginModal(
         currentUrl = targetUrl
         loadAttemptToken++
         webViewRef?.apply {
+            clearCache(false)
             onResume()
             resumeTimers()
             loadUrl(targetUrl)
@@ -971,6 +972,20 @@ fun AccountLoginModal(
                                         style = MaterialTheme.typography.labelLarge,
                                     )
                                 }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(
+                                onClick = {
+                                    errorMessage = null
+                                    pageCommitted = true
+                                },
+                                modifier = Modifier.height(48.dp).testTag("login_error_show_page_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.login_action_show_page),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary,
+                                )
                             }
                         }
                     }

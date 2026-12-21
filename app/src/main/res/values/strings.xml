@@ -35,6 +35,8 @@
     <string name="login_action_retry">Réessayer</string>
     <string name="login_action_open_home">Ouvrir l\'accueil</string>
     <string name="login_action_dismiss">Masquer</string>
+    <string name="login_action_show_page">Voir la page</string>
+
 
 
     <!-- Navigation -->

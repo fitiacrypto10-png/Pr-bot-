@@ -18,7 +18,7 @@ enum class SiteTarget(
         displayName = "Instagram",
         primaryDomain = "instagram.com",
         homeUrl = "https://www.instagram.com/",
-        loginUrl = "https://www.instagram.com/accounts/login/",
+        loginUrl = "https://www.instagram.com/",
     ),
 }
 

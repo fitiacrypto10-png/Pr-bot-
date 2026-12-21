@@ -194,7 +194,18 @@ object RestrictedWebViewFactory {
                     if (request?.isForMainFrame == true) {
                         val desc = error?.description?.toString() ?: "Erreur de chargement"
                         val code = error?.errorCode ?: -1
-                        val message = friendlyErrorMessage(code, desc)
+                        val lowerDesc = desc.lowercase()
+                        // Ignore benign cancellations triggered by JS redirects inside Instagram
+                        if (lowerDesc.contains("err_aborted") ||
+                            lowerDesc.contains("err_connection_aborted")
+                        ) {
+                            return
+                        }
+                        val message = if (lowerDesc.contains("err_http_response_code_failure")) {
+                            "Le serveur a refusé la page (${site.displayName} — ERR_HTTP_RESPONSE_CODE_FAILURE). Sur l'émulateur cloud, Instagram bloque parfois l'adresse IP partagée : testez l'APK sur votre téléphone en Wi-Fi ou 4G."
+                        } else {
+                            friendlyErrorMessage(code, desc)
+                        }
                         callbacks.onConsoleLog("ERROR", "WebView", site, message)
                         callbacks.onPageError(site, message)
                     }
@@ -208,11 +219,30 @@ object RestrictedWebViewFactory {
                     super.onReceivedHttpError(view, request, errorResponse)
                     if (request?.isForMainFrame == true) {
                         val status = errorResponse?.statusCode ?: 0
+                        val reqUrl = request.url?.toString().orEmpty()
                         if (status >= 400) {
                             val reason = errorResponse?.reasonPhrase?.takeIf { it.isNotBlank() } ?: "Erreur HTTP"
-                            val message = "Le serveur a répondu HTTP $status ($reason)."
-                            callbacks.onConsoleLog("ERROR", "WebView", site, message)
-                            callbacks.onPageError(site, message)
+                            val logMsg = "HTTP $status ($reason) sur ${request.url?.host ?: site.primaryDomain}"
+                            callbacks.onConsoleLog("WARN", "WebView", site, logMsg)
+
+                            // Auto-fallback once if Instagram rejected /accounts/login/ directly
+                            if (site == SiteTarget.INSTAGRAM &&
+                                reqUrl.contains("/accounts/login") &&
+                                view?.tag != "ig_home_fallback_done"
+                            ) {
+                                view?.tag = "ig_home_fallback_done"
+                                view?.post { view.loadUrl(site.homeUrl) }
+                                return
+                            }
+
+                            if (status == 429 || status == 403 || status >= 500) {
+                                val userMsg = when (status) {
+                                    429 -> "HTTP 429 : Instagram limite temporairement cette adresse IP (fréquent sur l'émulateur cloud ou un VPN). Essayez sur votre téléphone en 4G/Wi-Fi ou attendez quelques minutes."
+                                    403 -> "HTTP 403 : Accès refusé par ${site.displayName} sur cette connexion/IP. Essayez de changer de réseau (Wi-Fi/4G) ou désactivez le VPN."
+                                    else -> "$logMsg. Réessayez dans un instant."
+                                }
+                                callbacks.onPageError(site, userMsg)
+                            }
                         }
                     }
                 }
