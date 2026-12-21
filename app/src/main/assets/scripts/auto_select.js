@@ -124,7 +124,10 @@
     var priceStr = priceMatch ? priceMatch[0] : '';
     var igMatch = cardText.match(/@[A-Za-z0-9_.]+/);
     var igHandle = igMatch ? igMatch[0] : '';
-    var uniqueKey = t + '|' + igHandle + '|' + priceStr + '|' + cardText.slice(0, 45);
+    var linkEl = card && card.querySelector ? card.querySelector('a[href]') : null;
+    var taskHref = linkEl ? (linkEl.getAttribute('href') || linkEl.href || '') : '';
+    // Unique key combines type, handle, price, target link URL, and card text snippet so 2 different tasks on the same account are fully distinct
+    var uniqueKey = t + '|' + igHandle + '|' + priceStr + '|' + taskHref + '|' + cardText.slice(0, 50);
 
     if (window.__pbTried[uniqueKey] || b.getAttribute('data-pb-tried')) {
       continue;
