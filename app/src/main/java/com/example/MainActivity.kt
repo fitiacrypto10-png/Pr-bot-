@@ -372,6 +372,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                                 viewModel.setBubbleEnabled(enabled)
                             }
                         },
+                        onVibrationChange = viewModel::setVibrationEnabled,
                         onToggleWebViewSoftwareMode = viewModel::setWebViewSoftwareMode,
                         onReturnToGate = viewModel::returnToGate,
                         onOpenScriptsTab = { viewModel.selectMainTab(MainTab.SCRIPTS) },

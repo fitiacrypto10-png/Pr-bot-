@@ -37,7 +37,7 @@
   }
 
   var start = find(/^Commencer/i);
-  var check = find(/V[ée]rifier mon abonnement/i) || find(/V[ée]rifier mon j['’]aime/i);
+  var check = find(/V[ée]رifier mon abonnement/i) || find(/V[ée]rifier mon abonnement/i) || find(/V[ée]rifier mon j['’]aime/i);
   var close = find(/^Fermer/i);
   var text = panelText();
 
@@ -65,8 +65,20 @@
     return JSON.stringify({ r: 'none' });
   }
 
+  // Detect "Vous avez déjà une tâche en cours" concurrency error popup
+  var isAlreadyInProgress = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours/i.test(text);
+  if (isAlreadyInProgress) {
+    var closeAlert = find(/^Fermer|×|X|OK/i) || document.querySelector('.close, [aria-label*="Fermer"], [aria-label*="Close"], button.btn-close');
+    if (closeAlert) {
+      closeAlert.click();
+    } else if (close) {
+      close.click();
+    }
+    return JSON.stringify({ r: 'inprogress_alert', text: text.slice(0, 100) });
+  }
+
   // Detect already completed, expired, or unavailable tasks inside panel
-  var isExpiredOrDone = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|d[ée]j[àa]\s+effectu[ée]e/i.test(text);
+  var isExpiredOrDone = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]ت[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|d[ée]j[àa]\s+effectu[ée]e/i.test(text);
   var nextTask = find(/^T[âa]che suivante/i);
   if (isExpiredOrDone) {
     if (nextTask) {

@@ -183,6 +183,7 @@ fun BrowserWorkspace(
     onScriptDispatchResult: (Long, String, SiteTarget, Boolean, String) -> Unit,
     onRunScript: (ScriptEntity, SiteTarget) -> Unit,
     onToggleBubbleEnabled: (Boolean) -> Unit,
+    onVibrationChange: (Boolean) -> Unit,
     onToggleWebViewSoftwareMode: (Boolean) -> Unit,
     onReturnToGate: () -> Unit,
     onOpenScriptsTab: () -> Unit,
@@ -1084,6 +1085,27 @@ fun BrowserWorkspace(
                                     modifier = Modifier.height(40.dp),
                                 )
                             }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Vibration de validation",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                            Switch(
+                                checked = autoRunnerState.vibrationEnabled,
+                                onCheckedChange = onVibrationChange,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = EmeraldPrimary,
+                                    checkedTrackColor = EmeraldContainer,
+                                ),
+                                modifier = Modifier.testTag("menu_vibration_switch"),
+                            )
                         }
                     }
                 }

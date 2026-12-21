@@ -281,6 +281,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoTaskEngine.setCooldownSeconds(seconds)
     }
 
+    fun setVibrationEnabled(enabled: Boolean) {
+        autoTaskEngine.setVibrationEnabled(enabled)
+    }
+
     fun toggleRunnerPanel() {
         _uiState.update { it.copy(runnerPanelExpanded = !it.runnerPanelExpanded) }
     }

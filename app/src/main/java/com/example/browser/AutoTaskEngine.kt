@@ -1,6 +1,7 @@
 package com.example.browser
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -89,6 +90,7 @@ data class AutoRunnerState(
     val cooldownSeconds: Int = 6,
     val maxTasksPerSession: Int = AutoTaskEngine.BATCH_TASK_LIMIT,
     val activeScriptView: Boolean = false,
+    val vibrationEnabled: Boolean = false,
 )
 
 interface WebViewAccessor {
@@ -141,6 +143,10 @@ class AutoTaskEngine(
 
     fun setMaxTasks(max: Int) {
         _state.update { it.copy(maxTasksPerSession = max.coerceIn(1, 100)) }
+    }
+
+    fun setVibrationEnabled(enabled: Boolean) {
+        _state.update { it.copy(vibrationEnabled = enabled) }
     }
 
     fun onPageFinished(site: SiteTarget, url: String) {
@@ -476,6 +482,12 @@ class AutoTaskEngine(
                 }
 
                 when (panelCode) {
+                    "inprogress_alert" -> {
+                        _state.update { it.copy(lastDetail = "Tâche en cours détectée — reprise...") }
+                        log("INFO", "auto_panel", "PR.SOCIAL", "Alerte 'Tâche en cours' détectée — fermeture et reprise.")
+                        delay(1400)
+                        continue
+                    }
                     "skipped" -> {
                         skipContinue = true
                         _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Tâche ignorée") }
@@ -712,6 +724,18 @@ class AutoTaskEngine(
 
                 if (verified) {
                     tasksSinceMyTasksSync++
+                    if (_state.value.vibrationEnabled) {
+                        try {
+                            val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                vibrator?.vibrate(android.os.VibrationEffect.createOneShot(70, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                            } else {
+                                @Suppress("DEPRECATION")
+                                vibrator?.vibrate(70L)
+                            }
+                        } catch (_: Exception) {}
+                    }
+
                     _state.update {
                         it.copy(
                             completedInSession = it.completedInSession + 1,
