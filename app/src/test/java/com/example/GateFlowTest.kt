@@ -1,11 +1,18 @@
 package com.example
 
+import com.example.service.CreatorLinks
 import com.example.ui.MainUiState
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GateFlowTest {
+
+    @Test
+    fun creatorFacebookUrlMatchesRequestedProfile() {
+        assertEquals("https://www.facebook.com/hikaryfps", CreatorLinks.FACEBOOK_URL)
+    }
 
     @Test
     fun gateStartsLockedUntilBothAccountsConnect() {

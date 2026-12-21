@@ -1,13 +1,25 @@
 package com.example
 
+import android.webkit.WebView
 import com.example.browser.AutoTaskEngine
+import com.example.browser.RunnerPhase
+import com.example.browser.WebViewAccessor
+import com.example.domain.SiteTarget
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -51,6 +63,40 @@ class AutoTaskEngineJsonTest {
         assertEquals("01:05", AutoTaskEngine.formatCountdownMmSs(65))
         assertEquals("00:00", AutoTaskEngine.formatCountdownMmSs(0))
         assertEquals("00:00", AutoTaskEngine.formatCountdownMmSs(-10))
+    }
+
+    @Test
+    fun engineStaysRunningWhenWebViewsUnavailableUntilExplicitlyStopped() = runBlocking {
+        val appContext = RuntimeEnvironment.getApplication()
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val engine = AutoTaskEngine(
+                context = appContext,
+                scope = testScope,
+                log = { _, _, _, _ -> },
+                onBlockedExternal = { _, _, _ -> },
+                onToast = {},
+            )
+            engine.attachAccessor(
+                object : WebViewAccessor {
+                    override fun getWebView(site: SiteTarget): WebView? = null
+                    override fun switchVisibleSite(site: SiteTarget) {}
+                    override fun loadUrl(site: SiteTarget, url: String) {}
+                }
+            )
+
+            engine.start()
+            delay(2_200L)
+
+            assertTrue("Engine must remain running until stop() is called", engine.state.value.isRunning)
+            assertEquals(RunnerPhase.PAUSED, engine.state.value.phase)
+
+            engine.stop()
+            assertFalse("Engine must stop only when stop() is called", engine.state.value.isRunning)
+            assertEquals(RunnerPhase.IDLE, engine.state.value.phase)
+        } finally {
+            testScope.cancel()
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -40,8 +41,10 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.browser.RestrictedWebViewFactory
 import com.example.domain.SiteTarget
+import com.example.service.CreatorLinks
 import com.example.ui.MainTab
 import com.example.ui.MainViewModel
 import com.example.ui.screens.AccountLoginModal
@@ -167,6 +171,35 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
         viewModel.consumeToast()
     }
 
+    LaunchedEffect(uiState.showCreatorSupportBanner) {
+        if (!uiState.showCreatorSupportBanner) return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = "${context.getString(R.string.creator_support_notif_title)} — ${context.getString(R.string.creator_support_notif_body)}",
+            actionLabel = context.getString(R.string.creator_support_action),
+            withDismissAction = true,
+            duration = SnackbarDuration.Long,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            try {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(CreatorLinks.FACEBOOK_URL))
+                )
+            } catch (_: Exception) {
+                // Safe no-op if no browser is installed
+            }
+        }
+        viewModel.dismissCreatorSupport()
+    }
+
+    BackHandler(
+        enabled = autoRunnerState.isRunning &&
+            !uiState.isEditorOpen &&
+            uiState.activeLoginSheet == null &&
+            (!uiState.isBrowserUnlocked || uiState.activeMainTab == MainTab.BROWSER)
+    ) {
+        (context as? Activity)?.moveTaskToBack(true)
+    }
+
     BackHandler(
         enabled = uiState.isBrowserUnlocked &&
             uiState.activeMainTab != MainTab.BROWSER &&
@@ -186,6 +219,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         snackbarData = data,
                         containerColor = ObsidianSurfaceElevated,
                         contentColor = TextPrimary,
+                        actionColor = EmeraldPrimary,
                     )
                 }
             },

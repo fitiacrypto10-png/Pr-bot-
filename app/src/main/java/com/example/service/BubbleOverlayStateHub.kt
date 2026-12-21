@@ -13,12 +13,17 @@ data class BubbleOverlaySnapshot(
     val runner: AutoRunnerState = AutoRunnerState(),
     val activeSite: SiteTarget = SiteTarget.PR_SOCIAL,
     val hasBlockedAlert: Boolean = false,
+    val forceClassic: Boolean = false,
 )
 
 sealed interface BubbleOverlayCommand {
     data object StartRunner : BubbleOverlayCommand
     data object StopRunner : BubbleOverlayCommand
     data object HideOverlay : BubbleOverlayCommand
+}
+
+object CreatorLinks {
+    const val FACEBOOK_URL = "https://www.facebook.com/hikaryfps"
 }
 
 /**

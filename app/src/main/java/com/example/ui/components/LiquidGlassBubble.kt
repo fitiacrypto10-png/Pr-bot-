@@ -133,11 +133,17 @@ object BubbleCapabilities {
     val isAndroid10OrAbove: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
+    val isAndroid12OrAbove: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
     val isAgslSupported: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     fun effectiveLiquidGlass(forceClassic: Boolean): Boolean =
         isAndroid10OrAbove && !forceClassic
+
+    fun effectiveBackdropBlur(forceClassic: Boolean): Boolean =
+        isAndroid12OrAbove && !forceClassic
 
     fun rendererBadgeLabel(forceClassic: Boolean): String = when {
         !isAndroid10OrAbove -> "Classique (Android < 10)"
@@ -282,6 +288,7 @@ fun FloatingAssistantBubbleOverlay(
     modifier: Modifier = Modifier,
 ) {
     val useLiquidGlass = BubbleCapabilities.effectiveLiquidGlass(forceClassic)
+    val useBackdropBlur = BubbleCapabilities.effectiveBackdropBlur(forceClassic)
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
@@ -383,7 +390,7 @@ fun FloatingAssistantBubbleOverlay(
                 quickScripts = quickScripts,
                 accentColor = accentColor,
                 useLiquidGlass = useLiquidGlass,
-                backdrop = backdrop,
+                backdrop = if (useBackdropBlur) backdrop else null,
                 modeBadge = BubbleCapabilities.rendererBadgeLabel(forceClassic),
                 onStartRunner = {
                     onStartRunner()
@@ -500,7 +507,7 @@ fun FloatingAssistantBubbleOverlay(
 
         Box(
             contentAlignment = Alignment.Center,
-            modifier = if (useLiquidGlass && backdrop != null) {
+            modifier = if (useBackdropBlur && backdrop != null) {
                 baseModifier.drawBackdrop(
                     backdrop = backdrop,
                     shape = { CircleShape },
@@ -524,7 +531,7 @@ fun FloatingAssistantBubbleOverlay(
                 baseModifier
             },
         ) {
-            if (useLiquidGlass && backdrop == null) {
+            if (useLiquidGlass && (!useBackdropBlur || backdrop == null)) {
                 LiquidGlassBubbleVisual(
                     accentColor = accentColor,
                     isActive = runner.isRunning || isAlert,

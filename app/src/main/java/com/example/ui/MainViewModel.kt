@@ -88,6 +88,7 @@ data class MainUiState(
     val bubbleEnabled: Boolean = true,
     val bubbleForceClassic: Boolean = false,
     val webViewSoftwareMode: Boolean = false,
+    val showCreatorSupportBanner: Boolean = false,
 ) {
     val connectedCount: Int
         get() = (if (isPrSocialConnected) 1 else 0) + (if (isInstagramConnected) 1 else 0)
@@ -152,13 +153,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var wasRunning = false
             autoRunnerState.collect { runner ->
                 val state = _uiState.value
-                BubbleOverlayStateHub.update(
-                    BubbleOverlaySnapshot(
-                        runner = runner,
-                        activeSite = state.activeBrowserSite,
-                        hasBlockedAlert = state.lastBlockedBannerHost != null,
-                    )
-                )
+                publishOverlaySnapshot(runner)
                 if (runner.isRunning) {
                     wasRunning = true
                     val title = if (runner.batchRestRemainingSeconds > 0) {
@@ -183,6 +178,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             AutoRunnerForegroundService.stopRequests.collect {
                 autoTaskEngine.stop("Arrêté depuis la notification")
+                _uiState.update { it.copy(showCreatorSupportBanner = true) }
             }
         }
 
@@ -190,8 +186,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             BubbleOverlayStateHub.commands.collect { command ->
                 when (command) {
-                    BubbleOverlayCommand.StartRunner -> startAutoRunner()
-                    BubbleOverlayCommand.StopRunner -> stopAutoRunner()
+                    BubbleOverlayCommand.StartRunner -> {
+                        if (!_uiState.value.isBrowserUnlocked && _uiState.value.canUnlockBrowser) {
+                            startFromGate()
+                        } else {
+                            startAutoRunner()
+                        }
+                    }
+                    BubbleOverlayCommand.StopRunner -> stopAutoRunner("Arrêté depuis la bulle")
                     BubbleOverlayCommand.HideOverlay -> {
                         sessionPrefs.bubbleEnabled = false
                         _uiState.update { it.copy(bubbleEnabled = false) }
@@ -224,12 +226,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoTaskEngine.detachAccessor()
     }
 
+    private fun publishOverlaySnapshot(runner: AutoRunnerState = autoRunnerState.value) {
+        val state = _uiState.value
+        BubbleOverlayStateHub.update(
+            BubbleOverlaySnapshot(
+                runner = runner,
+                activeSite = state.activeBrowserSite,
+                hasBlockedAlert = state.lastBlockedBannerHost != null,
+                forceClassic = state.bubbleForceClassic,
+            )
+        )
+    }
+
     fun startAutoRunner() {
+        _uiState.update { it.copy(showCreatorSupportBanner = false) }
         autoTaskEngine.start()
     }
 
     fun stopAutoRunner() {
-        autoTaskEngine.stop()
+        stopAutoRunner("Arrêté par l'utilisateur")
+    }
+
+    fun stopAutoRunner(reason: String) {
+        val wasRunning = autoRunnerState.value.isRunning
+        autoTaskEngine.stop(reason)
+        if (wasRunning) {
+            AutoRunnerForegroundService.showCreatorSupportNotification(getApplication())
+            _uiState.update { it.copy(showCreatorSupportBanner = true) }
+        }
+    }
+
+    fun dismissCreatorSupport() {
+        _uiState.update { it.copy(showCreatorSupportBanner = false) }
     }
 
     fun setTaskMode(mode: TaskMode) {
@@ -270,6 +298,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setBubbleForceClassic(forceClassic: Boolean) {
         sessionPrefs.bubbleForceClassic = forceClassic
         _uiState.update { it.copy(bubbleForceClassic = forceClassic) }
+        publishOverlaySnapshot()
     }
 
     fun setWebViewSoftwareMode(enabled: Boolean) {
@@ -308,6 +337,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
             )
         }
+        publishOverlaySnapshot()
     }
 
     fun openLoginSheet(site: SiteTarget) {
@@ -447,6 +477,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectBrowserSite(site: SiteTarget) {
         _uiState.update { it.copy(activeBrowserSite = site, activeMainTab = MainTab.BROWSER) }
+        publishOverlaySnapshot()
     }
 
     fun toggleQuickScriptsBar() {

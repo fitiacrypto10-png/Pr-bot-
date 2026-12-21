@@ -1,8 +1,9 @@
 <resources>
     <string name="app_name">PR SRY</string>
 
-    <!-- Gate Screen -->
-    <string name="gate_badge_restricted">SANDBOX STRICT • 2 SITES</string>
+    <!-- Gate Screen (Christmas Edition) -->
+    <string name="gate_badge_restricted">ÉDITION NOËL • 2 SITES</string>
+    <string name="gate_christmas_greeting">Joyeuses Fêtes</string>
     <string name="gate_title">Connectez vos comptes</string>
     <string name="gate_subtitle">Le navigateur est verrouillé tant que PR.SOCIAL et Instagram ne sont pas connectés. Aucun autre site ne peut être ouvert.</string>
     <string name="gate_progress_label">%1$d / 2 comptes connectés</string>
@@ -11,6 +12,9 @@
     <string name="gate_open_browser_locked">Connectez les 2 comptes pour démarrer</string>
     <string name="gate_start_pr_sry">Démarrer PR SRY</string>
     <string name="gate_open_browser_only">Ouvrir le navigateur seulement</string>
+    <string name="creator_support_notif_title">Tâches arrêtées · Soutenez le créateur</string>
+    <string name="creator_support_notif_body">Suivez Hikary FPS sur Facebook pour soutenir le créateur.</string>
+    <string name="creator_support_action">Suivre</string>
     <string name="gate_step_pr">01</string>
     <string name="gate_step_ig">02</string>
     <string name="gate_pr_name">PR.SOCIAL</string>

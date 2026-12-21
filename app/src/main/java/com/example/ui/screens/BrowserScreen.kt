@@ -89,6 +89,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
@@ -380,6 +383,30 @@ fun BrowserWorkspace(
         }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, webViewHolder, autoRunnerState.isRunning) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (autoRunnerState.isRunning &&
+                (event == Lifecycle.Event.ON_PAUSE ||
+                    event == Lifecycle.Event.ON_STOP ||
+                    event == Lifecycle.Event.ON_RESUME)
+            ) {
+                webViewHolder.prWebView?.apply {
+                    onResume()
+                    resumeTimers()
+                }
+                webViewHolder.igWebView?.apply {
+                    onResume()
+                    resumeTimers()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     DisposableEffect(webViewHolder) {
         onAttachAccessor(
             object : WebViewAccessor {
@@ -392,8 +419,12 @@ fun BrowserWorkspace(
                 override fun loadUrl(site: SiteTarget, url: String) {
                     if (site == SiteTarget.PR_SOCIAL) prErrorMessage = null
                     else igErrorMessage = null
-                    webViewHolder.get(site)?.post {
-                        webViewHolder.get(site)?.loadUrl(url)
+                    webViewHolder.get(site)?.let { wv ->
+                        wv.post {
+                            wv.onResume()
+                            wv.resumeTimers()
+                            wv.loadUrl(url)
+                        }
                     }
                 }
             }
@@ -596,15 +627,12 @@ fun BrowserWorkspace(
             }
         }
 
-        // Persistent Dual WebView Stack kept alive via zIndex + alpha (avoids MIUI/Compose INVISIBLE black-screen bug)
+        // Persistent Dual WebView Stack kept at full bounds so DOM layout/visibility checks still work in background tabs
         Box(
-            modifier = if (isVisible) {
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            } else {
-                Modifier.size(0.dp)
-            },
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .graphicsLayer { alpha = if (isVisible) 1f else 0f },
         ) {
             val prIsActive = isVisible && activeSite == SiteTarget.PR_SOCIAL
             val igIsActive = isVisible && activeSite == SiteTarget.INSTAGRAM

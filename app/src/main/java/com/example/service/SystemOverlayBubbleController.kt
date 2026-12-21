@@ -17,6 +17,7 @@ import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.text.TextUtils
@@ -40,6 +41,7 @@ import androidx.dynamicanimation.animation.SpringForce
 import com.example.MainActivity
 import com.example.browser.AutoTaskEngine
 import com.example.browser.RunnerPhase
+import com.example.ui.components.BubbleCapabilities
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
@@ -114,6 +116,8 @@ class SystemOverlayBubbleController(
 
     private var isExpanded = false
     private var lastSnapshot = BubbleOverlaySnapshot()
+    private var useLiquidGlass: Boolean = BubbleCapabilities.effectiveLiquidGlass(false)
+    private var showCreatorSupportInCard: Boolean = false
     private var snapSpring: SpringAnimation? = null
     private var scaleXSpring: SpringAnimation? = null
     private var scaleYSpring: SpringAnimation? = null
@@ -128,6 +132,7 @@ class SystemOverlayBubbleController(
     private var cardStatusText: TextView? = null
     private var cardAccountText: TextView? = null
     private var cardActionButton: TextView? = null
+    private var creatorSupportRow: LinearLayout? = null
 
     private fun dp(value: Float): Int = (value * density + 0.5f).toInt()
     private fun dpF(value: Float): Float = value * density
@@ -209,6 +214,7 @@ class SystemOverlayBubbleController(
         }
 
         val view = MorphingBubbleView(context, density).apply {
+            setLiquidGlassEnabled(useLiquidGlass)
             setShape(BubbleDockShape.EDGE_RIGHT, animate = false)
 
             var downRawX = 0f
@@ -224,15 +230,19 @@ class SystemOverlayBubbleController(
                     MotionEvent.ACTION_DOWN -> {
                         snapSpring?.cancel()
                         velocityTracker?.recycle()
-                        velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
+                        velocityTracker = if (useLiquidGlass) {
+                            VelocityTracker.obtain().apply { addMovement(event) }
+                        } else null
                         downRawX = event.rawX
                         downRawY = event.rawY
                         startX = p.x
                         startY = p.y
                         moved = false
 
-                        setTouchHighlight(event.x, event.y, true)
-                        springScaleTo(this, 1.15f, 1.15f, damping = 0.46f, stiffness = 420f)
+                        if (useLiquidGlass) {
+                            setTouchHighlight(event.x, event.y, true)
+                            springScaleTo(this, 1.15f, 1.15f, damping = 0.46f, stiffness = 420f)
+                        }
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
@@ -251,16 +261,17 @@ class SystemOverlayBubbleController(
                         p.x = (startX + dx).coerceIn(0, (sw - p.width).coerceAtLeast(0))
                         p.y = (startY + dy).coerceIn(dp(24f), (sh - p.height - dp(24f)).coerceAtLeast(dp(24f)))
 
-                        // iPhone jelly deformation reactive to drag velocity
-                        val stretchX = (1.11f + (abs(vx) / 4800f).coerceAtMost(0.11f) - (abs(vy) / 7600f).coerceAtMost(0.08f))
-                            .coerceIn(0.95f, 1.22f)
-                        val stretchY = (1.11f + (abs(vy) / 4800f).coerceAtMost(0.11f) - (abs(vx) / 7600f).coerceAtMost(0.08f))
-                            .coerceIn(0.95f, 1.22f)
-                        v.scaleX = stretchX
-                        v.scaleY = stretchY
-
-                        setDragSpecular(vx, vy)
-                        setTouchHighlight(event.x, event.y, true)
+                        if (useLiquidGlass) {
+                            // iPhone jelly deformation reactive to drag velocity
+                            val stretchX = (1.11f + (abs(vx) / 4800f).coerceAtMost(0.11f) - (abs(vy) / 7600f).coerceAtMost(0.08f))
+                                .coerceIn(0.95f, 1.22f)
+                            val stretchY = (1.11f + (abs(vy) / 4800f).coerceAtMost(0.11f) - (abs(vx) / 7600f).coerceAtMost(0.08f))
+                                .coerceIn(0.95f, 1.22f)
+                            v.scaleX = stretchX
+                            v.scaleY = stretchY
+                            setDragSpecular(vx, vy)
+                            setTouchHighlight(event.x, event.y, true)
+                        }
 
                         val nextShape = BubbleDockShape.resolve(
                             x = p.x,
@@ -271,7 +282,7 @@ class SystemOverlayBubbleController(
                             edgeThresholdPx = dp(30f),
                             cornerThresholdPx = dp(96f),
                         )
-                        setShape(nextShape, animate = true)
+                        setShape(nextShape, animate = useLiquidGlass)
                         safeUpdateLayout(this, p)
                         true
                     }
@@ -282,9 +293,14 @@ class SystemOverlayBubbleController(
                         vt?.recycle()
                         velocityTracker = null
 
-                        setTouchHighlight(event.x, event.y, false)
-                        setDragSpecular(0f, 0f)
-                        springScaleTo(this, 1.0f, 1.0f, damping = 0.40f, stiffness = 320f)
+                        if (useLiquidGlass) {
+                            setTouchHighlight(event.x, event.y, false)
+                            setDragSpecular(0f, 0f)
+                            springScaleTo(this, 1.0f, 1.0f, damping = 0.40f, stiffness = 320f)
+                        } else {
+                            v.scaleX = 1f
+                            v.scaleY = 1f
+                        }
 
                         if (!moved && event.actionMasked == MotionEvent.ACTION_UP) {
                             expandToCard()
@@ -353,9 +369,16 @@ class SystemOverlayBubbleController(
             edgeThresholdPx = dp(12f),
             cornerThresholdPx = dp(96f),
         )
-        view.setShape(finalShape, animate = true)
+        view.setShape(finalShape, animate = useLiquidGlass)
 
         snapSpring?.cancel()
+        if (!useLiquidGlass) {
+            params.x = targetX
+            params.y = clampedY
+            safeUpdateLayout(view, params)
+            return
+        }
+
         val holder = FloatValueHolder(params.x.toFloat())
         snapSpring = SpringAnimation(holder, targetX.toFloat()).apply {
             spring = SpringForce(targetX.toFloat()).apply {
@@ -397,21 +420,25 @@ class SystemOverlayBubbleController(
 
         val card = buildExpandedCard()
         try {
-            card.alpha = 0f
-            card.scaleX = 0.80f
-            card.scaleY = 0.80f
+            if (useLiquidGlass) {
+                card.alpha = 0f
+                card.scaleX = 0.80f
+                card.scaleY = 0.80f
+            }
             windowManager.addView(card, params)
             cardView = card
             cardParams = params
             isExpanded = true
             render(lastSnapshot)
-            card.animate()
-                .alpha(1f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(240L)
-                .setInterpolator(OvershootInterpolator(0.95f))
-                .start()
+            if (useLiquidGlass) {
+                card.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(240L)
+                    .setInterpolator(OvershootInterpolator(0.95f))
+                    .start()
+            }
         } catch (_: Exception) {
             cardView = null
             cardParams = null
@@ -427,6 +454,7 @@ class SystemOverlayBubbleController(
         val onLeft = lastX + dp(125f) < screenWidth() / 2
         detachView(cardView)
         cardView = null
+        creatorSupportRow = null
         isExpanded = false
         attachBubble()
         bubbleView?.let { bv ->
@@ -446,9 +474,11 @@ class SystemOverlayBubbleController(
                     animate = false,
                 )
                 safeUpdateLayout(bv, bp)
-                bv.scaleX = 0.72f
-                bv.scaleY = 0.72f
-                springScaleTo(bv, 1f, 1f, damping = 0.48f, stiffness = 360f)
+                if (useLiquidGlass) {
+                    bv.scaleX = 0.72f
+                    bv.scaleY = 0.72f
+                    springScaleTo(bv, 1f, 1f, damping = 0.48f, stiffness = 360f)
+                }
             }
         }
     }
@@ -462,16 +492,25 @@ class SystemOverlayBubbleController(
     }
 
     private fun buildCardBackground(): GradientDrawable =
-        GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(
-                Color.parseColor("#D41A263C"),
-                Color.parseColor("#DC101826"),
-            ),
-        ).apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpF(20f)
-            setStroke(dp(1.2f), Color.parseColor("#78FFFFFF"))
+        if (useLiquidGlass) {
+            GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.parseColor("#D41A263C"),
+                    Color.parseColor("#DC101826"),
+                ),
+            ).apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpF(20f)
+                setStroke(dp(1.2f), Color.parseColor("#78FFFFFF"))
+            }
+        } else {
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpF(16f)
+                setColor(Color.parseColor("#F5111827"))
+                setStroke(dp(1.2f), Color.parseColor("#FF334155"))
+            }
         }
 
     private fun buildExpandedCard(): LinearLayout {
@@ -640,18 +679,85 @@ class SystemOverlayBubbleController(
                 dp(40f),
             )
             setOnClickListener { btn ->
-                btn.animate().scaleX(0.95f).scaleY(0.95f).setDuration(75L).withEndAction {
-                    btn.animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
-                }.start()
+                if (useLiquidGlass) {
+                    btn.animate().scaleX(0.95f).scaleY(0.95f).setDuration(75L).withEndAction {
+                        btn.animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
+                    }.start()
+                }
                 if (lastSnapshot.runner.isRunning) {
+                    showCreatorSupportInCard = true
+                    creatorSupportRow?.visibility = View.VISIBLE
                     BubbleOverlayStateHub.send(BubbleOverlayCommand.StopRunner)
                 } else {
+                    showCreatorSupportInCard = false
+                    creatorSupportRow?.visibility = View.GONE
                     BubbleOverlayStateHub.send(BubbleOverlayCommand.StartRunner)
                 }
             }
         }
         cardActionButton = actionBtn
         root.addView(actionBtn)
+
+        val supportRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = if (showCreatorSupportInCard && !lastSnapshot.runner.isRunning) View.VISIBLE else View.GONE
+            setPadding(dp(8f), dp(6f), dp(6f), dp(6f))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8f) }
+            background = GradientDrawable().apply {
+                cornerRadius = dpF(10f)
+                setColor(Color.parseColor("#CC16243B"))
+                setStroke(dp(1f), Color.parseColor("#881877F2"))
+            }
+
+            val supportLabel = TextView(context).apply {
+                text = "Soutenez Hikary FPS"
+                setTextColor(Color.parseColor("#E2E8F0"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            val followBtn = TextView(context).apply {
+                text = "Suivre"
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+                background = GradientDrawable().apply {
+                    cornerRadius = dpF(8f)
+                    setColor(Color.parseColor("#1877F2"))
+                }
+                setOnClickListener {
+                    openCreatorFacebook()
+                    showCreatorSupportInCard = false
+                    this@apply.visibility = View.GONE
+                }
+            }
+
+            val dismissBtn = TextView(context).apply {
+                text = "✕"
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#94A3B8"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                layoutParams = LinearLayout.LayoutParams(dp(24f), dp(24f)).apply { marginStart = dp(4f) }
+                setOnClickListener {
+                    showCreatorSupportInCard = false
+                    this@apply.visibility = View.GONE
+                }
+            }
+
+            addView(supportLabel)
+            addView(followBtn)
+            addView(dismissBtn)
+        }
+        creatorSupportRow = supportRow
+        root.addView(supportRow)
 
         return root
     }
@@ -700,7 +806,17 @@ class SystemOverlayBubbleController(
     }
 
     private fun render(snapshot: BubbleOverlaySnapshot) {
+        val nextLiquid = BubbleCapabilities.effectiveLiquidGlass(snapshot.forceClassic)
+        if (nextLiquid != useLiquidGlass) {
+            useLiquidGlass = nextLiquid
+            bubbleView?.setLiquidGlassEnabled(nextLiquid)
+            cardView?.background = buildCardBackground()
+        }
+
         val runner = snapshot.runner
+        if (runner.isRunning) {
+            showCreatorSupportInCard = false
+        }
         val isResting = runner.phase == RunnerPhase.BATCH_COOLDOWN && runner.batchRestRemainingSeconds > 0
         val isAlert = runner.phase == RunnerPhase.RATE_LIMITED ||
             runner.phase == RunnerPhase.NEEDS_LOGIN ||
@@ -721,6 +837,7 @@ class SystemOverlayBubbleController(
         }
 
         bubbleView?.let { bv ->
+            bv.setLiquidGlassEnabled(nextLiquid)
             bv.accentColor = accentColor
             bv.badgeText = badgeText
             bv.isRunning = runner.isRunning
@@ -758,6 +875,9 @@ class SystemOverlayBubbleController(
                     setStroke(dp(1f), Color.parseColor("#55FFFFFF"))
                 }
             }
+
+            creatorSupportRow?.visibility =
+                if (showCreatorSupportInCard && !runner.isRunning) View.VISIBLE else View.GONE
         }
     }
 
@@ -766,6 +886,17 @@ class SystemOverlayBubbleController(
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            // Safe no-op
+        }
+    }
+
+    private fun openCreatorFacebook() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(CreatorLinks.FACEBOOK_URL)).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         try {
             context.startActivity(intent)
@@ -786,6 +917,7 @@ class SystemOverlayBubbleController(
         private val density: Float,
     ) : FrameLayout(context) {
         private var currentShape: BubbleDockShape = BubbleDockShape.ORB
+        private var liquidGlassEnabled: Boolean = true
         var accentColor: Int = Color.parseColor("#10E89F")
         var badgeText: String = "PR"
         var isRunning: Boolean = false
@@ -857,9 +989,30 @@ class SystemOverlayBubbleController(
 
         private fun dp(v: Float): Float = v * density
 
+        fun setLiquidGlassEnabled(enabled: Boolean) {
+            if (liquidGlassEnabled == enabled) return
+            liquidGlassEnabled = enabled
+            if (!enabled) {
+                shimmerAnimator?.cancel()
+                shimmerAnimator = null
+                morphAnimator?.cancel()
+                morphAnimator = null
+                touchAnimator?.cancel()
+                touchAnimator = null
+                touchFactor = 0f
+                scaleX = 1f
+                scaleY = 1f
+            } else if (isAttachedToWindow) {
+                startShimmerLoop()
+            }
+            invalidate()
+        }
+
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
-            startShimmerLoop()
+            if (liquidGlassEnabled) {
+                startShimmerLoop()
+            }
         }
 
         override fun onDetachedFromWindow() {
@@ -875,6 +1028,7 @@ class SystemOverlayBubbleController(
         private var lastShimmerFrameMs = 0L
 
         private fun startShimmerLoop() {
+            if (!liquidGlassEnabled) return
             shimmerAnimator?.cancel()
             shimmerAnimator = ValueAnimator.ofFloat(0f, (Math.PI * 2.0).toFloat()).apply {
                 duration = 5600L
@@ -895,6 +1049,7 @@ class SystemOverlayBubbleController(
         }
 
         fun setTouchHighlight(x: Float, y: Float, pressed: Boolean) {
+            if (!liquidGlassEnabled) return
             touchX = x
             touchY = y
             val target = if (pressed) 1f else 0f
@@ -911,6 +1066,7 @@ class SystemOverlayBubbleController(
         }
 
         fun setDragSpecular(vx: Float, vy: Float) {
+            if (!liquidGlassEnabled) return
             val speed = hypot(vx, vy).coerceAtLeast(1f)
             specularTiltX = if (speed > 20f) (-0.32f - (vx / 2600f).coerceIn(-0.35f, 0.35f)) else -0.32f
             specularTiltY = if (speed > 20f) (-0.38f - (vy / 2600f).coerceIn(-0.30f, 0.30f)) else -0.38f
@@ -922,7 +1078,7 @@ class SystemOverlayBubbleController(
             val innerSize = if (width > 0) (width - glassInset * 2f) else dp(50f)
             computeRadiiFor(shape, innerSize, targetRadii)
 
-            if (!animate || width <= 0) {
+            if (!animate || !liquidGlassEnabled || width <= 0) {
                 targetRadii.copyInto(currentRadii)
                 invalidateOutline()
                 invalidate()
@@ -1007,6 +1163,28 @@ class SystemOverlayBubbleController(
 
             glassPath.reset()
             glassPath.addRoundRect(rect, currentRadii, Path.Direction.CW)
+
+            if (!liquidGlassEnabled) {
+                // Lightweight solid classic bubble for Android < 10 or manual classic mode (zero shaders / zero lag)
+                bodyPaint.shader = null
+                bodyPaint.color = Color.parseColor("#FF151E2E")
+                canvas.drawPath(glassPath, bodyPaint)
+
+                hairlinePaint.shader = null
+                hairlinePaint.strokeWidth = dp(1.8f)
+                hairlinePaint.color = accentColor
+                canvas.drawPath(glassPath, hairlinePaint)
+
+                val dotRadius = dp(2.9f)
+                dotPaint.color = accentColor
+                canvas.drawCircle(cx, rect.top + dp(10.5f), dotRadius, dotPaint)
+
+                textPaint.textSize = if (badgeText.length >= 4) dp(9.0f) else dp(11.8f)
+                val fm = textPaint.fontMetrics
+                val textY = rect.top + innerH * 0.62f - (fm.ascent + fm.descent) / 2f
+                canvas.drawText(badgeText, cx, textY, textPaint)
+                return
+            }
 
             // 1. Soft elevation ambient glow + shadow halo outside glass
             shadowPaint.shader = RadialGradient(
