@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -77,6 +78,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -94,6 +96,7 @@ import com.example.browser.AutoTaskEngine
 import com.example.browser.RunnerPhase
 import com.example.data.ScriptEntity
 import com.example.domain.SiteTarget
+import com.example.service.BubbleDockShape
 import com.example.ui.theme.BlockedRose
 import com.example.ui.theme.EmeraldOnPrimary
 import com.example.ui.theme.EmeraldPrimary
@@ -304,6 +307,37 @@ fun FloatingAssistantBubbleOverlay(
     var dragVelX by remember { mutableFloatStateOf(0f) }
     var dragVelY by remember { mutableFloatStateOf(0f) }
     var isExpanded by remember { mutableStateOf(false) }
+    var dockShape by remember { mutableStateOf(BubbleDockShape.EDGE_RIGHT) }
+    var panelDragOffsetX by remember { mutableFloatStateOf(0f) }
+    var panelDragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    val cornerSpring = spring<androidx.compose.ui.unit.Dp>(
+        dampingRatio = 0.64f,
+        stiffness = Spring.StiffnessMediumLow,
+    )
+    val orbR = 28.dp
+    val edgeOuterR = 8.dp
+    val edgeInnerR = 24.dp
+    val cornerMidR = 14.dp
+    val targetCorners = when (dockShape) {
+        BubbleDockShape.ORB -> listOf(orbR, orbR, orbR, orbR)
+        BubbleDockShape.EDGE_LEFT -> listOf(edgeOuterR, edgeInnerR, edgeInnerR, edgeOuterR)
+        BubbleDockShape.EDGE_RIGHT -> listOf(edgeInnerR, edgeOuterR, edgeOuterR, edgeInnerR)
+        BubbleDockShape.CORNER_TL -> listOf(edgeOuterR, cornerMidR, edgeInnerR, cornerMidR)
+        BubbleDockShape.CORNER_TR -> listOf(cornerMidR, edgeOuterR, cornerMidR, edgeInnerR)
+        BubbleDockShape.CORNER_BL -> listOf(cornerMidR, edgeInnerR, cornerMidR, edgeOuterR)
+        BubbleDockShape.CORNER_BR -> listOf(edgeInnerR, cornerMidR, edgeOuterR, cornerMidR)
+    }
+    val animTl by animateDpAsState(targetCorners[0], cornerSpring, label = "tl")
+    val animTr by animateDpAsState(targetCorners[1], cornerSpring, label = "tr")
+    val animBr by animateDpAsState(targetCorners[2], cornerSpring, label = "br")
+    val animBl by animateDpAsState(targetCorners[3], cornerSpring, label = "bl")
+    val bubbleShape = RoundedCornerShape(
+        topStart = animTl,
+        topEnd = animTr,
+        bottomEnd = animBr,
+        bottomStart = animBl,
+    )
 
     val isAlert = hasBlockedAlert ||
         runner.phase == RunnerPhase.RATE_LIMITED ||
@@ -329,9 +363,17 @@ fun FloatingAssistantBubbleOverlay(
             if (offsetX.value < 0f && maxWidthPx > 0f) {
                 offsetX.snapTo(safeMaxX)
                 offsetY.snapTo((safeMaxY * 0.72f).coerceIn(edgeMarginPx, safeMaxY))
+                dockShape = BubbleDockShape.EDGE_RIGHT
             } else {
                 offsetX.snapTo(offsetX.value.coerceIn(edgeMarginPx, safeMaxX))
                 offsetY.snapTo(offsetY.value.coerceIn(edgeMarginPx, safeMaxY))
+            }
+        }
+
+        LaunchedEffect(isExpanded) {
+            if (!isExpanded) {
+                panelDragOffsetX = 0f
+                panelDragOffsetY = 0f
             }
         }
 
@@ -349,7 +391,7 @@ fun FloatingAssistantBubbleOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (useLiquidGlass) 0.22f else 0.35f))
+                    .background(Color.Black.copy(alpha = if (useLiquidGlass) 0.14f else 0.35f))
                     .pointerInput(Unit) {
                         detectTapGestures { isExpanded = false }
                     },
@@ -382,6 +424,7 @@ fun FloatingAssistantBubbleOverlay(
                         else -> Alignment.TopStart
                     }
                 )
+                .offset { IntOffset(panelDragOffsetX.roundToInt(), panelDragOffsetY.roundToInt()) }
                 .padding(horizontal = 14.dp, vertical = 78.dp),
         ) {
             BubbleQuickControlPanel(
@@ -392,6 +435,10 @@ fun FloatingAssistantBubbleOverlay(
                 useLiquidGlass = useLiquidGlass,
                 backdrop = if (useBackdropBlur) backdrop else null,
                 modeBadge = BubbleCapabilities.rendererBadgeLabel(forceClassic),
+                onDragPanel = { dx, dy ->
+                    panelDragOffsetX = (panelDragOffsetX + dx).coerceIn(-maxWidthPx * 0.45f, maxWidthPx * 0.45f)
+                    panelDragOffsetY = (panelDragOffsetY + dy).coerceIn(-maxHeightPx * 0.45f, maxHeightPx * 0.45f)
+                },
                 onStartRunner = {
                     onStartRunner()
                     isExpanded = false
@@ -468,6 +515,15 @@ fun FloatingAssistantBubbleOverlay(
                         } else {
                             edgeMarginPx
                         }
+                        dockShape = BubbleDockShape.resolve(
+                            x = snapTargetX.roundToInt(),
+                            y = offsetY.value.roundToInt(),
+                            screenWidth = maxWidthPx.roundToInt(),
+                            screenHeight = maxHeightPx.roundToInt(),
+                            viewSizePx = bubbleSizePx.roundToInt(),
+                            edgeThresholdPx = with(density) { 24.dp.roundToPx() },
+                            cornerThresholdPx = with(density) { 104.dp.roundToPx() },
+                        )
                         scope.launch {
                             offsetX.animateTo(
                                 targetValue = snapTargetX,
@@ -488,9 +544,20 @@ fun FloatingAssistantBubbleOverlay(
                         change.consume()
                         dragVelX = dragAmount.x
                         dragVelY = dragAmount.y
+                        val nextX = (offsetX.value + dragAmount.x).coerceIn(edgeMarginPx, safeMaxX)
+                        val nextY = (offsetY.value + dragAmount.y).coerceIn(edgeMarginPx, safeMaxY)
+                        dockShape = BubbleDockShape.resolve(
+                            x = nextX.roundToInt(),
+                            y = nextY.roundToInt(),
+                            screenWidth = maxWidthPx.roundToInt(),
+                            screenHeight = maxHeightPx.roundToInt(),
+                            viewSizePx = bubbleSizePx.roundToInt(),
+                            edgeThresholdPx = with(density) { 30.dp.roundToPx() },
+                            cornerThresholdPx = with(density) { 104.dp.roundToPx() },
+                        )
                         scope.launch {
-                            offsetX.snapTo((offsetX.value + dragAmount.x).coerceIn(edgeMarginPx, safeMaxX))
-                            offsetY.snapTo((offsetY.value + dragAmount.y).coerceIn(edgeMarginPx, safeMaxY))
+                            offsetX.snapTo(nextX)
+                            offsetY.snapTo(nextY)
                         }
                     },
                 )
@@ -510,21 +577,27 @@ fun FloatingAssistantBubbleOverlay(
             modifier = if (useBackdropBlur && backdrop != null) {
                 baseModifier.drawBackdrop(
                     backdrop = backdrop,
-                    shape = { CircleShape },
+                    shape = { bubbleShape },
+                    onDrawBackdrop = { drawBackdrop ->
+                        val zoom = if (isDragging) 1.34f else 1.26f
+                        scale(scale = zoom) {
+                            drawBackdrop()
+                        }
+                    },
                     effects = {
                         vibrancy()
-                        blur(18f.dp.toPx())
+                        blur(1.4f.dp.toPx())
                         lens(
-                            refractionHeight = 14f.dp.toPx(),
-                            refractionAmount = 28f.dp.toPx(),
+                            refractionHeight = 25f.dp.toPx(),
+                            refractionAmount = 34f.dp.toPx(),
                             depthEffect = true,
                             chromaticAberration = true,
                         )
                     },
-                    highlight = { Highlight(style = HighlightStyle.Default(angle = 45f, falloff = 1.6f)) },
+                    highlight = { Highlight(style = HighlightStyle.Default(angle = 45f, falloff = 1.4f)) },
                     shadow = { Shadow.Default },
                     onDrawSurface = {
-                        drawRect(accentColor.copy(alpha = if (runner.isRunning) 0.18f else 0.10f))
+                        drawRect(accentColor.copy(alpha = if (runner.isRunning) 0.12f else 0.05f))
                     },
                 )
             } else {
@@ -741,6 +814,7 @@ private fun BubbleQuickControlPanel(
     useLiquidGlass: Boolean,
     backdrop: Backdrop?,
     modeBadge: String,
+    onDragPanel: (Float, Float) -> Unit,
     onStartRunner: () -> Unit,
     onStopRunner: () -> Unit,
     onSwitchSite: (SiteTarget) -> Unit,
@@ -760,20 +834,25 @@ private fun BubbleQuickControlPanel(
                 base.drawBackdrop(
                     backdrop = backdrop,
                     shape = { RoundedCornerShape(cornerRadius) },
+                    onDrawBackdrop = { drawBackdrop ->
+                        scale(scale = 1.18f) {
+                            drawBackdrop()
+                        }
+                    },
                     effects = {
                         vibrancy()
-                        blur(22f.dp.toPx())
+                        blur(3.5f.dp.toPx())
                         lens(
-                            refractionHeight = 12f.dp.toPx(),
-                            refractionAmount = 24f.dp.toPx(),
+                            refractionHeight = 22f.dp.toPx(),
+                            refractionAmount = 34f.dp.toPx(),
                             depthEffect = true,
                             chromaticAberration = true,
                         )
                     },
-                    highlight = { Highlight(style = HighlightStyle.Default(angle = 45f, falloff = 2f)) },
+                    highlight = { Highlight(style = HighlightStyle.Default(angle = 45f, falloff = 1.5f)) },
                     shadow = { Shadow.Default },
                     onDrawSurface = {
-                        drawRect(ObsidianBg.copy(alpha = 0.62f))
+                        drawRect(ObsidianBg.copy(alpha = 0.24f))
                     },
                 )
             } else {
@@ -876,7 +955,14 @@ private fun BubbleQuickControlPanel(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            onDragPanel(dragAmount.x, dragAmount.y)
+                        }
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -887,11 +973,14 @@ private fun BubbleQuickControlPanel(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val userSuffix = runner.igUsername?.let { " · @$it" } ?: ""
                     Text(
-                        text = modeBadge,
+                        text = "$modeBadge$userSuffix",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 10.sp,
                         color = if (useLiquidGlass) EmeraldText else TextTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 IconButton(onClick = onClose) {
@@ -904,27 +993,39 @@ private fun BubbleQuickControlPanel(
                 }
             }
 
+            val displayPaid = runner.stats.balance ?: runner.stats.paidTotal ?: runner.stats.todayGain
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 MiniMetric(
-                    label = "Gain",
-                    value = runner.stats.todayGain?.let { String.format(Locale.US, "$%.2f", it) } ?: "—",
+                    label = "Payé",
+                    value = displayPaid?.let { String.format(Locale.US, "$%.2f", it) } ?: "—",
                     color = EmeraldText,
                     modifier = Modifier.weight(1f),
                 )
                 MiniMetric(
-                    label = "Session",
-                    value = "${runner.completedInSession}/${runner.maxTasksPerSession}",
-                    color = TextPrimary,
+                    label = "Tâches",
+                    value = "${runner.stats.todayCount ?: runner.completedTotal}",
+                    color = PrSocialBlue,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MiniMetric(
+                    label = "En vérif.",
+                    value = runner.stats.verifying?.toString() ?: "—",
+                    color = WarnAmber,
                     modifier = Modifier.weight(1f),
                 )
                 MiniMetric(
-                    label = "IG",
-                    value = runner.igUsername?.let { "@${it.take(8)}" } ?: "—",
-                    color = InstagramMagenta,
-                    modifier = Modifier.weight(1.2f),
+                    label = "Rejeté",
+                    value = runner.stats.rejected?.toString() ?: "—",
+                    color = BlockedRose,
+                    modifier = Modifier.weight(1f),
                 )
             }
 

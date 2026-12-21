@@ -14,6 +14,7 @@ data class BubbleOverlaySnapshot(
     val activeSite: SiteTarget = SiteTarget.PR_SOCIAL,
     val hasBlockedAlert: Boolean = false,
     val forceClassic: Boolean = false,
+    val isAppInForeground: Boolean = false,
 )
 
 sealed interface BubbleOverlayCommand {

@@ -55,9 +55,6 @@
     return JSON.stringify({ r: 'link', u: l3 });
   }
 
-  // Pas encore de lien : le bouton Commencer peut etre en pause quelques
-  // secondes avant d'etre actif, on le reclique.
-  // Sauf si la fiche affiche une autre tache (j'aime, commentaire...).
   var modal = '';
   var closeBtn = null;
   var allButtons = document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
@@ -79,7 +76,13 @@
       rootM = rootM.parentElement;
     }
   }
-  if (/(J['’]aime|Commenter|Like) sur Instagram/i.test(modal) && !/Abonnement sur Instagram/i.test(modal)) {
+
+  var allowLike = !!window.__pbAllowLike;
+  var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !allowLike;
+  var isFollow = /Abonnement sur Instagram/i.test(modal);
+  var isLike = /(J['’]aime|Like) sur Instagram/i.test(modal) && !isFollow;
+  var isComment = /Commenter sur Instagram/i.test(modal);
+  if (isComment || (isLike && !allowLike) || (isFollow && !allowFollow)) {
     return JSON.stringify({ r: 'skipped' });
   }
 
@@ -93,7 +96,6 @@
     }
   }
 
-  // Plus de place : le site propose "Tache suivante", on la prend.
   var buttons2 = document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
   for (var n = 0; n < buttons2.length; n++) {
     var tn = ((buttons2[n].innerText || buttons2[n].textContent || '') + ' ' + (buttons2[n].getAttribute('aria-label') || ''))
@@ -104,7 +106,6 @@
     }
   }
 
-  // Rien encore : le lien peut se charger au defilement (contenu paresseux).
   var scrolled = false;
   var all = document.querySelectorAll('*');
   for (var s = 0; s < all.length && !scrolled; s++) {
@@ -118,7 +119,6 @@
     window.scrollBy(0, Math.round((window.innerHeight || 800) * 0.5));
   }
 
-  // Liens reellement presents, pour comprendre en cas d'echec.
   var seen = [];
   for (var z = 0; z < anchors.length && seen.length < 3; z++) {
     var h = anchors[z].getAttribute('href') || '';
@@ -126,6 +126,5 @@
       seen.push(h.slice(0, 45));
     }
   }
-
   return JSON.stringify({ r: 'none', l: seen.join(' , ') });
 })()

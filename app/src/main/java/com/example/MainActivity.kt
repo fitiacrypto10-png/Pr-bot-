@@ -47,6 +47,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,13 +58,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.browser.RestrictedWebViewFactory
+import com.example.domain.ScriptTarget
 import com.example.domain.SiteTarget
 import com.example.service.CreatorLinks
 import com.example.ui.MainTab
 import com.example.ui.MainViewModel
+import com.example.ui.components.BubbleCapabilities
+import com.example.ui.components.FloatingAssistantBubbleOverlay
 import com.example.ui.screens.AccountLoginModal
 import com.example.ui.screens.BlockedDomainsSheet
 import com.example.ui.screens.BrowserWorkspace
@@ -82,6 +89,8 @@ import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PRScriptBrowserTheme
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextTertiary
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -209,10 +218,37 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
         viewModel.selectMainTab(MainTab.BROWSER)
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.setAppInForeground(true)
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.setAppInForeground(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.setAppInForeground(false)
+        }
+    }
+
+    val noModalOpen = uiState.activeLoginSheet == null && !uiState.isEditorOpen && !uiState.showBlockedSheet
+    val supportsAppBackdrop = BubbleCapabilities.effectiveBackdropBlur(uiState.bubbleForceClassic) &&
+        uiState.bubbleEnabled &&
+        noModalOpen
+    val appBackdrop = if (supportsAppBackdrop) rememberLayerBackdrop() else null
+
     Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            containerColor = ObsidianBg,
-            contentWindowInsets = WindowInsets.safeDrawing,
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (appBackdrop != null) Modifier.layerBackdrop(appBackdrop) else Modifier),
+        ) {
+            Scaffold(
+                containerColor = ObsidianBg,
+                contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = {
                 SnackbarHost(snackbarHostState) { data ->
                     Snackbar(
@@ -399,6 +435,47 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                     )
                 }
             }
+        }
+        }
+
+        if (uiState.bubbleEnabled && noModalOpen) {
+            FloatingAssistantBubbleOverlay(
+                runner = autoRunnerState,
+                activeSite = uiState.activeBrowserSite,
+                quickScripts = scripts.filter {
+                    it.isEnabled && ScriptTarget.fromKey(it.targetSite).matches(uiState.activeBrowserSite)
+                },
+                forceClassic = uiState.bubbleForceClassic,
+                hasBlockedAlert = uiState.lastBlockedBannerHost != null,
+                backdrop = appBackdrop,
+                onStartRunner = {
+                    if (!uiState.isBrowserUnlocked && uiState.canUnlockBrowser) {
+                        startFromGateWithNotificationCheck()
+                    } else {
+                        startRunnerWithNotificationCheck()
+                    }
+                },
+                onStopRunner = { viewModel.stopAutoRunner("Arrêté depuis la bulle") },
+                onSwitchSite = { site ->
+                    if (!uiState.isBrowserUnlocked && uiState.canUnlockBrowser) {
+                        viewModel.unlockBrowser()
+                    }
+                    viewModel.selectBrowserSite(site)
+                },
+                onRunScript = { script ->
+                    if (!uiState.isBrowserUnlocked && uiState.canUnlockBrowser) {
+                        viewModel.unlockBrowser()
+                    }
+                    viewModel.runScript(script, uiState.activeBrowserSite)
+                },
+                onOpenScripts = {
+                    if (uiState.isBrowserUnlocked) viewModel.selectMainTab(MainTab.SCRIPTS)
+                },
+                onOpenConsole = {
+                    if (uiState.isBrowserUnlocked) viewModel.selectMainTab(MainTab.CONSOLE)
+                },
+                onHideBubble = { viewModel.setBubbleEnabled(false) },
+            )
         }
 
         // Login WebView Modal (used on Gate step 01 / 02 and from Console → Reconnecter)

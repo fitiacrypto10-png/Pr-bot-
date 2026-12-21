@@ -38,6 +38,7 @@
   }
 
   window.__pbTried = window.__pbTried || {};
+  window.__pbKnownTasks = window.__pbKnownTasks || {};
 
   // Une fiche ouverte (modale) bloque le reste : on la ferme d'abord.
   var close = find(/^Fermer/i);
@@ -46,23 +47,25 @@
     return JSON.stringify({ r: 'closed' });
   }
 
-  // Tache en cours : Continuer ouvre le detail, puis Verifier mon abonnement.
-  // La carte entiere est parfois un seul bouton : on cherche le texte partout.
+  // Tache en cours : Continuer ouvre le detail, puis Verifier.
   var cont = window.__pbSkipContinue ? null : find(/Continuer/i);
   if (cont) {
-    // Tache en cours d'un autre reseau : on ouvre le detail pour pouvoir l'annuler.
     window.__pbCancelOther = /Instagram/i.test(label(cont)) ? 0 : 1;
     cont.click();
     return JSON.stringify({ r: 'continue' });
   }
 
-  // On vient de demarrer une tache : on attend que sa carte apparaisse
-  // plutot que d'en demarrer une deuxieme.
   if (window.__pbWaitInProgress) {
     return JSON.stringify({ r: 'none' });
   }
 
+  var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !window.__pbAllowLike;
   var allowLike = !!window.__pbAllowLike;
+
+  // Toujours revenir en haut lors d'un nouveau cycle de scan pour ne jamais rater une nouvelle tache.
+  if (!window.__pbScroll && window.scrollY > 40) {
+    window.scrollTo(0, 0);
+  }
 
   // Trier par les mieux payees (une fois par chargement).
   if (!window.__pbSorted) {
@@ -91,6 +94,10 @@
   }
 
   var list = els();
+  var newFollow = null;
+  var newLike = null;
+  var oldFollow = null;
+  var oldLike = null;
 
   for (var i = 0; i < list.length; i++) {
     var b = list[i];
@@ -100,21 +107,45 @@
     var t = label(b);
     var isFollow = /^Abonnement sur Instagram/i.test(t);
     var isLike = /^J['’]aime sur Instagram/i.test(t);
-    // En phase "j'aime" : seulement les j'aime. Sinon : seulement les abonnements.
-    if (allowLike ? !isLike : !isFollow) {
+    if (!isFollow && !isLike) {
       continue;
     }
     // Une ligne d'historique n'est pas une tache disponible.
     if (/il y a \d+\s*(min|h|heure|jour)/i.test(t) || /\b(Pay[ée]e|Rejet[ée]e)\b/i.test(t)) {
       continue;
     }
+    if ((isFollow && !allowFollow) || (isLike && !allowLike)) {
+      continue;
+    }
     if (window.__pbTried[t] || b.getAttribute('data-pb-tried')) {
       continue;
     }
-    window.__pbTried[t] = 1;
-    b.setAttribute('data-pb-tried', '1');
-    b.click();
-    return JSON.stringify({ r: 'clicked', t: t.slice(0, 140), k: isLike ? 'like' : 'follow' });
+
+    var isBrandNew = !window.__pbKnownTasks[t];
+    window.__pbKnownTasks[t] = 1;
+
+    if (isBrandNew) {
+      if (isFollow && !newFollow) newFollow = { el: b, label: t, kind: 'follow' };
+      else if (isLike && !newLike) newLike = { el: b, label: t, kind: 'like' };
+    } else {
+      if (isFollow && !oldFollow) oldFollow = { el: b, label: t, kind: 'follow' };
+      else if (isLike && !oldLike) oldLike = { el: b, label: t, kind: 'like' };
+    }
+  }
+
+  // Priorite absolue aux nouvelles taches qui viennent d'apparaitre (Follow puis Like),
+  // avant de continuer avec les taches deja presentes dans la liste.
+  var chosen = newFollow || newLike || oldFollow || oldLike;
+  if (chosen) {
+    window.__pbTried[chosen.label] = 1;
+    chosen.el.setAttribute('data-pb-tried', '1');
+    chosen.el.click();
+    return JSON.stringify({
+      r: 'clicked',
+      t: chosen.label.slice(0, 140),
+      k: chosen.kind,
+      isNew: !!(newFollow || newLike)
+    });
   }
 
   // Page suivante de taches.
@@ -124,23 +155,23 @@
     return JSON.stringify({ r: 'next' });
   }
 
-  // Pas de ligne trouvee : on ne conclut "aucune tache" que si le site
-  // l'affiche vraiment (sans confondre avec "Aucune tache en cours").
-  // Sinon on fait defiler, la liste peut se charger au fur et a mesure.
+  // Defilement rapide (max 3 sauts) puis retour immediat en haut pour actualiser s'il n'y a rien.
   var text = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ');
   if (!/Aucune t[âa]che(?! en cours)|Pas de t[âa]che|Tout est fait|Revenez plus tard/i.test(text)) {
     window.__pbScroll = (window.__pbScroll || 0) + 1;
-    if (window.__pbScroll <= 6) {
-      window.scrollBy(0, Math.round((window.innerHeight || 800) * 0.6));
+    if (window.__pbScroll <= 3) {
+      window.scrollBy(0, Math.round((window.innerHeight || 800) * 0.85));
       return JSON.stringify({ r: 'scrolled' });
     }
   }
 
+  window.scrollTo(0, 0);
   return JSON.stringify({
     r: 'none',
     rows: document.querySelectorAll('button, a, [role="button"]').length,
     scrolled: window.__pbScroll || 0,
-    phase: allowLike ? 'like' : 'follow',
+    allowFollow: allowFollow,
+    allowLike: allowLike,
     text: text.slice(0, 200)
   });
 })()

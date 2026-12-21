@@ -50,6 +50,7 @@ enum class RunnerPhase(val label: String) {
 }
 
 data class PrSocialStats(
+    val balance: Double? = null,
     val verifying: Int? = null,
     val rejected: Int? = null,
     val todayGain: Double? = null,
@@ -101,7 +102,10 @@ class AutoTaskEngine(
     private var runnerJob: Job? = null
     private var accessor: WebViewAccessor? = null
     private var lastLoadedIgUrl: String = ""
+    @Volatile
     private var igPageLoadToken: Long = 0L
+    @Volatile
+    private var prPageLoadToken: Long = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val scriptCache = mutableMapOf<String, String>()
@@ -137,6 +141,7 @@ class AutoTaskEngine(
                 }
             }
             SiteTarget.PR_SOCIAL -> {
+                prPageLoadToken++
                 scope.launch {
                     delay(1000)
                     refreshPrStats()
@@ -165,15 +170,26 @@ class AutoTaskEngine(
         scope.launch {
             val json = evalScriptJson(webView, "auto_stats.js") ?: return@launch
             if (json.optString("r") == "ok") {
-                val stats = PrSocialStats(
-                    verifying = if (json.has("verifying")) json.optInt("verifying") else null,
-                    rejected = if (json.has("rejected")) json.optInt("rejected") else null,
-                    todayGain = if (json.has("gain")) json.optDouble("gain") else null,
-                    todayCount = if (json.has("count")) json.optInt("count") else null,
-                    paidTotal = if (json.has("paid_total")) json.optDouble("paid_total") else null,
-                    updatedAt = System.currentTimeMillis(),
-                )
-                _state.update { it.copy(stats = stats) }
+                val balance = json.optDouble("balance").takeIf { json.has("balance") && !it.isNaN() }
+                val verifying = if (json.has("verifying")) json.optInt("verifying") else null
+                val rejected = if (json.has("rejected")) json.optInt("rejected") else null
+                val todayGain = json.optDouble("gain").takeIf { json.has("gain") && !it.isNaN() }
+                val todayCount = if (json.has("count")) json.optInt("count") else null
+                val paidTotal = json.optDouble("paid_total").takeIf { json.has("paid_total") && !it.isNaN() }
+                _state.update { current ->
+                    val prev = current.stats
+                    current.copy(
+                        stats = PrSocialStats(
+                            balance = balance ?: prev.balance,
+                            verifying = verifying ?: prev.verifying,
+                            rejected = rejected ?: prev.rejected,
+                            todayGain = todayGain ?: prev.todayGain,
+                            todayCount = todayCount ?: prev.todayCount,
+                            paidTotal = paidTotal ?: prev.paidTotal,
+                            updatedAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
             }
         }
     }
@@ -234,7 +250,6 @@ class AutoTaskEngine(
 
     private suspend fun runLoop(acc: WebViewAccessor) {
         val initialMode = _state.value.mode
-        var allowLike = initialMode == TaskMode.LIKE_ONLY
         var skipContinue = false
 
         _state.update {
@@ -243,7 +258,7 @@ class AutoTaskEngine(
                 phase = RunnerPhase.SELECTING_TASK,
                 batchRestRemainingSeconds = 0,
                 lastDetail = "Cycle #${it.cycleNumber} · 0/${it.maxTasksPerSession} tâches",
-                currentTaskKind = if (allowLike) "like" else "follow",
+                currentTaskKind = if (initialMode == TaskMode.LIKE_ONLY) "like" else "follow",
             )
         }
         log("INFO", "PR SRY", "Système", "Démarré (mode : ${initialMode.label}, limite ${BATCH_TASK_LIMIT} tâches puis pause 15 min).")
@@ -253,15 +268,17 @@ class AutoTaskEngine(
             evalRaw(prViewInit, "window.__pbSorted = 0; window.__pbScroll = 0; window.__pbWaitInProgress = 0;")
         }
 
-        // First peek Instagram username silently
+        // First peek Instagram username & PR stats silently
         refreshIgUsername()
-
-        var consecutiveMisses = 0
-        var emptyCycleCount = 0
+        refreshPrStats()
 
         while (currentCoroutineContext().isActive) {
             try {
                 val current = _state.value
+                val activeMode = current.mode
+                val allowFollow = activeMode != TaskMode.LIKE_ONLY
+                val allowLike = activeMode != TaskMode.FOLLOW_ONLY
+
                 if (current.completedInSession >= current.maxTasksPerSession) {
                     // Mandatory 15-minute cooldown after 50 tasks before resuming the next cycle
                     log(
@@ -282,9 +299,6 @@ class AutoTaskEngine(
                         }
                         delay(1000)
                     }
-                    allowLike = initialMode == TaskMode.LIKE_ONLY
-                    consecutiveMisses = 0
-                    emptyCycleCount = 0
                     val nextCycle = _state.value.cycleNumber + 1
                     _state.update {
                         it.copy(
@@ -311,15 +325,21 @@ class AutoTaskEngine(
                     continue
                 }
 
-                // Sync flags into PR.SOCIAL page context
+                // Sync live mode flags into PR.SOCIAL page context
                 evalRaw(
                     prView,
-                    "window.__pbAllowLike = ${if (allowLike) 1 else 0}; " +
+                    "window.__pbAllowFollow = ${if (allowFollow) 1 else 0}; " +
+                        "window.__pbAllowLike = ${if (allowLike) 1 else 0}; " +
                         "window.__pbSkipContinue = ${if (skipContinue) 1 else 0};"
                 )
 
-                // STEP 1: Select task on PR.SOCIAL
-                updatePhase(RunnerPhase.SELECTING_TASK, if (allowLike) "Recherche tâche J'aime..." else "Recherche tâche Abonnement...")
+                // STEP 1: Fast scan & priority selection on PR.SOCIAL
+                val searchLabel = when (activeMode) {
+                    TaskMode.FOLLOW_ONLY -> "Recherche Abonnement..."
+                    TaskMode.LIKE_ONLY -> "Recherche J'aime..."
+                    TaskMode.FOLLOW_THEN_LIKE -> "Recherche tâche prioritaire..."
+                }
+                updatePhase(RunnerPhase.SELECTING_TASK, searchLabel)
                 acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
                 val selectRes = evalScriptJson(prView, "auto_select.js")
                 val selectCode = selectRes?.optString("r", "none") ?: "none"
@@ -335,48 +355,40 @@ class AutoTaskEngine(
                         }
                         continue
                     }
-                    "closed", "scrolled", "next" -> {
-                        consecutiveMisses = 0
-                        delay(1400)
+                    "closed" -> {
+                        delay(450)
+                        continue
+                    }
+                    "scrolled" -> {
+                        delay(450)
+                        continue
+                    }
+                    "next" -> {
+                        delay(900)
                         continue
                     }
                     "none" -> {
-                        consecutiveMisses++
-                        if (consecutiveMisses >= 2) {
-                            if (initialMode == TaskMode.FOLLOW_THEN_LIKE && !allowLike) {
-                                allowLike = true
-                                consecutiveMisses = 0
-                                evalRaw(prView, "window.__pbScroll = 0; window.__pbAllowLike = 1;")
-                                log("INFO", "PR SRY", "PR.SOCIAL", "Plus d'abonnements : passage à la phase J'aime.")
-                                _state.update { it.copy(currentTaskKind = "like", lastDetail = "Passage aux tâches J'aime") }
-                                delay(1000)
-                                continue
-                            }
-                            consecutiveMisses = 0
-                            emptyCycleCount++
-                            if (initialMode == TaskMode.FOLLOW_THEN_LIKE) {
-                                allowLike = false
-                            }
-                            evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbWaitInProgress = 0;")
-                            updatePhase(RunnerPhase.NO_TASKS, "En attente de nouvelles tâches...")
-                            if (emptyCycleCount % 3 == 0) {
-                                acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
-                                delay(4000)
-                            } else {
-                                delay(6000)
-                            }
-                            continue
+                        evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbWaitInProgress = 0;")
+                        updatePhase(RunnerPhase.NO_TASKS, "Aucune tâche · actualisation en cours...")
+                        val prTokenBeforeReload = prPageLoadToken
+                        acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
+                        var waitedPr = 0
+                        while (prPageLoadToken == prTokenBeforeReload && waitedPr < 6_000) {
+                            delay(350)
+                            waitedPr += 350
                         }
-                        delay(1800)
+                        // Allow React task list to hydrate cleanly after reload
+                        delay(1600)
+                        refreshPrStats()
                         continue
                     }
                     "clicked", "continue" -> {
-                        consecutiveMisses = 0
-                        emptyCycleCount = 0
-                        val kind = selectRes?.optString("k", if (allowLike) "like" else "follow") ?: "follow"
+                        val kind = selectRes?.optString("k", if (allowLike && !allowFollow) "like" else "follow") ?: "follow"
+                        val isNew = selectRes?.optBoolean("isNew", false) == true
                         _state.update { it.copy(currentTaskKind = kind) }
-                        log("LOG", "auto_select", "PR.SOCIAL", "Tâche sélectionnée ($selectCode · $kind)")
-                        delay(1300)
+                        val tag = if (isNew) "nouvelle priorité" else selectCode
+                        log("LOG", "auto_select", "PR.SOCIAL", "Tâche sélectionnée ($tag · $kind)")
+                        delay(900)
                     }
                 }
 

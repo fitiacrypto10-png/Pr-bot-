@@ -64,7 +64,16 @@ class AutoRunnerForegroundService : Service() {
         )
         stateCollectJob = serviceScope.launch {
             BubbleOverlayStateHub.state.collect { snapshot ->
-                overlayController?.update(snapshot)
+                if (snapshot.isAppInForeground) {
+                    overlayController?.hide()
+                } else {
+                    if (overlayRequested && Settings.canDrawOverlays(this@AutoRunnerForegroundService) &&
+                        overlayController?.isShowing() != true
+                    ) {
+                        overlayController?.show()
+                    }
+                    overlayController?.update(snapshot)
+                }
             }
         }
     }
@@ -100,21 +109,11 @@ class AutoRunnerForegroundService : Service() {
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "PR SRY · Bulle active"
                 val content = intent.getStringExtra(EXTRA_CONTENT) ?: "Appuyez pour ouvrir le tableau de bord"
                 startForegroundCompat(buildNotification(title, content))
-                if (Settings.canDrawOverlays(this)) {
-                    overlayController?.show()
-                }
-                return START_NOT_STICKY
-            }
-            ACTION_STOP_RUNNER -> {
-                runnerActive = false
-                releaseWakeLock()
-                if (overlayRequested && Settings.canDrawOverlays(this)) {
-                    startForegroundCompat(buildNotification("PR SRY · Bulle active", "En veille"))
+                val inFg = BubbleOverlayStateHub.state.value.isAppInForeground
+                if (!inFg && Settings.canDrawOverlays(this)) {
                     overlayController?.show()
                 } else {
                     overlayController?.hide()
-                    stopForegroundCompat()
-                    stopSelf()
                 }
                 return START_NOT_STICKY
             }
@@ -127,6 +126,24 @@ class AutoRunnerForegroundService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_STOP_RUNNER -> {
+                runnerActive = false
+                releaseWakeLock()
+                val inFg = BubbleOverlayStateHub.state.value.isAppInForeground
+                if (overlayRequested && Settings.canDrawOverlays(this)) {
+                    startForegroundCompat(buildNotification("PR SRY · Bulle active", "En veille"))
+                    if (!inFg) {
+                        overlayController?.show()
+                    } else {
+                        overlayController?.hide()
+                    }
+                } else {
+                    overlayController?.hide()
+                    stopForegroundCompat()
+                    stopSelf()
+                }
+                return START_NOT_STICKY
+            }
             else -> {
                 runnerActive = true
                 val showOverlay = intent?.getBooleanExtra(EXTRA_SHOW_OVERLAY, overlayRequested) ?: overlayRequested
@@ -135,7 +152,8 @@ class AutoRunnerForegroundService : Service() {
                 val content = intent?.getStringExtra(EXTRA_CONTENT) ?: "Exécution active en arrière-plan"
                 acquireWakeLockIfNeeded()
                 startForegroundCompat(buildNotification(title, content))
-                if (overlayRequested && Settings.canDrawOverlays(this)) {
+                val inFg = BubbleOverlayStateHub.state.value.isAppInForeground
+                if (!inFg && overlayRequested && Settings.canDrawOverlays(this)) {
                     overlayController?.show()
                 } else {
                     overlayController?.hide()

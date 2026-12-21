@@ -408,7 +408,10 @@ class SystemOverlayBubbleController(
             cardWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayWindowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && useLiquidGlass) {
+                    WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                } else 0,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -416,6 +419,13 @@ class SystemOverlayBubbleController(
             val sh = screenHeight()
             x = if (savedBubbleX + dp(32f) < sw / 2) dp(12f) else (sw - cardWidth - dp(12f)).coerceAtLeast(dp(12f))
             y = savedBubbleY.coerceIn(dp(44f), (sh - dp(296f)).coerceAtLeast(dp(44f)))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && useLiquidGlass) {
+                try {
+                    blurBehindRadius = dp(18f)
+                } catch (_: Exception) {
+                    // Safe fallback if blur-behind is restricted
+                }
+            }
         }
 
         val card = buildExpandedCard()
@@ -852,11 +862,11 @@ class SystemOverlayBubbleController(
                 "${runner.completedInSession}/${runner.maxTasksPerSession}"
             }
 
-            val paid = runner.stats.todayGain ?: runner.stats.paidTotal
-            kpiPaidValue?.text = if (paid != null) String.format(Locale.US, "$%.2f", paid) else "$0.00"
+            val paid = runner.stats.balance ?: runner.stats.paidTotal ?: runner.stats.todayGain
+            kpiPaidValue?.text = if (paid != null) String.format(Locale.US, "$%.2f", paid) else "—"
             kpiTasksValue?.text = "${runner.stats.todayCount ?: runner.completedTotal}"
-            kpiVerifValue?.text = "${runner.stats.verifying ?: 0}"
-            kpiRejValue?.text = "${runner.stats.rejected ?: 0}"
+            kpiVerifValue?.text = runner.stats.verifying?.toString() ?: "—"
+            kpiRejValue?.text = runner.stats.rejected?.toString() ?: "—"
 
             cardStatusText?.text = if (isResting) {
                 "Pause 15 min · reprise dans ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"

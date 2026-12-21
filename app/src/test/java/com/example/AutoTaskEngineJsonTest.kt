@@ -45,6 +45,20 @@ class AutoTaskEngineJsonTest {
     }
 
     @Test
+    fun decodesPrStatsJsonWithBalanceAndCounters() {
+        val raw = "\"{\\\"r\\\":\\\"ok\\\",\\\"balance\\\":0.30,\\\"verifying\\\":12,\\\"rejected\\\":2,\\\"gain\\\":0.045,\\\"count\\\":9,\\\"paid_total\\\":1.85}\""
+        val obj = AutoTaskEngine.decodeJsJsonResult(raw)
+        assertNotNull(obj)
+        assertEquals("ok", obj?.optString("r"))
+        assertEquals(0.30, obj?.optDouble("balance") ?: -1.0, 0.0001)
+        assertEquals(12, obj?.optInt("verifying"))
+        assertEquals(2, obj?.optInt("rejected"))
+        assertEquals(0.045, obj?.optDouble("gain") ?: -1.0, 0.0001)
+        assertEquals(9, obj?.optInt("count"))
+        assertEquals(1.85, obj?.optDouble("paid_total") ?: -1.0, 0.0001)
+    }
+
+    @Test
     fun returnsNullOnEmptyOrNullLiteral() {
         assertNull(AutoTaskEngine.decodeJsJsonResult(null))
         assertNull(AutoTaskEngine.decodeJsJsonResult("null"))

@@ -226,6 +226,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoTaskEngine.detachAccessor()
     }
 
+    private var isAppInForeground: Boolean = false
+
     private fun publishOverlaySnapshot(runner: AutoRunnerState = autoRunnerState.value) {
         val state = _uiState.value
         BubbleOverlayStateHub.update(
@@ -234,8 +236,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 activeSite = state.activeBrowserSite,
                 hasBlockedAlert = state.lastBlockedBannerHost != null,
                 forceClassic = state.bubbleForceClassic,
+                isAppInForeground = isAppInForeground,
             )
         )
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        if (isAppInForeground == inForeground) return
+        isAppInForeground = inForeground
+        publishOverlaySnapshot()
+        val app = getApplication<Application>()
+        if (!inForeground && _uiState.value.bubbleEnabled && android.provider.Settings.canDrawOverlays(app)) {
+            AutoRunnerForegroundService.showOverlay(app)
+        }
     }
 
     fun startAutoRunner() {

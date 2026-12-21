@@ -50,11 +50,12 @@
   var isFollow = /Abonnement sur Instagram/i.test(text);
   var isLike = /(J['’]aime|Like) sur Instagram/i.test(text) && !isFollow;
   var isComment = /Commenter sur Instagram/i.test(text);
+  var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !window.__pbAllowLike;
   var allowLike = !!window.__pbAllowLike;
 
-  // Une tache qu'on ne veut pas (commentaire, autre reseau, j'aime hors phase)
+  // Une tache qu'on ne veut pas (commentaire, autre reseau, ou type desactive par le mode)
   // ne doit JAMAIS etre demarree : on l'annule ou on ferme la fiche.
-  if (isComment || (isLike && !allowLike) || (!isFollow && !isLike)) {
+  if (isComment || (!isFollow && !isLike) || (isLike && !allowLike) || (isFollow && !allowFollow)) {
     var cancel = find(/Annuler la t[âa]che/i);
     if (cancel) {
       cancel.click();

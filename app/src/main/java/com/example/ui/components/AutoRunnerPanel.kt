@@ -245,9 +245,9 @@ fun AutoRunnerBar(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         StatChip(
-                            label = "Aujourd'hui",
-                            value = runner.stats.todayGain?.let {
-                                String.format(Locale.US, "$%.3f", it)
+                            label = "Solde / Gain",
+                            value = (runner.stats.balance ?: runner.stats.todayGain ?: runner.stats.paidTotal)?.let {
+                                String.format(Locale.US, "$%.2f", it)
                             } ?: "—",
                             accent = EmeraldText,
                             modifier = Modifier.weight(1f),
