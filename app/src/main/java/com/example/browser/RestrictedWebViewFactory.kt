@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.http.SslError
-import android.os.Message
+import android.os.Build
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -16,6 +18,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import com.example.domain.DomainWhitelist
 import com.example.domain.SiteTarget
 
@@ -26,17 +30,24 @@ data class WebViewCallbacks(
     val onPageFinished: (SiteTarget, String) -> Unit,
     val onBlockedNavigation: (SiteTarget, String, String) -> Unit,
     val onConsoleLog: (level: String, source: String, site: SiteTarget, message: String) -> Unit,
+    val onPageStarted: (SiteTarget, String) -> Unit = { _, _ -> },
     val onPageCommitVisible: (SiteTarget, String) -> Unit = { _, _ -> },
     val onPageError: (SiteTarget, String) -> Unit = { _, _ -> },
+    val onRendererGone: (SiteTarget, Boolean) -> Unit = { _, _ -> },
 )
+
+internal enum class NavigationDecision {
+    ALLOW,
+    IGNORE_SILENTLY,
+    BLOCK_EXTERNAL,
+}
 
 @SuppressLint("SetJavaScriptEnabled")
 object RestrictedWebViewFactory {
 
     /**
-     * Removes only the Android WebView tokens ("; wv" and "Version/x.x ") from the device's real
-     * Chromium User-Agent so sites like Instagram render their normal mobile web page instead of
-     * a broken WebView fallback, while preserving the real Android and Chrome versions.
+     * Removes only Android WebView tokens ("; wv" and "Version/x.x ") from the device's real
+     * Chromium User-Agent while preserving the exact Android and Chrome versions.
      */
     internal fun sanitizeWebViewUserAgent(defaultUserAgent: String?): String {
         if (defaultUserAgent.isNullOrBlank()) return ""
@@ -46,6 +57,60 @@ object RestrictedWebViewFactory {
             .replace(Regex("""\bVersion/\d+(?:\.\d+)*\s*"""), "")
             .replace(Regex("""\s{2,}"""), " ")
             .trim()
+    }
+
+    /**
+     * Returns a clean Instagram login URL without transient query flags such as "?mtn"
+     * when the user hits the recovery action after a slow/black screen.
+     */
+    internal fun cleanRecoveryUrl(site: SiteTarget, rawUrl: String?): String {
+        if (site == SiteTarget.INSTAGRAM && !rawUrl.isNullOrBlank()) {
+            val lower = rawUrl.lowercase()
+            if (lower.contains("/accounts/login") && (lower.contains("?mtn") || lower.contains("&mtn"))) {
+                return "https://www.instagram.com/accounts/login/"
+            }
+        }
+        return rawUrl?.takeIf { DomainWhitelist.validateUrl(it).isAllowed } ?: site.homeUrl
+    }
+
+    /**
+     * Mirrors Chrome behavior for subframes/internal schemes so Instagram's cross-site auth/storage
+     * iframes (e.g. facebook.com/ig_xsite_user_info/, fbsbx.com, about:blank, data:, blob:) work
+     * cleanly, while keeping top-level navigation strictly locked to pr.social and instagram.com.
+     */
+    internal fun decideNavigation(rawUrl: String?, isMainFrame: Boolean): NavigationDecision {
+        if (rawUrl.isNullOrBlank()) return NavigationDecision.IGNORE_SILENTLY
+        val lower = rawUrl.trim().lowercase()
+
+        // Never leave the browser for native app deep-links (intent://, instagram://, market://)
+        if (lower.startsWith("intent://") ||
+            lower.startsWith("instagram://") ||
+            lower.startsWith("market://")
+        ) {
+            return NavigationDecision.IGNORE_SILENTLY
+        }
+
+        // Always allow internal browser/WebView virtual schemes
+        if (lower.startsWith("about:") ||
+            lower.startsWith("data:") ||
+            lower.startsWith("blob:") ||
+            lower.startsWith("javascript:")
+        ) {
+            return NavigationDecision.ALLOW
+        }
+
+        // Allow embedded subframes required by Instagram/Meta (just like Chrome)
+        if (!isMainFrame) {
+            return NavigationDecision.ALLOW
+        }
+
+        // Strict top-level guard: ONLY pr.social and instagram.com (HTTPS)
+        val verdict = DomainWhitelist.validateUrl(rawUrl)
+        return if (verdict.isAllowed) {
+            NavigationDecision.ALLOW
+        } else {
+            NavigationDecision.BLOCK_EXTERNAL
+        }
     }
 
     private fun friendlyErrorMessage(errorCode: Int, description: String): String = when (errorCode) {
@@ -58,18 +123,41 @@ object RestrictedWebViewFactory {
         else -> "Chargement impossible ($errorCode) : $description"
     }
 
+    private val defaultWhitePoster: Bitmap by lazy {
+        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.WHITE)
+        }
+    }
+
     fun create(
         context: Context,
         site: SiteTarget,
         attachScriptBridge: Boolean,
+        useSoftwareRendering: Boolean = false,
         callbacks: WebViewCallbacks,
     ): WebView {
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
 
         return WebView(context).apply {
-            // Light neutral canvas ensures unpainted light-mode pages never show black text on black
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
             setBackgroundColor(android.graphics.Color.WHITE)
+
+            // Disable Android/MIUI Force Dark on the WebView so Instagram isn't double-darkened into black
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                isForceDarkAllowed = false
+            }
+
+            // Use LAYER_TYPE_NONE by default (avoids unnecessary offscreen GPU FBO textures that trigger
+            // rendernode / Chromium renderer crashes), or LAYER_TYPE_SOFTWARE for compatibility recovery.
+            setLayerType(
+                if (useSoftwareRendering) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE,
+                null,
+            )
+
             cookieManager.setAcceptThirdPartyCookies(this, true)
 
             settings.apply {
@@ -79,25 +167,55 @@ object RestrictedWebViewFactory {
                 databaseEnabled = true
                 loadsImagesAutomatically = true
                 blockNetworkImage = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                allowContentAccess = true
+                // Keep local file access disabled for security
                 allowFileAccess = false
-                allowContentAccess = false
                 @Suppress("DEPRECATION")
                 allowFileAccessFromFileURLs = false
                 @Suppress("DEPRECATION")
                 allowUniversalAccessFromFileURLs = false
-                setSupportMultipleWindows(true)
-                javaScriptCanOpenWindowsAutomatically = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                // Single-window mode keeps dialogs/links inside this full-featured WebView (just like Chrome tab)
+                setSupportMultipleWindows(false)
+                javaScriptCanOpenWindowsAutomatically = true
                 builtInZoomControls = true
                 displayZoomControls = false
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mediaPlaybackRequiresUserGesture = true
+
                 val cleanedUa = sanitizeWebViewUserAgent(userAgentString)
                 if (cleanedUa.isNotEmpty()) {
                     userAgentString = cleanedUa
                 }
+
+                // Disable WebView's X-Requested-With package header so requests match Chrome
+                try {
+                    if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                        WebSettingsCompat.setRequestedWithHeaderOriginAllowList(this, emptySet())
+                    }
+                } catch (_: Exception) {
+                    // Older system WebView build; safely skip
+                }
+
+                // Prevent Android 10–15 WebView algorithmic/force darkening from turning Instagram black
+                try {
+                    if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                        WebSettingsCompat.setAlgorithmicDarkeningAllowed(this, false)
+                    }
+                    @Suppress("DEPRECATION")
+                    if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+                        @Suppress("DEPRECATION")
+                        WebSettingsCompat.setForceDark(this, WebSettingsCompat.FORCE_DARK_OFF)
+                    }
+                } catch (_: Exception) {
+                    // Older system WebView build; safely skip
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             }
 
             if (attachScriptBridge) {
@@ -112,37 +230,24 @@ object RestrictedWebViewFactory {
                     view: WebView?,
                     request: WebResourceRequest?,
                 ): Boolean {
-                    val targetUrl = request?.url?.toString() ?: return true
-                    val isMainFrame = request.isForMainFrame
-
-                    // Allow internal blank iframes used by Instagram/Meta web apps
-                    if (!isMainFrame && (targetUrl == "about:blank" || targetUrl == "about:srcdoc")) {
-                        return false
-                    }
-
-                    // Silently ignore native app deep-link handoffs (e.g. "Ouvrir dans l'app")
-                    val lower = targetUrl.lowercase()
-                    if (lower.startsWith("intent://") ||
-                        lower.startsWith("instagram://") ||
-                        lower.startsWith("market://")
-                    ) {
-                        callbacks.onConsoleLog(
-                            "INFO",
-                            "WebView",
-                            site,
-                            "Redirection vers application native ignorée.",
-                        )
-                        return true
-                    }
-
-                    val verdict = DomainWhitelist.validateUrl(targetUrl)
-                    return if (verdict.isAllowed) {
-                        false // Allow WebView to navigate inside pr.social / instagram.com
-                    } else {
-                        if (isMainFrame) {
-                            callbacks.onBlockedNavigation(site, verdict.host, verdict.reason)
+                    val targetUrl = request?.url?.toString()
+                    val isMainFrame = request?.isForMainFrame == true
+                    return when (decideNavigation(targetUrl, isMainFrame)) {
+                        NavigationDecision.ALLOW -> false
+                        NavigationDecision.IGNORE_SILENTLY -> {
+                            callbacks.onConsoleLog(
+                                "INFO",
+                                "WebView",
+                                site,
+                                "Redirection vers application native ignorée.",
+                            )
+                            true
                         }
-                        true // Strictly block any external site or unsafe scheme!
+                        NavigationDecision.BLOCK_EXTERNAL -> {
+                            val verdict = DomainWhitelist.validateUrl(targetUrl)
+                            callbacks.onBlockedNavigation(site, verdict.host, verdict.reason)
+                            true
+                        }
                     }
                 }
 
@@ -150,8 +255,14 @@ object RestrictedWebViewFactory {
                     super.onPageStarted(view, url, favicon)
                     view?.onResume()
                     view?.resumeTimers()
-                    if (url != null) {
-                        if (url == "about:blank" || url == "about:srcdoc") return
+                    if (!url.isNullOrBlank()) {
+                        val lower = url.lowercase()
+                        if (lower.startsWith("about:") ||
+                            lower.startsWith("data:") ||
+                            lower.startsWith("blob:")
+                        ) {
+                            return
+                        }
                         val verdict = DomainWhitelist.validateUrl(url)
                         if (!verdict.isAllowed) {
                             view?.stopLoading()
@@ -160,6 +271,7 @@ object RestrictedWebViewFactory {
                             return
                         }
                         callbacks.onUrlChanged(site, url)
+                        callbacks.onPageStarted(site, url)
                     }
                     view?.let {
                         callbacks.onNavStateChanged(site, it.canGoBack(), it.canGoForward())
@@ -168,7 +280,7 @@ object RestrictedWebViewFactory {
 
                 override fun onPageCommitVisible(view: WebView?, url: String?) {
                     super.onPageCommitVisible(view, url)
-                    if (!url.isNullOrBlank() && url != "about:blank") {
+                    if (!url.isNullOrBlank() && !url.startsWith("about:")) {
                         callbacks.onPageCommitVisible(site, url)
                     }
                 }
@@ -176,7 +288,7 @@ object RestrictedWebViewFactory {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     CookieManager.getInstance().flush()
-                    if (url != null && url != "about:blank") {
+                    if (!url.isNullOrBlank() && !url.startsWith("about:")) {
                         callbacks.onUrlChanged(site, url)
                         callbacks.onPageFinished(site, url)
                     }
@@ -195,14 +307,13 @@ object RestrictedWebViewFactory {
                         val desc = error?.description?.toString() ?: "Erreur de chargement"
                         val code = error?.errorCode ?: -1
                         val lowerDesc = desc.lowercase()
-                        // Ignore benign cancellations triggered by JS redirects inside Instagram
                         if (lowerDesc.contains("err_aborted") ||
                             lowerDesc.contains("err_connection_aborted")
                         ) {
                             return
                         }
                         val message = if (lowerDesc.contains("err_http_response_code_failure")) {
-                            "Le serveur a refusé la page (${site.displayName} — ERR_HTTP_RESPONSE_CODE_FAILURE). Sur l'émulateur cloud, Instagram bloque parfois l'adresse IP partagée : testez l'APK sur votre téléphone en Wi-Fi ou 4G."
+                            "Le serveur a refusé la page (${site.displayName} — ERR_HTTP_RESPONSE_CODE_FAILURE). Essayez en Wi-Fi/4G sur votre téléphone ou attendez quelques instants."
                         } else {
                             friendlyErrorMessage(code, desc)
                         }
@@ -219,27 +330,16 @@ object RestrictedWebViewFactory {
                     super.onReceivedHttpError(view, request, errorResponse)
                     if (request?.isForMainFrame == true) {
                         val status = errorResponse?.statusCode ?: 0
-                        val reqUrl = request.url?.toString().orEmpty()
                         if (status >= 400) {
                             val reason = errorResponse?.reasonPhrase?.takeIf { it.isNotBlank() } ?: "Erreur HTTP"
                             val logMsg = "HTTP $status ($reason) sur ${request.url?.host ?: site.primaryDomain}"
                             callbacks.onConsoleLog("WARN", "WebView", site, logMsg)
-
-                            // Auto-fallback once if Instagram rejected /accounts/login/ directly
-                            if (site == SiteTarget.INSTAGRAM &&
-                                reqUrl.contains("/accounts/login") &&
-                                view?.tag != "ig_home_fallback_done"
-                            ) {
-                                view?.tag = "ig_home_fallback_done"
-                                view?.post { view.loadUrl(site.homeUrl) }
-                                return
-                            }
-
-                            if (status == 429 || status == 403 || status >= 500) {
-                                val userMsg = when (status) {
-                                    429 -> "HTTP 429 : Instagram limite temporairement cette adresse IP (fréquent sur l'émulateur cloud ou un VPN). Essayez sur votre téléphone en 4G/Wi-Fi ou attendez quelques minutes."
-                                    403 -> "HTTP 403 : Accès refusé par ${site.displayName} sur cette connexion/IP. Essayez de changer de réseau (Wi-Fi/4G) ou désactivez le VPN."
-                                    else -> "$logMsg. Réessayez dans un instant."
+                            // Never cover a working HTML error/challenge page unless truly blocked or down
+                            if (status == 429 || status >= 500) {
+                                val userMsg = if (status == 429) {
+                                    "HTTP 429 : Instagram limite temporairement cette adresse IP. Changez de réseau (Wi-Fi/4G) ou attendez quelques minutes."
+                                } else {
+                                    "$logMsg. Réessayez dans un instant."
                                 }
                                 callbacks.onPageError(site, userMsg)
                             }
@@ -263,14 +363,25 @@ object RestrictedWebViewFactory {
                     view: WebView?,
                     detail: RenderProcessGoneDetail?,
                 ): Boolean {
-                    val message = "Le moteur web a redémarré. Appuyez sur Réessayer."
+                    val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        detail?.didCrash() == true
+                    } else {
+                        false
+                    }
+                    val message = if (didCrash) {
+                        "Le moteur web a planté (bascule automatique en mode compatible)."
+                    } else {
+                        "Le moteur web a été libéré par le système (mémoire faible)."
+                    }
                     callbacks.onConsoleLog("ERROR", "WebView", site, message)
-                    callbacks.onPageError(site, message)
+                    callbacks.onRendererGone(site, didCrash)
                     return true
                 }
             }
 
             webChromeClient = object : WebChromeClient() {
+                override fun getDefaultVideoPoster(): Bitmap = defaultWhitePoster
+
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                     callbacks.onProgressChanged(site, newProgress)
                 }
@@ -286,51 +397,26 @@ object RestrictedWebViewFactory {
                     }
                     return true
                 }
-
-                // Intercept window.open / target="_blank" so popups can NEVER escape the domain whitelist
-                override fun onCreateWindow(
-                    view: WebView?,
-                    isDialog: Boolean,
-                    isUserGesture: Boolean,
-                    resultMsg: Message?,
-                ): Boolean {
-                    val tempWebView = WebView(context).apply {
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                v: WebView?,
-                                request: WebResourceRequest?,
-                            ): Boolean {
-                                val popupUrl = request?.url?.toString()
-                                val verdict = DomainWhitelist.validateUrl(popupUrl)
-                                if (verdict.isAllowed && popupUrl != null) {
-                                    view?.loadUrl(popupUrl)
-                                } else {
-                                    callbacks.onBlockedNavigation(
-                                        site,
-                                        verdict.host,
-                                        verdict.reason.ifBlank { "Popup externe bloqué" },
-                                    )
-                                }
-                                safeDestroy(v)
-                                return true
-                            }
-                        }
-                    }
-                    val transport = resultMsg?.obj as? WebView.WebViewTransport
-                    transport?.webView = tempWebView
-                    resultMsg?.sendToTarget()
-                    return true
-                }
             }
         }
     }
 
-    fun safeDestroy(webView: WebView?) {
+    fun safeDestroy(webView: WebView?, rendererGone: Boolean = false) {
         if (webView == null) return
         try {
-            webView.stopLoading()
+            (webView.parent as? ViewGroup)?.removeView(webView)
             webView.webChromeClient = null
-            webView.removeJavascriptInterface(ScriptExecutor.BRIDGE_NAME)
+            if (!rendererGone) {
+                webView.stopLoading()
+                try {
+                    webView.removeJavascriptInterface(ScriptExecutor.BRIDGE_NAME)
+                } catch (_: Exception) {
+                    // Bridge may not be attached on login-only WebViews
+                }
+                webView.loadUrl("about:blank")
+                webView.onPause()
+            }
+            webView.removeAllViews()
             webView.destroy()
         } catch (_: Exception) {
             // Best-effort cleanup on older Android WebView builds
@@ -345,4 +431,3 @@ object RestrictedWebViewFactory {
         }
     }
 }
-

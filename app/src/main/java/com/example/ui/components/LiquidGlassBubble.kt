@@ -21,8 +21,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -59,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,7 +72,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
@@ -86,14 +88,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
 import com.example.browser.RunnerPhase
 import com.example.data.ScriptEntity
 import com.example.domain.SiteTarget
 import com.example.ui.theme.BlockedRose
-import com.example.ui.theme.BlockedRoseContainer
-import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldOnPrimary
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.EmeraldText
@@ -108,6 +109,14 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 import com.example.ui.theme.WarnAmber
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.highlight.HighlightStyle
+import com.kyant.backdrop.shadow.Shadow
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
@@ -115,9 +124,9 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
- * Capability helper matching the user's Android 10 (API 29) threshold:
- * - API 33+ (Android 13+): Full AGSL RuntimeShader Liquid Glass (refraction, dispersion, Fresnel)
- * - API 29..32 (Android 10-12): Multi-layer optical Canvas Liquid Glass (Fresnel, caustics, specular)
+ * Capability helper matching Android 10 (API 29) threshold:
+ * - API 33+ (Android 13+): Kyant0/AndroidLiquidGlass RuntimeShader refraction + AGSL optical physics
+ * - API 29..32 (Android 10-12): Multi-layer optical GLSL / frosted lens Liquid Glass
  * - API < 29 (Below Android 10): Classic normal opaque circular bubble
  */
 object BubbleCapabilities {
@@ -138,13 +147,6 @@ object BubbleCapabilities {
     }
 }
 
-/**
- * AGSL fragment shader inspired by LiquidGlassKit optical physics:
- * - Convex SDF sphere/droplet normal field
- * - Snell-inspired bevel refraction band
- * - Chromatic RGB dispersion fringe along curved glass edges
- * - Fresnel edge reflection + directional specular glare streak + caustic inner bounce
- */
 private const val LIQUID_GLASS_BUBBLE_AGSL = """
     uniform float2 uResolution;
     uniform float uTime;
@@ -159,35 +161,29 @@ private const val LIQUID_GLASS_BUBBLE_AGSL = """
         float2 p = fragCoord - center;
         float dist = length(p);
 
-        // Soft ambient drop shadow below droplet
         float shadowDist = length(p - float2(0.0, radius * 0.14));
         float shadowMask = smoothstep(radius * 1.18, radius * 0.65, shadowDist);
         float shadowAlpha = shadowMask * (0.28 + 0.08 * uPulse);
 
         if (dist > radius) {
-            // Subtle outer caustic glow around the glass rim
             float glowBand = exp(-max(dist - radius, 0.0) / (radius * 0.14));
             float glowAlpha = glowBand * (0.18 + 0.22 * uActive + 0.10 * uPulse);
             float3 glowCol = mix(uAccentColor.rgb, float3(0.45, 0.85, 1.0), 0.25) * glowAlpha;
             return half4(glowCol, clamp(shadowAlpha + glowAlpha, 0.0, 0.65));
         }
 
-        // Normalized radial coordinate & convex droplet surface normal
         float2 np = p / radius;
         float r2 = dot(np, np);
         float nz = sqrt(max(1.0 - r2, 0.0));
         float3 normal = normalize(float3(np.x, np.y, nz));
         float3 viewDir = float3(0.0, 0.0, 1.0);
 
-        // Fresnel grazing-angle reflection term
         float ndotv = clamp(dot(normal, viewDir), 0.0, 1.0);
         float fresnel = pow(1.0 - ndotv, 2.75);
 
-        // Curved glass bevel refraction band near rim
         float rimBand = smoothstep(0.50, 0.99, length(np));
         float angle = atan(np.y, np.x) + uTime * 0.35;
 
-        // Chromatic dispersion (prismatic RGB wavelength shift along curved rim)
         float dispR = smoothstep(0.68, 0.985, length(np + normal.xy * 0.055));
         float dispG = smoothstep(0.70, 0.985, length(np));
         float dispB = smoothstep(0.68, 0.985, length(np - normal.xy * 0.055));
@@ -199,37 +195,31 @@ private const val LIQUID_GLASS_BUBBLE_AGSL = """
         );
         float3 chromaticRim = float3(dispR, dispG, dispB) * prism * (0.48 + 0.22 * fresnel);
 
-        // Primary directional specular glare (top-left tilted by drag light vector)
         float3 lightDir1 = normalize(float3(uLightDir.x, uLightDir.y, 0.78));
         float3 halfVec1 = normalize(lightDir1 + viewDir);
         float specSharp = pow(max(dot(normal, halfVec1), 0.0), 46.0);
         float specSoft = pow(max(dot(normal, halfVec1), 0.0), 9.0) * 0.42;
 
-        // Secondary opposite caustic bounce highlight (light exiting bottom-right of droplet)
         float3 lightDir2 = normalize(float3(-uLightDir.x * 0.9, -uLightDir.y * 0.85, 0.48));
         float caustic = pow(max(dot(normal, normalize(lightDir2 + viewDir)), 0.0), 6.0);
 
-        // Translucent frosted obsidian glass body with internal refraction depth
-        float3 baseDark = float3(0.055, 0.078, 0.125);
-        float3 bodyGrad = mix(baseDark, uAccentColor.rgb * 0.45, 0.24 + 0.26 * rimBand + 0.18 * uActive);
+        float3 baseGlass = float3(0.11, 0.16, 0.24);
+        float3 bodyGrad = mix(baseGlass, uAccentColor.rgb * 0.48, 0.20 + 0.25 * rimBand + 0.18 * uActive);
         float internalDepth = smoothstep(0.95, 0.05, length(np));
-        float3 glassCol = mix(bodyGrad, baseDark * 0.85, internalDepth * 0.42);
+        float3 glassCol = mix(bodyGrad, baseGlass * 0.78, internalDepth * 0.36);
 
-        // Compose final optical glass color
-        glassCol += chromaticRim * 0.58;
-        glassCol += uAccentColor.rgb * caustic * (0.40 + 0.25 * uPulse);
-        glassCol += float3(1.0, 1.0, 1.0) * (specSharp * 0.96 + specSoft);
-        glassCol += float3(0.90, 0.96, 1.0) * fresnel * 0.62;
+        glassCol += chromaticRim * 0.65;
+        glassCol += uAccentColor.rgb * caustic * (0.42 + 0.25 * uPulse);
+        glassCol += float3(1.0, 1.0, 1.0) * (specSharp * 0.98 + specSoft * 1.15);
+        glassCol += float3(0.92, 0.97, 1.0) * fresnel * 0.68;
 
-        // Crisp specular hairline edge right inside boundary
         float edgeHairline = smoothstep(0.915, 0.975, length(np)) * (1.0 - smoothstep(0.975, 1.0, length(np)));
-        glassCol += float3(1.0, 1.0, 1.0) * edgeHairline * 0.55;
+        glassCol += float3(1.0, 1.0, 1.0) * edgeHairline * 0.62;
 
-        // Anti-aliased outer glass edge
         float edgeAA = smoothstep(1.0, 0.965, length(np));
-        float alpha = (0.72 + 0.22 * fresnel + 0.20 * specSharp) * edgeAA;
+        float alpha = (0.46 + 0.32 * fresnel + 0.25 * specSharp) * edgeAA;
 
-        return half4(clamp(glassCol, 0.0, 1.0) * alpha, clamp(alpha, 0.0, 0.97));
+        return half4(clamp(glassCol, 0.0, 1.0) * alpha, clamp(alpha, 0.0, 0.94));
     }
 """
 
@@ -254,25 +244,23 @@ private const val LIQUID_GLASS_PANEL_AGSL = """
             return half4(0.0);
         }
 
-        // Normalized vertical gradient for glass body sheen
         float ny = fragCoord.y / max(uResolution.y, 1.0);
         float nx = fragCoord.x / max(uResolution.x, 1.0);
 
-        float3 baseGlass = float3(0.055, 0.075, 0.115);
-        float sheen = exp(-pow((nx * 0.7 + ny * 0.5 - 0.18) * 3.0, 2.0)) * 0.16;
-        float shimmer = exp(-pow((nx - (0.5 + 0.45 * sin(uTime * 0.4))) * 4.0, 2.0)) * (1.0 - ny) * 0.06;
+        float3 baseGlass = float3(0.075, 0.105, 0.165);
+        float sheen = exp(-pow((nx * 0.7 + ny * 0.5 - 0.18) * 3.0, 2.0)) * 0.20;
+        float shimmer = exp(-pow((nx - (0.5 + 0.45 * sin(uTime * 0.4))) * 4.0, 2.0)) * (1.0 - ny) * 0.08;
 
-        // Rim distance inside panel border
         float rimMask = smoothstep(-10.0, -0.5, d);
         float outerStroke = smoothstep(-2.4, -0.3, d);
 
-        float3 prism = mix(float3(0.28, 0.62, 1.0), uAccentColor.rgb, clamp(nx, 0.0, 1.0));
+        float3 prism = mix(float3(0.32, 0.68, 1.0), uAccentColor.rgb, clamp(nx, 0.0, 1.0));
         float3 col = baseGlass + float3(sheen + shimmer);
-        col += prism * rimMask * 0.22;
-        col += float3(0.95, 0.98, 1.0) * outerStroke * (0.28 + 0.30 * (1.0 - ny));
+        col += prism * rimMask * 0.26;
+        col += float3(0.96, 0.99, 1.0) * outerStroke * (0.34 + 0.34 * (1.0 - ny));
 
-        float alpha = (0.86 + 0.08 * outerStroke) * smoothstep(1.0, -0.5, d);
-        return half4(clamp(col, 0.0, 1.0) * alpha, clamp(alpha, 0.0, 0.96));
+        float alpha = (0.78 + 0.12 * outerStroke) * smoothstep(1.0, -0.5, d);
+        return half4(clamp(col, 0.0, 1.0) * alpha, clamp(alpha, 0.0, 0.94));
     }
 """
 
@@ -283,6 +271,7 @@ fun FloatingAssistantBubbleOverlay(
     quickScripts: List<ScriptEntity>,
     forceClassic: Boolean,
     hasBlockedAlert: Boolean,
+    backdrop: Backdrop? = null,
     onStartRunner: () -> Unit,
     onStopRunner: () -> Unit,
     onSwitchSite: (SiteTarget) -> Unit,
@@ -296,16 +285,17 @@ fun FloatingAssistantBubbleOverlay(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
-    val bubbleSizeDp = 64.dp
+    val bubbleSizeDp = 56.dp
     val edgeMarginDp = 12.dp
     val bubbleSizePx = with(density) { bubbleSizeDp.toPx() }
     val edgeMarginPx = with(density) { edgeMarginDp.toPx() }
 
     val offsetX = remember { Animatable(-1f) }
     val offsetY = remember { Animatable(-1f) }
+    val pressProgress = remember { Animatable(0f) }
     var isDragging by remember { mutableStateOf(false) }
-    var dragVelX by remember { mutableStateOf(0f) }
-    var dragVelY by remember { mutableStateOf(0f) }
+    var dragVelX by remember { mutableFloatStateOf(0f) }
+    var dragVelY by remember { mutableFloatStateOf(0f) }
     var isExpanded by remember { mutableStateOf(false) }
 
     val isAlert = hasBlockedAlert ||
@@ -328,7 +318,6 @@ fun FloatingAssistantBubbleOverlay(
         val safeMaxX = (maxWidthPx - bubbleSizePx - edgeMarginPx).coerceAtLeast(edgeMarginPx)
         val safeMaxY = (maxHeightPx - bubbleSizePx - with(density) { 80.dp.toPx() }).coerceAtLeast(edgeMarginPx)
 
-        // First-frame resting position: lower-right edge above bottom toolbar
         LaunchedEffect(safeMaxX, safeMaxY) {
             if (offsetX.value < 0f && maxWidthPx > 0f) {
                 offsetX.snapTo(safeMaxX)
@@ -345,7 +334,6 @@ fun FloatingAssistantBubbleOverlay(
         val isOnRightHalf = bubbleCenterX >= maxWidthPx / 2f
         val isOnBottomHalf = (currentY + bubbleSizePx / 2f) >= maxHeightPx * 0.45f
 
-        // Tap-outside scrim when expanded
         AnimatedVisibility(
             visible = isExpanded,
             enter = fadeIn(tween(180)),
@@ -361,16 +349,15 @@ fun FloatingAssistantBubbleOverlay(
             )
         }
 
-        // Expanded Quick-Control Panel anchored near the bubble
         AnimatedVisibility(
             visible = isExpanded,
             enter = fadeIn(tween(180)) + scaleIn(
-                initialScale = 0.86f,
+                initialScale = 0.84f,
                 transformOrigin = TransformOrigin(
                     pivotFractionX = if (isOnRightHalf) 1f else 0f,
                     pivotFractionY = if (isOnBottomHalf) 1f else 0f,
                 ),
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
             ),
             exit = fadeOut(tween(130)) + scaleOut(
                 targetScale = 0.90f,
@@ -396,6 +383,7 @@ fun FloatingAssistantBubbleOverlay(
                 quickScripts = quickScripts,
                 accentColor = accentColor,
                 useLiquidGlass = useLiquidGlass,
+                backdrop = backdrop,
                 modeBadge = BubbleCapabilities.rendererBadgeLabel(forceClassic),
                 onStartRunner = {
                     onStartRunner()
@@ -426,14 +414,14 @@ fun FloatingAssistantBubbleOverlay(
             )
         }
 
-        // Dynamic Liquid Glass stretch/squash physics during drag (only in Liquid Glass mode!)
         val dragSpeed = hypot(dragVelX, dragVelY).coerceAtMost(45f)
+        val swell = lerp(1f, 1.14f, pressProgress.value)
         val stretchX = if (useLiquidGlass && isDragging) {
-            1f + (abs(dragVelX) / 260f).coerceAtMost(0.14f) - (abs(dragVelY) / 420f).coerceAtMost(0.08f)
-        } else 1f
+            swell * (1f + (abs(dragVelX) / 220f).coerceAtMost(0.16f) - (abs(dragVelY) / 380f).coerceAtMost(0.09f))
+        } else swell
         val stretchY = if (useLiquidGlass && isDragging) {
-            1f + (abs(dragVelY) / 260f).coerceAtMost(0.14f) - (abs(dragVelX) / 420f).coerceAtMost(0.08f)
-        } else 1f
+            swell * (1f + (abs(dragVelY) / 220f).coerceAtMost(0.16f) - (abs(dragVelX) / 380f).coerceAtMost(0.09f))
+        } else swell
 
         val labelText = when {
             isAlert -> "!"
@@ -441,66 +429,102 @@ fun FloatingAssistantBubbleOverlay(
             else -> ""
         }
 
-        // Draggable Floating Bubble
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .offset { IntOffset(currentX.roundToInt(), currentY.roundToInt()) }
-                .size(bubbleSizeDp)
-                .graphicsLayer {
-                    scaleX = if (isExpanded) 0.92f else stretchX
-                    scaleY = if (isExpanded) 0.92f else stretchY
-                }
-                .pointerInput(safeMaxX, safeMaxY) {
-                    detectDragGestures(
-                        onDragStart = { isDragging = true },
-                        onDragEnd = {
-                            isDragging = false
-                            dragVelX = 0f
-                            dragVelY = 0f
-                            val snapTargetX = if (offsetX.value + bubbleSizePx / 2f >= maxWidthPx / 2f) {
-                                safeMaxX
-                            } else {
-                                edgeMarginPx
-                            }
-                            scope.launch {
-                                offsetX.animateTo(
-                                    targetValue = snapTargetX,
-                                    animationSpec = if (useLiquidGlass) {
-                                        spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow)
-                                    } else {
-                                        tween(durationMillis = 180)
-                                    },
-                                )
-                            }
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                            dragVelX = 0f
-                            dragVelY = 0f
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            dragVelX = dragAmount.x
-                            dragVelY = dragAmount.y
-                            scope.launch {
-                                offsetX.snapTo((offsetX.value + dragAmount.x).coerceIn(edgeMarginPx, safeMaxX))
-                                offsetY.snapTo((offsetY.value + dragAmount.y).coerceIn(edgeMarginPx, safeMaxY))
-                            }
-                        },
-                    )
-                }
-                .clickable(onClick = { isExpanded = !isExpanded })
-                .semantics {
-                    contentDescription = if (useLiquidGlass) {
-                        "Bulle flottante Liquid Glass"
-                    } else {
-                        "Bulle flottante classique"
+        // Draggable Floating Bubble using Kyant0/AndroidLiquidGlass backdrop when provided
+        val baseModifier = Modifier
+            .offset { IntOffset(currentX.roundToInt(), currentY.roundToInt()) }
+            .size(bubbleSizeDp)
+            .graphicsLayer {
+                scaleX = if (isExpanded) 0.90f else stretchX
+                scaleY = if (isExpanded) 0.90f else stretchY
+            }
+            .pointerInput(Unit) {
+                while (true) {
+                    awaitPointerEventScope {
+                        awaitFirstDown(requireUnconsumed = false)
+                        if (useLiquidGlass) {
+                            scope.launch { pressProgress.animateTo(1f, spring(0.5f, 340f, 0.001f)) }
+                        }
+                        waitForUpOrCancellation()
+                        scope.launch { pressProgress.animateTo(0f, spring(0.5f, 260f, 0.001f)) }
                     }
                 }
-                .testTag("floating_assistant_bubble"),
+            }
+            .pointerInput(safeMaxX, safeMaxY) {
+                detectDragGestures(
+                    onDragStart = { isDragging = true },
+                    onDragEnd = {
+                        isDragging = false
+                        dragVelX = 0f
+                        dragVelY = 0f
+                        val snapTargetX = if (offsetX.value + bubbleSizePx / 2f >= maxWidthPx / 2f) {
+                            safeMaxX
+                        } else {
+                            edgeMarginPx
+                        }
+                        scope.launch {
+                            offsetX.animateTo(
+                                targetValue = snapTargetX,
+                                animationSpec = if (useLiquidGlass) {
+                                    spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMediumLow)
+                                } else {
+                                    tween(durationMillis = 180)
+                                },
+                            )
+                        }
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        dragVelX = 0f
+                        dragVelY = 0f
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragVelX = dragAmount.x
+                        dragVelY = dragAmount.y
+                        scope.launch {
+                            offsetX.snapTo((offsetX.value + dragAmount.x).coerceIn(edgeMarginPx, safeMaxX))
+                            offsetY.snapTo((offsetY.value + dragAmount.y).coerceIn(edgeMarginPx, safeMaxY))
+                        }
+                    },
+                )
+            }
+            .clickable(onClick = { isExpanded = !isExpanded })
+            .semantics {
+                contentDescription = if (useLiquidGlass) {
+                    "Bulle flottante Liquid Glass"
+                } else {
+                    "Bulle flottante classique"
+                }
+            }
+            .testTag("floating_assistant_bubble")
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = if (useLiquidGlass && backdrop != null) {
+                baseModifier.drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { CircleShape },
+                    effects = {
+                        vibrancy()
+                        blur(18f.dp.toPx())
+                        lens(
+                            refractionHeight = 14f.dp.toPx(),
+                            refractionAmount = 28f.dp.toPx(),
+                            depthEffect = true,
+                            chromaticAberration = true,
+                        )
+                    },
+                    highlight = { Highlight(style = HighlightStyle.Default(angle = 45f, falloff = 1.6f)) },
+                    shadow = { Shadow.Default },
+                    onDrawSurface = {
+                        drawRect(accentColor.copy(alpha = if (runner.isRunning) 0.18f else 0.10f))
+                    },
+                )
+            } else {
+                baseModifier
+            },
         ) {
-            if (useLiquidGlass) {
+            if (useLiquidGlass && backdrop == null) {
                 LiquidGlassBubbleVisual(
                     accentColor = accentColor,
                     isActive = runner.isRunning || isAlert,
@@ -509,7 +533,7 @@ fun FloatingAssistantBubbleOverlay(
                     isDragging = isDragging || dragSpeed > 2f,
                     modifier = Modifier.fillMaxSize(),
                 )
-            } else {
+            } else if (!useLiquidGlass) {
                 ClassicBubbleVisual(
                     accentColor = accentColor,
                     isActive = runner.isRunning || isAlert,
@@ -524,20 +548,20 @@ fun FloatingAssistantBubbleOverlay(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Fermer le menu",
                         tint = TextPrimary,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 } else if (isAlert) {
                     Icon(
                         imageVector = Icons.Filled.Warning,
                         contentDescription = "Alerte active",
                         tint = BlockedRose,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 } else if (isBatchRest) {
                     Text(
                         text = AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds),
                         fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = WarnAmber,
                     )
@@ -545,28 +569,28 @@ fun FloatingAssistantBubbleOverlay(
                         text = "pause",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 8.sp,
-                        color = TextPrimary.copy(alpha = 0.8f),
+                        color = TextPrimary.copy(alpha = 0.85f),
                     )
                 } else if (runner.isRunning) {
                     Text(
                         text = labelText,
                         fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = EmeraldText,
                     )
                     Text(
                         text = "/${runner.maxTasksPerSession}",
                         fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 9.sp,
-                        color = TextPrimary.copy(alpha = 0.8f),
+                        fontSize = 8.5.sp,
+                        color = TextPrimary.copy(alpha = 0.85f),
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Filled.Bolt,
                         contentDescription = "Contrôles rapides",
                         tint = TextPrimary,
-                        modifier = Modifier.size(23.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(
@@ -594,11 +618,6 @@ fun FloatingAssistantBubbleOverlay(
     }
 }
 
-/**
- * High-realism Liquid Glass bubble surface:
- * - Android 13+ (API 33+): Real AGSL RuntimeShader (SDF normals, refraction, chromatic dispersion, Fresnel)
- * - Android 10-12 (API 29-32): Multi-layer optical Canvas simulation with Fresnel, prism rim & specular glare
- */
 @Composable
 private fun LiquidGlassBubbleVisual(
     accentColor: Color,
@@ -680,10 +699,6 @@ private fun AgslLiquidGlassSphere(
     }
 }
 
-/**
- * Classic normal opaque circular bubble strictly used when Android < 10 (API < 29)
- * or when the user chooses classic mode manually.
- */
 @Composable
 private fun ClassicBubbleVisual(
     accentColor: Color,
@@ -717,6 +732,7 @@ private fun BubbleQuickControlPanel(
     quickScripts: List<ScriptEntity>,
     accentColor: Color,
     useLiquidGlass: Boolean,
+    backdrop: Backdrop?,
     modeBadge: String,
     onStartRunner: () -> Unit,
     onStopRunner: () -> Unit,
@@ -730,15 +746,39 @@ private fun BubbleQuickControlPanel(
     val cornerRadius = 22.dp
     val density = LocalDensity.current
 
-    Box(
-        modifier = Modifier
-            .widthIn(min = 264.dp, max = 304.dp)
-            .clip(RoundedCornerShape(cornerRadius))
-            .shadow(elevation = if (useLiquidGlass) 16.dp else 8.dp, shape = RoundedCornerShape(cornerRadius))
-            .testTag("bubble_quick_panel"),
-    ) {
-        // Glass or Classic Background Layer
-        if (useLiquidGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    val panelModifier = Modifier
+        .widthIn(min = 264.dp, max = 304.dp)
+        .let { base ->
+            if (useLiquidGlass && backdrop != null) {
+                base.drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { RoundedCornerShape(cornerRadius) },
+                    effects = {
+                        vibrancy()
+                        blur(22f.dp.toPx())
+                        lens(
+                            refractionHeight = 12f.dp.toPx(),
+                            refractionAmount = 24f.dp.toPx(),
+                            depthEffect = true,
+                            chromaticAberration = true,
+                        )
+                    },
+                    highlight = { Highlight(style = HighlightStyle.Default(angle = 45f, falloff = 2f)) },
+                    shadow = { Shadow.Default },
+                    onDrawSurface = {
+                        drawRect(ObsidianBg.copy(alpha = 0.62f))
+                    },
+                )
+            } else {
+                base
+                    .clip(RoundedCornerShape(cornerRadius))
+                    .shadow(elevation = if (useLiquidGlass) 16.dp else 8.dp, shape = RoundedCornerShape(cornerRadius))
+            }
+        }
+        .testTag("bubble_quick_panel")
+
+    Box(modifier = panelModifier) {
+        if (backdrop == null && useLiquidGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val panelShader = remember { RuntimeShader(LIQUID_GLASS_PANEL_AGSL) }
             val panelBrush = remember(panelShader) { ShaderBrush(panelShader) }
             val cornerPx = with(density) { cornerRadius.toPx() }
@@ -765,8 +805,7 @@ private fun BubbleQuickControlPanel(
                     cornerRadius = CornerRadius(cornerPx, cornerPx),
                 )
             }
-        } else if (useLiquidGlass) {
-            // Matching optical glass sheen + animated shimmer + prismatic rim for Android 10–12
+        } else if (backdrop == null && useLiquidGlass) {
             val cornerPx = with(density) { cornerRadius.toPx() }
             val inf = rememberInfiniteTransition(label = "panel_gl_shimmer")
             val shimmerPos by inf.animateFloat(
@@ -779,9 +818,9 @@ private fun BubbleQuickControlPanel(
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xE8162033),
-                            Color(0xDC0E1420),
-                            Color(0xEA0B1019),
+                            Color(0xD81A273D),
+                            Color(0xCC111928),
+                            Color(0xDC0C121D),
                         )
                     ),
                     cornerRadius = CornerRadius(cornerPx, cornerPx),
@@ -789,8 +828,8 @@ private fun BubbleQuickControlPanel(
                 drawRoundRect(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.14f),
-                            accentColor.copy(alpha = 0.12f),
+                            Color.White.copy(alpha = 0.22f),
+                            accentColor.copy(alpha = 0.14f),
                             Color.Transparent,
                         ),
                         start = Offset(size.width * (shimmerPos - 0.35f), 0f),
@@ -801,20 +840,20 @@ private fun BubbleQuickControlPanel(
                 drawRoundRect(
                     brush = Brush.sweepGradient(
                         colors = listOf(
-                            Color(0x9968D5FF),
-                            Color.White.copy(alpha = 0.65f),
-                            accentColor.copy(alpha = 0.72f),
-                            Color(0x88FF6BB5),
-                            Color.White.copy(alpha = 0.45f),
-                            Color(0x9968D5FF),
+                            Color(0xAA68D5FF),
+                            Color.White.copy(alpha = 0.72f),
+                            accentColor.copy(alpha = 0.75f),
+                            Color(0x99FF6BB5),
+                            Color.White.copy(alpha = 0.50f),
+                            Color(0xAA68D5FF),
                         ),
                         center = Offset(size.width * 0.5f, size.height * 0.5f),
                     ),
                     cornerRadius = CornerRadius(cornerPx, cornerPx),
-                    style = Stroke(width = 1.6.dp.toPx()),
+                    style = Stroke(width = 1.5.dp.toPx()),
                 )
             }
-        } else {
+        } else if (!useLiquidGlass) {
             Surface(
                 color = ObsidianSurfaceElevated,
                 shape = RoundedCornerShape(cornerRadius),
@@ -829,7 +868,6 @@ private fun BubbleQuickControlPanel(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Header row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -859,7 +897,6 @@ private fun BubbleQuickControlPanel(
                 }
             }
 
-            // Compact live metrics
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -884,7 +921,6 @@ private fun BubbleQuickControlPanel(
                 )
             }
 
-            // Start / Stop Automate CTA
             Button(
                 onClick = if (runner.isRunning) onStopRunner else onStartRunner,
                 shape = RoundedCornerShape(12.dp),
@@ -910,7 +946,6 @@ private fun BubbleQuickControlPanel(
                 )
             }
 
-            // Site Switcher
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -931,12 +966,11 @@ private fun BubbleQuickControlPanel(
                 )
             }
 
-            // Up to 3 Quick Script Buttons
             if (quickScripts.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     quickScripts.take(3).forEach { script ->
                         Surface(
-                            color = ObsidianBg.copy(alpha = if (useLiquidGlass) 0.52f else 0.9f),
+                            color = ObsidianBg.copy(alpha = if (useLiquidGlass) 0.45f else 0.9f),
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, ObsidianBorder),
                             modifier = Modifier
@@ -969,7 +1003,6 @@ private fun BubbleQuickControlPanel(
                 }
             }
 
-            // Utility Footer
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1012,9 +1045,9 @@ private fun MiniMetric(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        color = ObsidianBg.copy(alpha = 0.55f),
+        color = ObsidianBg.copy(alpha = 0.45f),
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, ObsidianBorder),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
         modifier = modifier,
     ) {
         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
@@ -1046,9 +1079,9 @@ private fun QuickSitePill(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        color = if (selected) accent.copy(alpha = 0.22f) else ObsidianBg.copy(alpha = 0.55f),
+        color = if (selected) accent.copy(alpha = 0.25f) else ObsidianBg.copy(alpha = 0.45f),
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (selected) accent else ObsidianBorder),
+        border = BorderStroke(1.dp, if (selected) accent else Color.White.copy(alpha = 0.14f)),
         modifier = modifier
             .height(48.dp)
             .clip(RoundedCornerShape(10.dp))

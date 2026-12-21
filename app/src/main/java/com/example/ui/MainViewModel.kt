@@ -17,6 +17,9 @@ import com.example.domain.DomainWhitelist
 import com.example.domain.ScriptTarget
 import com.example.domain.SiteTarget
 import com.example.service.AutoRunnerForegroundService
+import com.example.service.BubbleOverlayCommand
+import com.example.service.BubbleOverlaySnapshot
+import com.example.service.BubbleOverlayStateHub
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,10 +83,11 @@ data class MainUiState(
     val isEditorOpen: Boolean = false,
     val logFilter: LogFilter = LogFilter.ALL,
     val statusToast: String? = null,
-    val quickScriptsExpanded: Boolean = true,
-    val runnerPanelExpanded: Boolean = true,
+    val quickScriptsExpanded: Boolean = false,
+    val runnerPanelExpanded: Boolean = false,
     val bubbleEnabled: Boolean = true,
     val bubbleForceClassic: Boolean = false,
+    val webViewSoftwareMode: Boolean = false,
 ) {
     val connectedCount: Int
         get() = (if (isPrSocialConnected) 1 else 0) + (if (isInstagramConnected) 1 else 0)
@@ -107,6 +111,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val autoRunnerState: StateFlow<AutoRunnerState>
 
     private val autoTaskEngine: AutoTaskEngine
+    private var accessorRef: WebViewAccessor? = null
+    private var pendingAutoStart: Boolean = false
+    private var pendingAutoStartJob: kotlinx.coroutines.Job? = null
 
     private val _scriptRunEvents = MutableSharedFlow<ScriptRunEvent>(extraBufferCapacity = 16)
     val scriptRunEvents: SharedFlow<ScriptRunEvent> = _scriptRunEvents.asSharedFlow()
@@ -140,10 +147,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         refreshDetectedSessions()
 
-        // Keep Foreground Service & WakeLock synchronized with Automate execution (screen-off support)
+        // Keep Foreground Service, WakeLock, and External Overlay Bubble synchronized with PR SRY state
         viewModelScope.launch {
             var wasRunning = false
             autoRunnerState.collect { runner ->
+                val state = _uiState.value
+                BubbleOverlayStateHub.update(
+                    BubbleOverlaySnapshot(
+                        runner = runner,
+                        activeSite = state.activeBrowserSite,
+                        hasBlockedAlert = state.lastBlockedBannerHost != null,
+                    )
+                )
                 if (runner.isRunning) {
                     wasRunning = true
                     val title = if (runner.batchRestRemainingSeconds > 0) {
@@ -155,19 +170,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         context = application,
                         title = title,
                         content = "${runner.phase.label} — ${runner.lastDetail}",
+                        showOverlay = state.bubbleEnabled,
                     )
                 } else if (wasRunning) {
                     wasRunning = false
-                    AutoRunnerForegroundService.stop(application)
+                    AutoRunnerForegroundService.stopRunnerKeepOverlayIfNeeded(application)
                 }
             }
         }
 
-        // Stop Automate if user taps "Arrêter" inside the persistent notification
+        // Stop PR SRY if user taps "Arrêter" inside the persistent notification
         viewModelScope.launch {
             AutoRunnerForegroundService.stopRequests.collect {
                 autoTaskEngine.stop("Arrêté depuis la notification")
             }
+        }
+
+        // React to actions tapped inside the external system floating bubble
+        viewModelScope.launch {
+            BubbleOverlayStateHub.commands.collect { command ->
+                when (command) {
+                    BubbleOverlayCommand.StartRunner -> startAutoRunner()
+                    BubbleOverlayCommand.StopRunner -> stopAutoRunner()
+                    BubbleOverlayCommand.HideOverlay -> {
+                        sessionPrefs.bubbleEnabled = false
+                        _uiState.update { it.copy(bubbleEnabled = false) }
+                    }
+                }
+            }
+        }
+
+        // Auto-show the external overlay if permission is already granted & enabled
+        if (_uiState.value.bubbleEnabled && android.provider.Settings.canDrawOverlays(application)) {
+            AutoRunnerForegroundService.showOverlay(application)
         }
     }
 
@@ -177,10 +212,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun attachWebViewAccessor(accessor: WebViewAccessor) {
+        accessorRef = accessor
         autoTaskEngine.attachAccessor(accessor)
     }
 
     fun detachWebViewAccessor() {
+        accessorRef = null
+        pendingAutoStart = false
+        pendingAutoStartJob?.cancel()
+        pendingAutoStartJob = null
         autoTaskEngine.detachAccessor()
     }
 
@@ -212,11 +252,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setBubbleEnabled(enabled: Boolean) {
         sessionPrefs.bubbleEnabled = enabled
         _uiState.update { it.copy(bubbleEnabled = enabled) }
+        val app = getApplication<Application>()
+        if (enabled && android.provider.Settings.canDrawOverlays(app)) {
+            AutoRunnerForegroundService.showOverlay(app)
+        } else {
+            AutoRunnerForegroundService.hideOverlay(app)
+        }
+    }
+
+    fun syncExternalOverlay() {
+        val app = getApplication<Application>()
+        if (_uiState.value.bubbleEnabled && android.provider.Settings.canDrawOverlays(app)) {
+            AutoRunnerForegroundService.showOverlay(app)
+        }
     }
 
     fun setBubbleForceClassic(forceClassic: Boolean) {
         sessionPrefs.bubbleForceClassic = forceClassic
         _uiState.update { it.copy(bubbleForceClassic = forceClassic) }
+    }
+
+    fun setWebViewSoftwareMode(enabled: Boolean) {
+        sessionPrefs.webViewSoftwareMode = enabled
+        _uiState.update { it.copy(webViewSoftwareMode = enabled) }
+        logEvent(
+            level = "INFO",
+            source = "WebView",
+            site = "Système",
+            message = if (enabled) {
+                "Mode compatible activé (rendu logiciel anti-écran noir)."
+            } else {
+                "Mode compatible désactivé (rendu matériel)."
+            },
+        )
     }
 
     fun refreshDetectedSessions() {
@@ -237,6 +305,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isInstagramConnected = sessionPrefs.instagramConfirmed || igDetected,
                 bubbleEnabled = sessionPrefs.bubbleEnabled,
                 bubbleForceClassic = sessionPrefs.bubbleForceClassic,
+                webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
             )
         }
     }
@@ -312,7 +381,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun startFromGate() {
+        if (!_uiState.value.canUnlockBrowser) return
+        pendingAutoStartJob?.cancel()
+        pendingAutoStart = true
+        _uiState.update {
+            it.copy(
+                isBrowserUnlocked = true,
+                activeMainTab = MainTab.BROWSER,
+                activeBrowserSite = SiteTarget.PR_SOCIAL,
+                statusToast = "Démarrage automatique PR SRY...",
+            )
+        }
+        syncExternalOverlay()
+        logEvent(
+            level = "INFO",
+            source = "PR SRY",
+            site = "Système",
+            message = "Démarrage lancé depuis l'accueil (tâches automatiques en arrière-plan).",
+        )
+        pendingAutoStartJob = viewModelScope.launch {
+            // Wait up to ~3.5s for WebViews to mount and pr.social to settle, then start automatically
+            repeat(14) {
+                delay(250L)
+                if (!pendingAutoStart) return@launch
+                val acc = accessorRef
+                if (acc?.getWebView(SiteTarget.PR_SOCIAL) != null &&
+                    acc.getWebView(SiteTarget.INSTAGRAM) != null &&
+                    it >= 8
+                ) {
+                    triggerPendingAutoStart()
+                    return@launch
+                }
+            }
+            if (pendingAutoStart) {
+                triggerPendingAutoStart()
+            }
+        }
+    }
+
+    private fun triggerPendingAutoStart() {
+        if (!pendingAutoStart) return
+        val acc = accessorRef ?: return
+        if (acc.getWebView(SiteTarget.PR_SOCIAL) == null ||
+            acc.getWebView(SiteTarget.INSTAGRAM) == null
+        ) return
+        pendingAutoStart = false
+        pendingAutoStartJob?.cancel()
+        pendingAutoStartJob = null
+        if (!autoRunnerState.value.isRunning) {
+            autoTaskEngine.start()
+        }
+    }
+
     fun returnToGate() {
+        pendingAutoStart = false
+        pendingAutoStartJob?.cancel()
+        pendingAutoStartJob = null
         _uiState.update { it.copy(isBrowserUnlocked = false) }
     }
 
@@ -417,17 +542,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun performDisconnectAll(clearCookiesAction: (() -> Unit) -> Unit) {
+        pendingAutoStart = false
+        pendingAutoStartJob?.cancel()
+        pendingAutoStartJob = null
         autoTaskEngine.stop("Déconnexion — PR SRY arrêté")
         clearCookiesAction {
             sessionPrefs.clearAll()
             _uiState.update {
-                MainUiState(statusToast = "Sessions déconnectées et cookies effacés")
+                MainUiState(
+                    isBrowserUnlocked = false,
+                    bubbleEnabled = sessionPrefs.bubbleEnabled,
+                    bubbleForceClassic = sessionPrefs.bubbleForceClassic,
+                    webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
+                    statusToast = "Sessions déconnectées et cookies effacés",
+                )
             }
             logEvent(
                 level = "INFO",
                 source = "Session",
                 site = "Système",
-                message = "Déconnexion globale effectuée. Navigateur verrouillé.",
+                message = "Déconnexion globale effectuée.",
             )
         }
     }
@@ -438,6 +572,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onPageFinishedInBrowser(site: SiteTarget, url: String) {
         autoTaskEngine.onPageFinished(site, url)
+        if (pendingAutoStart && site == SiteTarget.PR_SOCIAL) {
+            viewModelScope.launch {
+                delay(550L)
+                triggerPendingAutoStart()
+            }
+        }
         val matchingAutoScripts = scripts.value.filter {
             it.isEnabled && it.runOnPageLoad && ScriptTarget.fromKey(it.targetSite).matches(site)
         }

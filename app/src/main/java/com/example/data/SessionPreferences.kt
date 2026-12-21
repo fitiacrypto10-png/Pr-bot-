@@ -26,12 +26,18 @@ class SessionPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_BUBBLE_FORCE_CLASSIC, false)
         set(value) = prefs.edit().putBoolean(KEY_BUBBLE_FORCE_CLASSIC, value).apply()
 
+    var webViewSoftwareMode: Boolean
+        get() = prefs.getBoolean(KEY_WEBVIEW_SOFTWARE_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_WEBVIEW_SOFTWARE_MODE, value).apply()
+
     fun clearAll() {
         val keepBubble = bubbleEnabled
         val keepClassic = bubbleForceClassic
+        val keepSoftwareMode = webViewSoftwareMode
         prefs.edit().clear().apply()
         bubbleEnabled = keepBubble
         bubbleForceClassic = keepClassic
+        webViewSoftwareMode = keepSoftwareMode
     }
 
     companion object {
@@ -39,5 +45,6 @@ class SessionPreferences(context: Context) {
         private const val KEY_IG_CONFIRMED = "instagram_confirmed"
         private const val KEY_BUBBLE_ENABLED = "bubble_enabled"
         private const val KEY_BUBBLE_FORCE_CLASSIC = "bubble_force_classic"
+        private const val KEY_WEBVIEW_SOFTWARE_MODE = "webview_software_mode"
     }
 }

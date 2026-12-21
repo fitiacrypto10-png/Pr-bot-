@@ -11,8 +11,8 @@ enum class SiteTarget(
     PR_SOCIAL(
         displayName = "PR.SOCIAL",
         primaryDomain = "pr.social",
-        homeUrl = "https://pr.social/",
-        loginUrl = "https://pr.social/",
+        homeUrl = "https://pr.social/tasks",
+        loginUrl = "https://pr.social/login",
     ),
     INSTAGRAM(
         displayName = "Instagram",

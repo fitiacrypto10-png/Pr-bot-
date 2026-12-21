@@ -8,7 +8,9 @@
     <string name="gate_progress_label">%1$d / 2 comptes connectés</string>
     <string name="gate_security_note">Vos identifiants restent exclusivement dans la session officielle de chaque site.</string>
     <string name="gate_open_browser">Ouvrir le navigateur</string>
-    <string name="gate_open_browser_locked">Connectez les 2 comptes pour ouvrir</string>
+    <string name="gate_open_browser_locked">Connectez les 2 comptes pour démarrer</string>
+    <string name="gate_start_pr_sry">Démarrer PR SRY</string>
+    <string name="gate_open_browser_only">Ouvrir le navigateur seulement</string>
     <string name="gate_step_pr">01</string>
     <string name="gate_step_ig">02</string>
     <string name="gate_pr_name">PR.SOCIAL</string>
@@ -56,6 +58,13 @@
     <string name="browser_shield_desc">Tentatives bloquées</string>
     <string name="browser_lock_desc">Domaine vérifié HTTPS</string>
     <string name="browser_menu_gate">Portail de comptes</string>
+    <string name="browser_black_screen_hint">Écran noir ou page lente ?</string>
+    <string name="browser_compat_mode_title">Mode compatible (écran noir)</string>
+    <string name="browser_compat_mode_on">Rendu logiciel actif (contourne les bugs GPU)</string>
+    <string name="browser_compat_mode_off">Activer si la page reste noire</string>
+    <string name="browser_compat_mode_action">Compatible</string>
+    <string name="browser_open_in_chrome">Chrome</string>
+    <string name="browser_reload_clean">Sans ?mtn</string>
 
     <!-- Scripts Screen -->
     <string name="scripts_title">Moteur de Scripts</string>

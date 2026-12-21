@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -11,6 +13,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,13 +40,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -61,29 +67,34 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.viewinterop.AndroidView
-import kotlinx.coroutines.delay
 import com.example.R
 import com.example.browser.RestrictedWebViewFactory
 import com.example.browser.WebViewCallbacks
@@ -107,51 +118,77 @@ import com.example.ui.theme.PrSocialBlueContainer
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.highlight.HighlightStyle
+import com.kyant.backdrop.shadow.Shadow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun ConnectionGateScreen(
     uiState: MainUiState,
+    isRunnerRunning: Boolean = false,
+    backdropEffectsEnabled: Boolean = true,
     onConnectClick: (SiteTarget) -> Unit,
+    onStartFromGate: () -> Unit,
     onUnlockBrowser: () -> Unit,
 ) {
     val progressFraction by animateFloatAsState(
         targetValue = uiState.connectedCount / 2f,
-        animationSpec = spring(dampingRatio = 0.8f),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
         label = "gate_progress",
     )
+
+    val screenBackdrop = rememberLayerBackdrop()
+    val heroBackdrop = rememberLayerBackdrop()
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBg)
-            .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(PrSocialBlue.copy(alpha = 0.14f), Color.Transparent),
-                        center = Offset(size.width * 0.15f, size.height * 0.18f),
-                        radius = size.width * 0.7f,
-                    )
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(InstagramMagenta.copy(alpha = 0.13f), Color.Transparent),
-                        center = Offset(size.width * 0.85f, size.height * 0.25f),
-                        radius = size.width * 0.7f,
-                    )
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(EmeraldPrimary.copy(alpha = 0.10f), Color.Transparent),
-                        center = Offset(size.width * 0.5f, size.height * 0.92f),
-                        radius = size.width * 0.65f,
-                    )
-                )
-            }
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+            .background(ObsidianBg),
     ) {
+        // Luminous atmospheric layer sampled cleanly by Kyant0/AndroidLiquidGlass drawBackdrop
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (backdropEffectsEnabled) Modifier.layerBackdrop(screenBackdrop) else Modifier)
+                .background(ObsidianBg)
+                .drawBehind {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(PrSocialBlue.copy(alpha = 0.26f), Color.Transparent),
+                            center = Offset(size.width * 0.14f, size.height * 0.18f),
+                            radius = size.width * 0.72f,
+                        )
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(InstagramMagenta.copy(alpha = 0.22f), Color.Transparent),
+                            center = Offset(size.width * 0.86f, size.height * 0.26f),
+                            radius = size.width * 0.72f,
+                        )
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(EmeraldPrimary.copy(alpha = 0.18f), Color.Transparent),
+                            center = Offset(size.width * 0.50f, size.height * 0.88f),
+                            radius = size.width * 0.68f,
+                        )
+                    )
+                },
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .widthIn(max = 600.dp)
                 .align(Alignment.Center)
                 .padding(horizontal = 20.dp),
@@ -161,18 +198,43 @@ fun ConnectionGateScreen(
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
             ) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
-                // Sandbox Pill Badge
-                Surface(
-                    color = EmeraldContainer.copy(alpha = 0.85f),
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.35f)),
+                // Liquid Glass Sandbox Pill Badge
+                Box(
+                    modifier = Modifier
+                        .drawBackdrop(
+                            backdrop = screenBackdrop,
+                            shape = { CircleShape },
+                            effects = {
+                                vibrancy()
+                                blur(16f.dp.toPx())
+                                lens(
+                                    refractionHeight = 8f.dp.toPx(),
+                                    refractionAmount = 14f.dp.toPx(),
+                                    depthEffect = true,
+                                    chromaticAberration = true,
+                                )
+                            },
+                            highlight = { Highlight(style = HighlightStyle.Default(angle = 45f, falloff = 2f)) },
+                            shadow = { Shadow.Default },
+                            onDrawSurface = {
+                                drawRect(EmeraldContainer.copy(alpha = 0.65f))
+                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                                    drawRect(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.16f),
+                                                Color.Transparent,
+                                            )
+                                        )
+                                    )
+                                }
+                            },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Filled.Shield,
                             contentDescription = null,
@@ -188,35 +250,41 @@ fun ConnectionGateScreen(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
 
-                // Hero Banner Art
+                // Hero Banner Art with real Liquid Glass refracting DomainChips on top
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(156.dp)
+                        .height(152.dp)
                         .clip(RoundedCornerShape(22.dp))
                         .background(ObsidianSurface),
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_gate_hero_1797849646446),
-                        contentDescription = stringResource(R.string.hero_banner_desc),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        ObsidianBg.copy(alpha = 0.35f),
-                                        ObsidianBg.copy(alpha = 0.90f),
+                            .then(if (backdropEffectsEnabled) Modifier.layerBackdrop(heroBackdrop) else Modifier),
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_gate_hero_1797849646446),
+                            contentDescription = stringResource(R.string.hero_banner_desc),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            ObsidianBg.copy(alpha = 0.30f),
+                                            ObsidianBg.copy(alpha = 0.88f),
+                                        )
                                     )
-                                )
-                            ),
-                    )
+                                ),
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -224,12 +292,14 @@ fun ConnectionGateScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         DomainChip(
+                            backdrop = heroBackdrop,
                             label = "pr.social",
                             accent = PrSocialBlue,
                             connected = uiState.isPrSocialConnected,
                         )
                         Spacer(Modifier.width(8.dp))
                         DomainChip(
+                            backdrop = heroBackdrop,
                             label = "instagram.com",
                             accent = InstagramMagenta,
                             connected = uiState.isInstagramConnected,
@@ -237,7 +307,7 @@ fun ConnectionGateScreen(
                     }
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
 
                 Text(
                     text = stringResource(R.string.gate_title),
@@ -251,7 +321,7 @@ fun ConnectionGateScreen(
                     color = TextSecondary,
                 )
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
 
                 // Progress indicator row
                 Row(
@@ -265,7 +335,11 @@ fun ConnectionGateScreen(
                         color = if (uiState.canUnlockBrowser) EmeraldText else TextSecondary,
                     )
                     Text(
-                        text = if (uiState.canUnlockBrowser) "PRÊT" else "VERROUILLÉ",
+                        text = when {
+                            isRunnerRunning -> "ACTIF EN ARRIÈRE-PLAN"
+                            uiState.canUnlockBrowser -> "PRÊT"
+                            else -> "VERROUILLÉ"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = if (uiState.canUnlockBrowser) EmeraldPrimary else TextTertiary,
                     )
@@ -282,10 +356,11 @@ fun ConnectionGateScreen(
                     strokeCap = StrokeCap.Round,
                 )
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
 
-                // PR.SOCIAL Card
+                // PR.SOCIAL Card (01) with Liquid Glass backdrop + jelly touch physics
                 AccountGateCard(
+                    backdrop = screenBackdrop,
                     stepNumber = stringResource(R.string.gate_step_pr),
                     title = stringResource(R.string.gate_pr_name),
                     domain = stringResource(R.string.gate_pr_domain),
@@ -307,8 +382,9 @@ fun ConnectionGateScreen(
 
                 Spacer(Modifier.height(12.dp))
 
-                // Instagram Card
+                // Instagram Card (02) with Liquid Glass backdrop + jelly touch physics
                 AccountGateCard(
+                    backdrop = screenBackdrop,
                     stepNumber = stringResource(R.string.gate_step_ig),
                     title = stringResource(R.string.gate_ig_name),
                     domain = stringResource(R.string.gate_ig_domain),
@@ -328,18 +404,35 @@ fun ConnectionGateScreen(
                     onClick = { onConnectClick(SiteTarget.INSTAGRAM) },
                 )
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
 
-                // Security Note
-                Surface(
-                    color = ObsidianSurface,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, ObsidianBorder),
+                // Liquid Glass Security Note
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .drawBackdrop(
+                            backdrop = screenBackdrop,
+                            shape = { RoundedCornerShape(14.dp) },
+                            effects = {
+                                vibrancy()
+                                blur(16f.dp.toPx())
+                                lens(
+                                    refractionHeight = 8f.dp.toPx(),
+                                    refractionAmount = 16f.dp.toPx(),
+                                    depthEffect = true,
+                                    chromaticAberration = false,
+                                )
+                            },
+                            highlight = { Highlight(style = HighlightStyle.Default(angle = 45f, falloff = 2f)) },
+                            onDrawSurface = {
+                                drawRect(ObsidianSurface.copy(alpha = 0.62f))
+                                drawFallbackGlassRim(14.dp, EmeraldPrimary.copy(alpha = 0.35f))
+                            },
+                        )
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
@@ -357,68 +450,190 @@ fun ConnectionGateScreen(
                     }
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(14.dp))
             }
 
-            // Bottom Primary CTA
-            Box(
+            // Bottom Primary CTA: Démarrer PR SRY (auto-starts script runner in background)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp),
+                    .padding(top = 8.dp, bottom = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Button(
-                    onClick = onUnlockBrowser,
-                    enabled = uiState.canUnlockBrowser,
+                val scope = rememberCoroutineScope()
+                val ctaPressProgress = remember { Animatable(0f) }
+
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .height(56.dp)
+                        .drawBackdrop(
+                            backdrop = screenBackdrop,
+                            shape = { RoundedCornerShape(18.dp) },
+                            effects = {
+                                vibrancy()
+                                blur(20f.dp.toPx())
+                                lens(
+                                    refractionHeight = 12f.dp.toPx(),
+                                    refractionAmount = 24f.dp.toPx(),
+                                    depthEffect = true,
+                                    chromaticAberration = true,
+                                )
+                            },
+                            highlight = { Highlight(style = HighlightStyle.Default(angle = 42f, falloff = 1.8f)) },
+                            shadow = { Shadow.Default },
+                            layerBlock = {
+                                val p = ctaPressProgress.value
+                                val s = lerp(1f, 1.035f, p)
+                                scaleX = s
+                                scaleY = s
+                            },
+                            onDrawSurface = {
+                                val tint = if (uiState.canUnlockBrowser) {
+                                    EmeraldPrimary.copy(alpha = 0.88f)
+                                } else {
+                                    ObsidianSurfaceElevated.copy(alpha = 0.72f)
+                                }
+                                drawRect(tint)
+                                drawRect(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = if (uiState.canUnlockBrowser) 0.28f else 0.12f),
+                                            Color.Transparent,
+                                        )
+                                    )
+                                )
+                                drawFallbackGlassRim(
+                                    corner = 18.dp,
+                                    accent = if (uiState.canUnlockBrowser) EmeraldText else ObsidianBorder,
+                                )
+                            },
+                        )
+                        .clip(RoundedCornerShape(18.dp))
+                        .pointerInput(uiState.canUnlockBrowser) {
+                            while (true) {
+                                awaitPointerEventScope {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    if (uiState.canUnlockBrowser) {
+                                        scope.launch {
+                                            ctaPressProgress.animateTo(1f, spring(0.5f, 320f, 0.001f))
+                                        }
+                                    }
+                                    waitForUpOrCancellation()
+                                    scope.launch {
+                                        ctaPressProgress.animateTo(0f, spring(0.52f, 260f, 0.001f))
+                                    }
+                                }
+                            }
+                        }
+                        .clickable(enabled = uiState.canUnlockBrowser) {
+                            if (isRunnerRunning) {
+                                onUnlockBrowser()
+                            } else {
+                                onStartFromGate()
+                            }
+                        }
                         .testTag("open_browser_button"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = EmeraldPrimary,
-                        contentColor = EmeraldOnPrimary,
-                        disabledContainerColor = ObsidianSurfaceElevated,
-                        disabledContentColor = TextTertiary,
-                    ),
                 ) {
-                    Icon(
-                        imageVector = if (uiState.canUnlockBrowser) {
-                            Icons.AutoMirrored.Filled.ArrowForward
-                        } else {
-                            Icons.Filled.Lock
-                        },
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = stringResource(
-                            if (uiState.canUnlockBrowser) R.string.gate_open_browser
-                            else R.string.gate_open_browser_locked
-                        ),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (uiState.canUnlockBrowser) {
+                                Icons.Filled.PlayArrow
+                            } else {
+                                Icons.Filled.Lock
+                            },
+                            contentDescription = null,
+                            tint = if (uiState.canUnlockBrowser) EmeraldOnPrimary else TextTertiary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = when {
+                                isRunnerRunning -> "Retour au navigateur (PR SRY actif)"
+                                uiState.canUnlockBrowser -> stringResource(R.string.gate_start_pr_sry)
+                                else -> stringResource(R.string.gate_open_browser_locked)
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (uiState.canUnlockBrowser) EmeraldOnPrimary else TextTertiary,
+                        )
+                    }
+                }
+
+                if (uiState.canUnlockBrowser && !isRunnerRunning) {
+                    TextButton(
+                        onClick = onUnlockBrowser,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("open_browser_only_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gate_open_browser_only),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFallbackGlassRim(
+    corner: Dp,
+    accent: Color,
+) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        val radiusPx = corner.toPx()
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.42f),
+                    accent.copy(alpha = 0.48f),
+                    Color.White.copy(alpha = 0.14f),
+                )
+            ),
+            cornerRadius = CornerRadius(radiusPx, radiusPx),
+            style = Stroke(width = 1.2.dp.toPx()),
+        )
+    }
+}
+
 @Composable
 private fun DomainChip(
+    backdrop: Backdrop,
     label: String,
     accent: Color,
     connected: Boolean,
 ) {
-    Surface(
-        color = ObsidianBg.copy(alpha = 0.85f),
-        shape = CircleShape,
-        border = BorderStroke(1.dp, if (connected) EmeraldPrimary.copy(alpha = 0.7f) else accent.copy(alpha = 0.5f)),
+    Box(
+        modifier = Modifier
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { CircleShape },
+                effects = {
+                    vibrancy()
+                    blur(12f.dp.toPx())
+                    lens(
+                        refractionHeight = 6f.dp.toPx(),
+                        refractionAmount = 14f.dp.toPx(),
+                        depthEffect = true,
+                        chromaticAberration = true,
+                    )
+                },
+                highlight = { Highlight.Default },
+                onDrawSurface = {
+                    drawRect(ObsidianBg.copy(alpha = 0.56f))
+                    drawFallbackGlassRim(20.dp, if (connected) EmeraldPrimary else accent)
+                },
+            )
+            .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
                     .size(7.dp)
@@ -437,6 +652,7 @@ private fun DomainChip(
 
 @Composable
 private fun AccountGateCard(
+    backdrop: Backdrop,
     stepNumber: String,
     title: String,
     domain: String,
@@ -448,12 +664,65 @@ private fun AccountGateCard(
     testTag: String,
     onClick: () -> Unit,
 ) {
-    val borderColor = if (isConnected) EmeraldPrimary.copy(alpha = 0.55f) else ObsidianBorder
-    Surface(
-        color = ObsidianSurface,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier.fillMaxWidth(),
+    val scope = rememberCoroutineScope()
+    val pressProgress = remember { Animatable(0f) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { RoundedCornerShape(18.dp) },
+                effects = {
+                    vibrancy()
+                    blur(20f.dp.toPx())
+                    lens(
+                        refractionHeight = 10f.dp.toPx(),
+                        refractionAmount = 20f.dp.toPx(),
+                        depthEffect = true,
+                        chromaticAberration = true,
+                    )
+                },
+                highlight = {
+                    Highlight(
+                        style = HighlightStyle.Default(angle = 45f, falloff = 2f)
+                    )
+                },
+                shadow = { Shadow.Default },
+                layerBlock = {
+                    val p = pressProgress.value
+                    val s = lerp(1f, 1.022f, p)
+                    scaleX = s
+                    scaleY = s
+                },
+                onDrawSurface = {
+                    drawRect(ObsidianSurface.copy(alpha = if (isConnected) 0.62f else 0.54f))
+                    drawRect(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.14f),
+                                Color.Transparent,
+                                accentColor.copy(alpha = 0.08f),
+                            )
+                        )
+                    )
+                    drawFallbackGlassRim(18.dp, if (isConnected) EmeraldPrimary else accentColor)
+                },
+            )
+            .pointerInput(Unit) {
+                while (true) {
+                    awaitPointerEventScope {
+                        awaitFirstDown(requireUnconsumed = false)
+                        scope.launch {
+                            pressProgress.animateTo(1f, spring(0.5f, 300f, 0.001f))
+                        }
+                        waitForUpOrCancellation()
+                        scope.launch {
+                            pressProgress.animateTo(0f, spring(0.55f, 260f, 0.001f))
+                        }
+                    }
+                }
+            },
     ) {
         Row(
             modifier = Modifier
@@ -571,10 +840,12 @@ private fun AccountGateCard(
 fun AccountLoginModal(
     site: SiteTarget,
     isConnected: Boolean,
+    useSoftwareRendering: Boolean = false,
     lastBlockedHost: String?,
     onUrlLoaded: (SiteTarget, String) -> Unit,
     onBlocked: (SiteTarget, String, String) -> Unit,
     onConsoleLog: (String, String, SiteTarget, String) -> Unit = { _, _, _, _ -> },
+    onToggleSoftwareMode: (Boolean) -> Unit = {},
     onConfirmSession: (SiteTarget) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -586,9 +857,27 @@ fun AccountLoginModal(
     var errorMessage by remember(site) { mutableStateOf<String?>(null) }
     var showSlowHint by remember(site) { mutableStateOf(false) }
     var loadAttemptToken by remember(site) { mutableIntStateOf(0) }
+    var webViewGeneration by remember(site) { mutableIntStateOf(0) }
+    var rendererDead by remember(site) { mutableStateOf(false) }
+    var rendererCrashCount by remember(site) { mutableIntStateOf(0) }
+    var pendingStartUrl by remember(site) { mutableStateOf(site.loginUrl) }
     var webViewRef by remember(site) { mutableStateOf<WebView?>(null) }
+    var lastSoftwareMode by remember(site) { mutableStateOf(useSoftwareRendering) }
 
     val accent = if (site == SiteTarget.PR_SOCIAL) PrSocialBlue else InstagramMagenta
+
+    // Cleanly recreate WebView when toggling compatibility software rendering mode
+    LaunchedEffect(useSoftwareRendering) {
+        if (lastSoftwareMode != useSoftwareRendering) {
+            lastSoftwareMode = useSoftwareRendering
+            pendingStartUrl = RestrictedWebViewFactory.cleanRecoveryUrl(site, currentUrl)
+            pageCommitted = false
+            showSlowHint = false
+            errorMessage = null
+            loadAttemptToken++
+            webViewGeneration++
+        }
+    }
 
     val reloadUrl: (String) -> Unit = { targetUrl ->
         errorMessage = null
@@ -596,25 +885,33 @@ fun AccountLoginModal(
         showSlowHint = false
         progress = 0
         currentUrl = targetUrl
+        pendingStartUrl = targetUrl
         loadAttemptToken++
-        webViewRef?.apply {
-            clearCache(false)
-            onResume()
-            resumeTimers()
-            loadUrl(targetUrl)
+        if (rendererDead) {
+            rendererDead = false
+            rendererCrashCount = 0
+            webViewGeneration++
+        } else {
+            webViewRef?.apply {
+                onResume()
+                resumeTimers()
+                loadUrl(targetUrl)
+            } ?: run {
+                webViewGeneration++
+            }
         }
     }
 
     LaunchedEffect(site, loadAttemptToken) {
-        delay(12_000L)
+        delay(8_000L)
         if (!pageCommitted && errorMessage == null) {
             showSlowHint = true
         }
     }
 
-    DisposableEffect(site) {
+    DisposableEffect(site, webViewGeneration) {
         onDispose {
-            RestrictedWebViewFactory.safeDestroy(webViewRef)
+            RestrictedWebViewFactory.safeDestroy(webViewRef, rendererGone = rendererDead)
             webViewRef = null
         }
     }
@@ -676,7 +973,24 @@ fun AccountLoginModal(
                     }
 
                     IconButton(
-                        onClick = { reloadUrl(currentUrl.ifBlank { site.loginUrl }) },
+                        onClick = { onToggleSoftwareMode(!useSoftwareRendering) },
+                        modifier = Modifier.testTag("login_compat_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = stringResource(R.string.browser_compat_mode_title),
+                            tint = if (useSoftwareRendering) EmeraldPrimary else TextSecondary,
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            val clean = RestrictedWebViewFactory.cleanRecoveryUrl(
+                                site,
+                                currentUrl.ifBlank { site.loginUrl },
+                            )
+                            reloadUrl(clean)
+                        },
                         modifier = Modifier.testTag("login_reload_button"),
                     ) {
                         Icon(
@@ -728,51 +1042,77 @@ fun AccountLoginModal(
                 .fillMaxWidth()
                 .background(ObsidianBg),
         ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    val callbacks = WebViewCallbacks(
-                        onUrlChanged = { _, url -> currentUrl = url },
-                        onProgressChanged = { _, p ->
-                            progress = p
-                            if (p >= 90) {
+            key(site, webViewGeneration) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        val callbacks = WebViewCallbacks(
+                            onUrlChanged = { _, url -> currentUrl = url },
+                            onProgressChanged = { _, p ->
+                                progress = p
+                                if (p >= 90) {
+                                    pageCommitted = true
+                                    showSlowHint = false
+                                }
+                            },
+                            onNavStateChanged = { _, _, _ -> },
+                            onPageFinished = { target, url ->
                                 pageCommitted = true
                                 showSlowHint = false
-                            }
-                        },
-                        onNavStateChanged = { _, _, _ -> },
-                        onPageFinished = { target, url ->
-                            pageCommitted = true
-                            showSlowHint = false
-                            onUrlLoaded(target, url)
-                        },
-                        onBlockedNavigation = { target, host, reason -> onBlocked(target, host, reason) },
-                        onConsoleLog = onConsoleLog,
-                        onPageCommitVisible = { _, _ ->
-                            pageCommitted = true
-                            showSlowHint = false
-                            errorMessage = null
-                        },
-                        onPageError = { _, message ->
-                            errorMessage = message
-                            showSlowHint = false
-                        },
-                    )
-                    RestrictedWebViewFactory.create(
-                        context = ctx,
-                        site = site,
-                        attachScriptBridge = false,
-                        callbacks = callbacks,
-                    ).also {
-                        webViewRef = it
-                        it.onResume()
-                        it.resumeTimers()
-                        it.loadUrl(site.loginUrl)
-                    }
-                },
-            )
+                                onUrlLoaded(target, url)
+                            },
+                            onBlockedNavigation = { target, host, reason -> onBlocked(target, host, reason) },
+                            onConsoleLog = onConsoleLog,
+                            onPageCommitVisible = { _, _ ->
+                                pageCommitted = true
+                                showSlowHint = false
+                                errorMessage = null
+                            },
+                            onPageError = { _, message ->
+                                errorMessage = message
+                                showSlowHint = false
+                            },
+                            onRendererGone = { _, _ ->
+                                val dead = webViewRef
+                                webViewRef = null
+                                RestrictedWebViewFactory.safeDestroy(dead, rendererGone = true)
+                                rendererCrashCount++
+                                if (!useSoftwareRendering && rendererCrashCount <= 1) {
+                                    pendingStartUrl = RestrictedWebViewFactory.cleanRecoveryUrl(site, currentUrl)
+                                    pageCommitted = false
+                                    showSlowHint = false
+                                    errorMessage = null
+                                    onToggleSoftwareMode(true)
+                                } else if (rendererCrashCount <= 2) {
+                                    pendingStartUrl = RestrictedWebViewFactory.cleanRecoveryUrl(site, currentUrl)
+                                    pageCommitted = false
+                                    showSlowHint = false
+                                    errorMessage = null
+                                    webViewGeneration++
+                                } else {
+                                    rendererDead = true
+                                    errorMessage = "Le moteur web s'est arrêté de façon répétée. Appuyez sur Réessayer."
+                                    showSlowHint = false
+                                }
+                            },
+                        )
+                        RestrictedWebViewFactory.create(
+                            context = ctx,
+                            site = site,
+                            attachScriptBridge = false,
+                            useSoftwareRendering = useSoftwareRendering,
+                            callbacks = callbacks,
+                        ).also {
+                            webViewRef = it
+                            it.onResume()
+                            it.resumeTimers()
+                            it.loadUrl(pendingStartUrl)
+                        }
+                    },
+                )
+            }
 
-            // Initial loading backdrop so users never stare at an unexplained blank screen
+            // Initial loading backdrop
             if (!pageCommitted && errorMessage == null && !showSlowHint) {
                 Box(
                     modifier = Modifier
@@ -808,7 +1148,7 @@ fun AccountLoginModal(
                 }
             }
 
-            // Slow connection helper overlay (non-destructive: offers retry or home URL)
+            // Slow connection / black-screen helper overlay
             if (!pageCommitted && errorMessage == null && showSlowHint) {
                 Box(
                     modifier = Modifier
@@ -846,15 +1186,30 @@ fun AccountLoginModal(
                                 color = TextSecondary,
                                 textAlign = TextAlign.Center,
                             )
-                            Spacer(Modifier.height(16.dp))
+                            Spacer(Modifier.height(14.dp))
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
+                                OutlinedButton(
+                                    onClick = { onToggleSoftwareMode(!useSoftwareRendering) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.5f)),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("login_compat_button"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.browser_compat_mode_action),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = EmeraldText,
+                                        maxLines = 1,
+                                    )
+                                }
                                 OutlinedButton(
                                     onClick = { reloadUrl(site.homeUrl) },
                                     shape = RoundedCornerShape(12.dp),
                                     border = BorderStroke(1.dp, ObsidianBorder),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
                                     modifier = Modifier.weight(1f).height(48.dp).testTag("login_open_home_button"),
                                 ) {
                                     Text(
@@ -866,12 +1221,15 @@ fun AccountLoginModal(
                                     )
                                 }
                                 Button(
-                                    onClick = { reloadUrl(site.loginUrl) },
+                                    onClick = {
+                                        reloadUrl(RestrictedWebViewFactory.cleanRecoveryUrl(site, site.loginUrl))
+                                    },
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = accent,
                                         contentColor = TextPrimary,
                                     ),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
                                     modifier = Modifier.weight(1f).height(48.dp).testTag("login_retry_button"),
                                 ) {
                                     Text(
@@ -899,7 +1257,7 @@ fun AccountLoginModal(
                 }
             }
 
-            // Explicit error overlay with exact cause, Retry and Home fallback
+            // Explicit error overlay with Retry & Home fallback
             val currentError = errorMessage
             if (currentError != null) {
                 Box(

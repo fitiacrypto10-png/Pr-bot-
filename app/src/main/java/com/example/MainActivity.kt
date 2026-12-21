@@ -1,10 +1,13 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -12,7 +15,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Public
@@ -45,17 +46,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.browser.RestrictedWebViewFactory
 import com.example.domain.SiteTarget
 import com.example.ui.MainTab
 import com.example.ui.MainViewModel
-import com.example.ui.components.FloatingAssistantBubbleOverlay
 import com.example.ui.screens.AccountLoginModal
 import com.example.ui.screens.BlockedDomainsSheet
 import com.example.ui.screens.BrowserWorkspace
@@ -98,13 +102,39 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     val logs by viewModel.logs.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val webViewHolder = remember { DualWebViewHolder() }
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
+
+    var pendingLaunchFromGate by remember { mutableStateOf(false) }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { _ ->
-        // Proceed whether granted or denied — service still keeps process active
-        viewModel.startAutoRunner()
+        if (pendingLaunchFromGate) {
+            pendingLaunchFromGate = false
+            viewModel.startFromGate()
+        } else {
+            viewModel.startAutoRunner()
+        }
+    }
+
+    val overlayPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { _ ->
+        if (Settings.canDrawOverlays(context)) {
+            viewModel.setBubbleEnabled(true)
+            viewModel.syncExternalOverlay()
+            viewModel.showToast("Bulle flottante externe activée")
+        } else {
+            viewModel.showToast("Autorisation de superposition refusée")
+        }
+    }
+
+    val requestOverlayPermission: () -> Unit = {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}"),
+        )
+        overlayPermissionLauncher.launch(intent)
     }
 
     val startRunnerWithNotificationCheck: () -> Unit = {
@@ -112,9 +142,22 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
+            pendingLaunchFromGate = false
             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             viewModel.startAutoRunner()
+        }
+    }
+
+    val startFromGateWithNotificationCheck: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingLaunchFromGate = true
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.startFromGate()
         }
     }
 
@@ -124,7 +167,6 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
         viewModel.consumeToast()
     }
 
-    // Back from secondary tabs returns to Browser tab first
     BackHandler(
         enabled = uiState.isBrowserUnlocked &&
             uiState.activeMainTab != MainTab.BROWSER &&
@@ -135,54 +177,31 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (!uiState.isBrowserUnlocked) {
-            Scaffold(
-                containerColor = ObsidianBg,
-                snackbarHost = {
-                    SnackbarHost(snackbarHostState) { data ->
-                        Snackbar(
-                            snackbarData = data,
-                            containerColor = ObsidianSurfaceElevated,
-                            contentColor = TextPrimary,
-                        )
-                    }
-                },
-                contentWindowInsets = WindowInsets.safeDrawing,
-            ) { innerPadding ->
-                Box(modifier = Modifier.padding(innerPadding)) {
-                    ConnectionGateScreen(
-                        uiState = uiState,
-                        onConnectClick = viewModel::openLoginSheet,
-                        onUnlockBrowser = viewModel::unlockBrowser,
+        Scaffold(
+            containerColor = ObsidianBg,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = {
+                SnackbarHost(snackbarHostState) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = ObsidianSurfaceElevated,
+                        contentColor = TextPrimary,
                     )
                 }
-            }
-        } else {
-            Scaffold(
-                containerColor = ObsidianBg,
-                contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = {
-                    SnackbarHost(snackbarHostState) { data ->
-                        Snackbar(
-                            snackbarData = data,
-                            containerColor = ObsidianSurfaceElevated,
-                            contentColor = TextPrimary,
-                        )
-                    }
-                },
-                bottomBar = {
+            },
+            bottomBar = {
+                // Hide bottom NavigationBar on Gate or while browsing so the WebView is ultra-clean
+                if (uiState.isBrowserUnlocked && uiState.activeMainTab != MainTab.BROWSER) {
                     NavigationBar(
                         containerColor = ObsidianSurface,
                         windowInsets = WindowInsets.navigationBars,
                     ) {
                         NavigationBarItem(
-                            selected = uiState.activeMainTab == MainTab.BROWSER,
+                            selected = false,
                             onClick = { viewModel.selectMainTab(MainTab.BROWSER) },
                             icon = {
                                 Icon(
-                                    imageVector = if (uiState.activeMainTab == MainTab.BROWSER) {
-                                        Icons.Filled.Public
-                                    } else Icons.Outlined.Public,
+                                    imageVector = Icons.Outlined.Public,
                                     contentDescription = stringResource(R.string.nav_browser),
                                 )
                             },
@@ -240,19 +259,20 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                             modifier = Modifier.testTag("nav_console_tab"),
                         )
                     }
-                },
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    // Always keep BrowserWorkspace composed so dual WebViews & running scripts stay alive
+                }
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                if (uiState.isBrowserUnlocked || autoRunnerState.isRunning) {
                     BrowserWorkspace(
                         uiState = uiState,
                         autoRunnerState = autoRunnerState,
                         scripts = scripts,
-                        isVisible = uiState.activeMainTab == MainTab.BROWSER,
+                        isVisible = uiState.isBrowserUnlocked && uiState.activeMainTab == MainTab.BROWSER,
                         webViewHolder = webViewHolder,
                         browserCommands = viewModel.browserCommands,
                         scriptRunEvents = viewModel.scriptRunEvents,
@@ -275,80 +295,83 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         },
                         onScriptDispatchResult = viewModel::onScriptDispatchResult,
                         onRunScript = viewModel::runScript,
-                        onToggleQuickBar = viewModel::toggleQuickScriptsBar,
+                        onToggleBubbleEnabled = { enabled ->
+                            if (enabled && !Settings.canDrawOverlays(context)) {
+                                requestOverlayPermission()
+                            } else {
+                                viewModel.setBubbleEnabled(enabled)
+                            }
+                        },
+                        onToggleWebViewSoftwareMode = viewModel::setWebViewSoftwareMode,
+                        onReturnToGate = viewModel::returnToGate,
+                        onOpenScriptsTab = { viewModel.selectMainTab(MainTab.SCRIPTS) },
+                        onOpenConsoleTab = { viewModel.selectMainTab(MainTab.CONSOLE) },
                         onDismissBlockedBanner = viewModel::dismissBlockedBanner,
                         onOpenBlockedSheet = viewModel::openBlockedSheet,
-                        onReturnToGate = viewModel::returnToGate,
+                        onRequestOverlayPermission = requestOverlayPermission,
                         onSendCommand = viewModel::sendBrowserCommand,
                     )
+                }
 
-                    if (uiState.activeMainTab == MainTab.SCRIPTS) {
-                        ScriptsScreen(
-                            scripts = scripts,
-                            onCreateNew = viewModel::openNewScriptEditor,
-                            onEdit = viewModel::openEditScriptEditor,
-                            onRun = { script -> viewModel.runScript(script) },
-                            onToggleEnabled = viewModel::toggleScriptEnabled,
-                            onDuplicate = viewModel::duplicateScript,
-                            onDelete = viewModel::deleteScript,
-                            onShowMessage = viewModel::showToast,
-                        )
-                    }
+                if (!uiState.isBrowserUnlocked) {
+                    ConnectionGateScreen(
+                        uiState = uiState,
+                        isRunnerRunning = autoRunnerState.isRunning,
+                        backdropEffectsEnabled = uiState.activeLoginSheet == null,
+                        onConnectClick = viewModel::openLoginSheet,
+                        onStartFromGate = startFromGateWithNotificationCheck,
+                        onUnlockBrowser = viewModel::unlockBrowser,
+                    )
+                }
 
-                    if (uiState.activeMainTab == MainTab.CONSOLE) {
-                        ConsoleAndAccountsScreen(
-                            uiState = uiState,
-                            logs = logs,
-                            onFilterChange = viewModel::setLogFilter,
-                            onClearLogs = viewModel::clearLogs,
-                            onReconnectSite = viewModel::openLoginSheet,
-                            onToggleBubbleEnabled = viewModel::setBubbleEnabled,
-                            onToggleBubbleForceClassic = viewModel::setBubbleForceClassic,
-                            onRequestDisconnectAll = viewModel::openDisconnectDialog,
-                            onDismissDisconnectDialog = viewModel::closeDisconnectDialog,
-                            onConfirmDisconnectAll = {
-                                viewModel.performDisconnectAll { done ->
-                                    RestrictedWebViewFactory.clearAllSessionCookies {
-                                        webViewHolder.destroyAll()
-                                        done()
-                                    }
+                if (uiState.isBrowserUnlocked && uiState.activeMainTab == MainTab.SCRIPTS) {
+                    ScriptsScreen(
+                        scripts = scripts,
+                        onCreateNew = viewModel::openNewScriptEditor,
+                        onEdit = viewModel::openEditScriptEditor,
+                        onRun = { script -> viewModel.runScript(script) },
+                        onToggleEnabled = viewModel::toggleScriptEnabled,
+                        onDuplicate = viewModel::duplicateScript,
+                        onDelete = viewModel::deleteScript,
+                        onShowMessage = viewModel::showToast,
+                    )
+                }
+
+                if (uiState.isBrowserUnlocked && uiState.activeMainTab == MainTab.CONSOLE) {
+                    ConsoleAndAccountsScreen(
+                        uiState = uiState,
+                        logs = logs,
+                        onFilterChange = viewModel::setLogFilter,
+                        onClearLogs = viewModel::clearLogs,
+                        onReconnectSite = viewModel::openLoginSheet,
+                        onToggleBubbleEnabled = { enabled ->
+                            if (enabled && !Settings.canDrawOverlays(context)) {
+                                requestOverlayPermission()
+                            } else {
+                                viewModel.setBubbleEnabled(enabled)
+                            }
+                        },
+                        onToggleBubbleForceClassic = viewModel::setBubbleForceClassic,
+                        onRequestDisconnectAll = viewModel::openDisconnectDialog,
+                        onDismissDisconnectDialog = viewModel::closeDisconnectDialog,
+                        onConfirmDisconnectAll = {
+                            viewModel.performDisconnectAll { done ->
+                                RestrictedWebViewFactory.clearAllSessionCookies {
+                                    webViewHolder.destroyAll()
+                                    done()
                                 }
-                            },
-                        )
-                    }
-
-                    // Realistic Liquid Glass Floating Bubble (Android 10+) or Classic Bubble (Android < 10)
-                    if (uiState.bubbleEnabled && uiState.activeLoginSheet == null && !uiState.isEditorOpen) {
-                        val quickScripts = remember(scripts, uiState.activeBrowserSite) {
-                            scripts.filter { it.isEnabled }
-                        }
-                        FloatingAssistantBubbleOverlay(
-                            runner = autoRunnerState,
-                            activeSite = uiState.activeBrowserSite,
-                            quickScripts = quickScripts,
-                            forceClassic = uiState.bubbleForceClassic,
-                            hasBlockedAlert = uiState.lastBlockedBannerHost != null,
-                            onStartRunner = startRunnerWithNotificationCheck,
-                            onStopRunner = viewModel::stopAutoRunner,
-                            onSwitchSite = viewModel::selectBrowserSite,
-                            onRunScript = { script -> viewModel.runScript(script) },
-                            onOpenScripts = { viewModel.selectMainTab(MainTab.SCRIPTS) },
-                            onOpenConsole = { viewModel.selectMainTab(MainTab.CONSOLE) },
-                            onHideBubble = {
-                                viewModel.setBubbleEnabled(false)
-                                viewModel.showToast("Bulle masquée (réactivable dans Console)")
-                            },
-                        )
-                    }
+                            }
+                        },
+                    )
                 }
             }
         }
 
-        // Login WebView Modal Overlay (used both from Gate and from Console Reconnect)
+        // Login WebView Modal (used on Gate step 01 / 02 and from Console → Reconnecter)
         AnimatedVisibility(
             visible = uiState.activeLoginSheet != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(androidx.compose.animation.core.tween(160)),
+            exit = fadeOut(androidx.compose.animation.core.tween(100)),
         ) {
             uiState.activeLoginSheet?.let { targetSite ->
                 AccountLoginModal(
@@ -356,12 +379,14 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                     isConnected = if (targetSite == SiteTarget.PR_SOCIAL) {
                         uiState.isPrSocialConnected
                     } else uiState.isInstagramConnected,
+                    useSoftwareRendering = uiState.webViewSoftwareMode,
                     lastBlockedHost = uiState.lastBlockedBannerHost,
                     onUrlLoaded = viewModel::checkAutoSessionOnLoginPage,
                     onBlocked = viewModel::onBlockedNavigation,
                     onConsoleLog = { level, source, site, message ->
                         viewModel.logEvent(level, source, site.displayName, message)
                     },
+                    onToggleSoftwareMode = viewModel::setWebViewSoftwareMode,
                     onConfirmSession = { site ->
                         viewModel.confirmAccountConnected(site, autoDetected = false)
                     },
