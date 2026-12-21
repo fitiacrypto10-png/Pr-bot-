@@ -43,10 +43,12 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -54,8 +56,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,9 +79,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 import com.example.R
 import com.example.browser.RestrictedWebViewFactory
 import com.example.browser.WebViewCallbacks
@@ -568,21 +574,46 @@ fun AccountLoginModal(
     lastBlockedHost: String?,
     onUrlLoaded: (SiteTarget, String) -> Unit,
     onBlocked: (SiteTarget, String, String) -> Unit,
+    onConsoleLog: (String, String, SiteTarget, String) -> Unit = { _, _, _, _ -> },
     onConfirmSession: (SiteTarget) -> Unit,
     onClose: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
 
-    val context = LocalContext.current
     var currentUrl by remember(site) { mutableStateOf(site.loginUrl) }
     var progress by remember(site) { mutableIntStateOf(0) }
+    var pageCommitted by remember(site) { mutableStateOf(false) }
+    var errorMessage by remember(site) { mutableStateOf<String?>(null) }
+    var showSlowHint by remember(site) { mutableStateOf(false) }
+    var loadAttemptToken by remember(site) { mutableIntStateOf(0) }
     var webViewRef by remember(site) { mutableStateOf<WebView?>(null) }
 
     val accent = if (site == SiteTarget.PR_SOCIAL) PrSocialBlue else InstagramMagenta
 
+    val reloadUrl: (String) -> Unit = { targetUrl ->
+        errorMessage = null
+        pageCommitted = false
+        showSlowHint = false
+        progress = 0
+        currentUrl = targetUrl
+        loadAttemptToken++
+        webViewRef?.apply {
+            onResume()
+            resumeTimers()
+            loadUrl(targetUrl)
+        }
+    }
+
+    LaunchedEffect(site, loadAttemptToken) {
+        delay(12_000L)
+        if (!pageCommitted && errorMessage == null) {
+            showSlowHint = true
+        }
+    }
+
     DisposableEffect(site) {
         onDispose {
-            webViewRef?.destroy()
+            RestrictedWebViewFactory.safeDestroy(webViewRef)
             webViewRef = null
         }
     }
@@ -644,7 +675,7 @@ fun AccountLoginModal(
                     }
 
                     IconButton(
-                        onClick = { webViewRef?.reload() },
+                        onClick = { reloadUrl(currentUrl.ifBlank { site.loginUrl }) },
                         modifier = Modifier.testTag("login_reload_button"),
                     ) {
                         Icon(
@@ -693,30 +724,258 @@ fun AccountLoginModal(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .background(ObsidianBg),
         ) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                factory = {
+                factory = { ctx ->
                     val callbacks = WebViewCallbacks(
                         onUrlChanged = { _, url -> currentUrl = url },
-                        onProgressChanged = { _, p -> progress = p },
+                        onProgressChanged = { _, p ->
+                            progress = p
+                            if (p >= 90) {
+                                pageCommitted = true
+                                showSlowHint = false
+                            }
+                        },
                         onNavStateChanged = { _, _, _ -> },
-                        onPageFinished = { target, url -> onUrlLoaded(target, url) },
+                        onPageFinished = { target, url ->
+                            pageCommitted = true
+                            showSlowHint = false
+                            onUrlLoaded(target, url)
+                        },
                         onBlockedNavigation = { target, host, reason -> onBlocked(target, host, reason) },
-                        onConsoleLog = { _, _, _, _ -> },
+                        onConsoleLog = onConsoleLog,
+                        onPageCommitVisible = { _, _ ->
+                            pageCommitted = true
+                            showSlowHint = false
+                            errorMessage = null
+                        },
+                        onPageError = { _, message ->
+                            errorMessage = message
+                            showSlowHint = false
+                        },
                     )
                     RestrictedWebViewFactory.create(
-                        context = context,
+                        context = ctx,
                         site = site,
                         attachScriptBridge = false,
                         callbacks = callbacks,
                     ).also {
                         webViewRef = it
+                        it.onResume()
+                        it.resumeTimers()
                         it.loadUrl(site.loginUrl)
                     }
                 },
             )
+
+            // Initial loading backdrop so users never stare at an unexplained blank screen
+            if (!pageCommitted && errorMessage == null && !showSlowHint) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ObsidianBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(24.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            color = accent,
+                            trackColor = ObsidianSurfaceElevated,
+                            modifier = Modifier.size(40.dp),
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = stringResource(R.string.login_loading_label, site.displayName),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                        )
+                        if (progress > 0) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "$progress%",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Slow connection helper overlay (non-destructive: offers retry or home URL)
+            if (!pageCommitted && errorMessage == null && showSlowHint) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ObsidianBg.copy(alpha = 0.94f))
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        color = ObsidianSurface,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, ObsidianBorder),
+                        modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            CircularProgressIndicator(
+                                color = accent,
+                                trackColor = ObsidianSurfaceElevated,
+                                modifier = Modifier.size(32.dp),
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = stringResource(R.string.login_slow_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = stringResource(R.string.login_slow_body),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { reloadUrl(site.homeUrl) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, ObsidianBorder),
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("login_open_home_button"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.login_action_open_home),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Button(
+                                    onClick = { reloadUrl(site.loginUrl) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = accent,
+                                        contentColor = TextPrimary,
+                                    ),
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("login_retry_button"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.login_action_retry),
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(
+                                onClick = {
+                                    showSlowHint = false
+                                    pageCommitted = true
+                                },
+                                modifier = Modifier.height(48.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.login_action_dismiss),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Explicit error overlay with exact cause, Retry and Home fallback
+            val currentError = errorMessage
+            if (currentError != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ObsidianBg)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        color = ObsidianSurface,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, BlockedRose.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Warning,
+                                contentDescription = null,
+                                tint = BlockedRose,
+                                modifier = Modifier.size(34.dp),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = stringResource(R.string.login_error_title, site.displayName),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = currentError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { reloadUrl(site.homeUrl) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, ObsidianBorder),
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("login_error_home_button"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.login_action_open_home),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Button(
+                                    onClick = { reloadUrl(site.loginUrl) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = accent,
+                                        contentColor = TextPrimary,
+                                    ),
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("login_error_retry_button"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.login_action_retry),
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Bottom Verification Footer

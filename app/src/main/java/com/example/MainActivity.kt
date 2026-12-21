@@ -359,6 +359,9 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                     lastBlockedHost = uiState.lastBlockedBannerHost,
                     onUrlLoaded = viewModel::checkAutoSessionOnLoginPage,
                     onBlocked = viewModel::onBlockedNavigation,
+                    onConsoleLog = { level, source, site, message ->
+                        viewModel.logEvent(level, source, site.displayName, message)
+                    },
                     onConfirmSession = { site ->
                         viewModel.confirmAccountConnected(site, autoDetected = false)
                     },

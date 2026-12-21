@@ -107,8 +107,8 @@ class DualWebViewHolder {
     }
 
     fun destroyAll() {
-        prWebView?.destroy()
-        igWebView?.destroy()
+        RestrictedWebViewFactory.safeDestroy(prWebView)
+        RestrictedWebViewFactory.safeDestroy(igWebView)
         prWebView = null
         igWebView = null
     }

@@ -28,6 +28,14 @@
     <string name="login_sheet_subtitle">Connexion sécurisée sur le domaine officiel</string>
     <string name="login_auto_detected">Session détectée automatiquement !</string>
     <string name="login_manual_hint">Une fois connecté sur la page, appuyez sur Valider la session.</string>
+    <string name="login_loading_label">Chargement de %1$s…</string>
+    <string name="login_slow_title">Connexion lente ou page bloquée</string>
+    <string name="login_slow_body">La page met du temps à s\'afficher. Vérifiez votre réseau, réessayez ou ouvrez la page d\'accueil du site.</string>
+    <string name="login_error_title">Impossible d\'afficher %1$s</string>
+    <string name="login_action_retry">Réessayer</string>
+    <string name="login_action_open_home">Ouvrir l\'accueil</string>
+    <string name="login_action_dismiss">Masquer</string>
+
 
     <!-- Navigation -->
     <string name="nav_browser">Navigateur</string>
