@@ -65,6 +65,18 @@
     return JSON.stringify({ r: 'none' });
   }
 
+  // Detect already completed, expired, or unavailable tasks inside panel
+  var isExpiredOrDone = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|d[ée]j[àa]\s+effectu[ée]e/i.test(text);
+  var nextTask = find(/^T[âa]che suivante/i);
+  if (isExpiredOrDone) {
+    if (nextTask) {
+      nextTask.click();
+    } else if (close) {
+      close.click();
+    }
+    return JSON.stringify({ r: 'skipped', expired: true });
+  }
+
   var isFollow = /Abonnement sur Instagram/i.test(text);
   var isLike = /(J['’]aime|Like) sur Instagram/i.test(text) && !isFollow;
   var isComment = /Commenter sur Instagram/i.test(text);
@@ -85,7 +97,6 @@
     return JSON.stringify({ r: 'skipped', text: text.slice(0, 120) });
   }
 
-  var nextTask = find(/^T[âa]che suivante/i);
   if (!start && !check && nextTask) {
     nextTask.click();
     return JSON.stringify({ r: 'skipped' });

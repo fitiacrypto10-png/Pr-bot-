@@ -117,19 +117,28 @@
     if ((isFollow && !allowFollow) || (isLike && !allowLike)) {
       continue;
     }
-    if (window.__pbTried[t] || b.getAttribute('data-pb-tried')) {
+
+    var card = b.closest ? b.closest('div, tr, li, article') : b;
+    var cardText = card ? (card.innerText || '').replace(/\s+/g, ' ').trim() : t;
+    var priceMatch = cardText.match(/\$\s*\d+[.,]\d+/);
+    var priceStr = priceMatch ? priceMatch[0] : '';
+    var igMatch = cardText.match(/@[A-Za-z0-9_.]+/);
+    var igHandle = igMatch ? igMatch[0] : '';
+    var uniqueKey = t + '|' + igHandle + '|' + priceStr + '|' + cardText.slice(0, 45);
+
+    if (window.__pbTried[uniqueKey] || b.getAttribute('data-pb-tried')) {
       continue;
     }
 
-    var isBrandNew = !window.__pbKnownTasks[t];
-    window.__pbKnownTasks[t] = 1;
+    var isBrandNew = !window.__pbKnownTasks[uniqueKey];
+    window.__pbKnownTasks[uniqueKey] = 1;
 
     if (isBrandNew) {
-      if (isFollow && !newFollow) newFollow = { el: b, label: t, kind: 'follow' };
-      else if (isLike && !newLike) newLike = { el: b, label: t, kind: 'like' };
+      if (isFollow && !newFollow) newFollow = { el: b, key: uniqueKey, label: t, kind: 'follow' };
+      else if (isLike && !newLike) newLike = { el: b, key: uniqueKey, label: t, kind: 'like' };
     } else {
-      if (isFollow && !oldFollow) oldFollow = { el: b, label: t, kind: 'follow' };
-      else if (isLike && !oldLike) oldLike = { el: b, label: t, kind: 'like' };
+      if (isFollow && !oldFollow) oldFollow = { el: b, key: uniqueKey, label: t, kind: 'follow' };
+      else if (isLike && !oldLike) oldLike = { el: b, key: uniqueKey, label: t, kind: 'like' };
     }
   }
 
@@ -137,13 +146,14 @@
   // avant de continuer avec les taches deja presentes dans la liste.
   var chosen = newFollow || newLike || oldFollow || oldLike;
   if (chosen) {
-    window.__pbTried[chosen.label] = 1;
+    window.__pbTried[chosen.key] = 1;
     chosen.el.setAttribute('data-pb-tried', '1');
     chosen.el.click();
     return JSON.stringify({
       r: 'clicked',
       t: chosen.label.slice(0, 140),
       k: chosen.kind,
+      key: chosen.key,
       isNew: !!(newFollow || newLike)
     });
   }

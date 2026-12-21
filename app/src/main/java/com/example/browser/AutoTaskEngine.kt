@@ -121,6 +121,7 @@ class AutoTaskEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val scriptCache = mutableMapOf<String, String>()
+    private val triedTaskKeys = mutableSetOf<String>()
 
     fun attachAccessor(webViewAccessor: WebViewAccessor) {
         accessor = webViewAccessor
@@ -288,6 +289,7 @@ class AutoTaskEngine(
     }
 
     fun clearSessionCounters() {
+        triedTaskKeys.clear()
         _state.update {
             it.copy(
                 completedInSession = 0,
@@ -398,6 +400,8 @@ class AutoTaskEngine(
                 }
                 updatePhase(RunnerPhase.SELECTING_TASK, searchLabel)
                 acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                val triedKeysJs = triedTaskKeys.joinToString(",") { "'${it.replace("'", "\\'")}' : 1" }
+                evalRaw(prView, "window.__pbTried = window.__pbTried || {}; window.__pbTried = Object.assign(window.__pbTried, { $triedKeysJs });")
                 val selectRes = evalScriptJson(prView, "auto_select.js")
                 val selectCode = selectRes?.optString("r", "none") ?: "none"
 
@@ -447,6 +451,10 @@ class AutoTaskEngine(
                     }
                     "clicked", "continue" -> {
                         emptyReloadCount = 0
+                        val key = selectRes?.optString("key", "") ?: ""
+                        if (key.isNotEmpty()) {
+                            triedTaskKeys.add(key)
+                        }
                         val kind = selectRes?.optString("k", if (allowLike && !allowFollow) "like" else "follow") ?: "follow"
                         val isNew = selectRes?.optBoolean("isNew", false) == true
                         _state.update { it.copy(currentTaskKind = kind) }
