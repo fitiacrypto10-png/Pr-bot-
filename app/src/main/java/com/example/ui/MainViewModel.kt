@@ -326,6 +326,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun consumeBatteryPromptOnLaunch(): Boolean {
+        if (sessionPrefs.batteryPromptShown) return false
+        sessionPrefs.batteryPromptShown = true
+        return true
+    }
+
     fun setBubbleForceClassic(forceClassic: Boolean) {
         sessionPrefs.bubbleForceClassic = forceClassic
         _uiState.update { it.copy(bubbleForceClassic = forceClassic) }

@@ -50,7 +50,18 @@
 
   var bodyTextNow = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
   if (/Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours/i.test(bodyTextNow)) {
-    var closeAlert = find(/^(Fermer|×|X|OK)$/i) || document.querySelector('.close, [aria-label*="Fermer"], [aria-label*="Close"], button.btn-close');
+    var nextOnAlert = find(/T[âa]che suivante/i);
+    if (nextOnAlert) {
+      scrollAndClick(nextOnAlert);
+      return JSON.stringify({ r: 'next_task', from: 'inprogress_alert' });
+    }
+    var contOnAlert = find(/Continuer/i);
+    if (contOnAlert) {
+      var contAlertKind = /J['’]aime|Like/i.test(label(contOnAlert)) ? 'like' : 'follow';
+      scrollAndClick(contOnAlert);
+      return JSON.stringify({ r: 'continue', k: contAlertKind });
+    }
+    var closeAlert = find(/^(OK|Compris|Fermer)$/i) || document.querySelector('[aria-label*="Fermer"]');
     if (closeAlert) {
       scrollAndClick(closeAlert);
     }
@@ -58,16 +69,30 @@
     return JSON.stringify({ r: 'inprogress_alert' });
   }
 
-  // Si une tache déjà faite attend d'etre verifiee ("Vérifier mon ..."), on la verifie avant de fermer!
-  var pendingCheck = find(/V[ée]rifier mon abonnement/i) || find(/V[ée]rifier mon j['’]aime/i) || find(/^V[ée]rifier/i);
+  // Si une tache déjà faite attend d'etre verifiee ("Vérifier mon ..." / "Valider la tâche"), on la verifie avant de fermer!
+  var pendingCheck = find(/V[ée]rifier mon abonnement/i)
+    || find(/V[ée]rifier mon j['’]aime/i)
+    || find(/Valider la t[âa]che/i)
+    || find(/^V[ée]rifier/i);
   if (pendingCheck) {
     var pendingKind = /j['’]aime|like/i.test(label(pendingCheck)) ? 'like' : 'follow';
     return JSON.stringify({ r: 'pending_verify', k: pendingKind });
   }
 
-  // Une autre fiche ouverte (modale sans Vérifier) bloque le reste : on la ferme d'abord.
+  // Si une fiche est deja ouverte avec "Commencer" (ex: juste apres "Tâche suivante"), on l'analyse directement.
+  var alreadyOpenStart = find(/^Commencer/i);
+  if (alreadyOpenStart) {
+    return JSON.stringify({ r: 'open_panel' });
+  }
+
+  // Une autre fiche ouverte (modale sans Vérifier ni Commencer) : preferer Tâche suivante au lieu de fermer.
   var close = find(/^Fermer/i);
   if (close) {
+    var nextInsteadOfClose = find(/T[âa]che suivante/i);
+    if (nextInsteadOfClose) {
+      scrollAndClick(nextInsteadOfClose);
+      return JSON.stringify({ r: 'next_task' });
+    }
     scrollAndClick(close);
     return JSON.stringify({ r: 'closed' });
   }

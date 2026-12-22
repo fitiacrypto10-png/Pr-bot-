@@ -157,25 +157,51 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
         overlayPermissionLauncher.launch(intent)
     }
 
+    val batteryOptimizationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { _ ->
+        isIgnoringBatteryOptimizations = checkIgnoringBatteryOptimizations(context)
+        if (isIgnoringBatteryOptimizations) {
+            viewModel.showToast("Batterie : arrière-plan autorisé sans restriction")
+        }
+    }
+
     val openBatterySettings: () -> Unit = {
-        try {
-            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-            } else {
-                Intent(
-                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.parse("package:${context.packageName}"),
-                )
-            }
-            context.startActivity(intent)
-        } catch (_: Exception) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !checkIgnoringBatteryOptimizations(context)) {
             try {
-                context.startActivity(
+                batteryOptimizationLauncher.launch(
+                    Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:${context.packageName}"),
+                    )
+                )
+            } catch (_: Exception) {
+                try {
+                    context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (_: Exception) {
+                    try {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:${context.packageName}"),
+                            )
+                        )
+                    } catch (_: Exception) {
+                        // Safe no-op
+                    }
+                }
+            }
+        } else {
+            try {
+                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                } else {
                     Intent(
                         Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:${context.packageName}"),
                     )
-                )
+                }
+                context.startActivity(intent)
             } catch (_: Exception) {
                 // Safe no-op
             }
@@ -203,6 +229,13 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             viewModel.startFromGate()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!checkIgnoringBatteryOptimizations(context) && viewModel.consumeBatteryPromptOnLaunch()) {
+            kotlinx.coroutines.delay(450L)
+            openBatterySettings()
         }
     }
 

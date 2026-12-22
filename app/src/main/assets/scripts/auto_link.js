@@ -122,9 +122,9 @@
   for (var n = 0; n < buttons2.length; n++) {
     var tn = ((buttons2[n].innerText || buttons2[n].textContent || '') + ' ' + (buttons2[n].getAttribute('aria-label') || ''))
       .replace(/\s+/g, ' ').trim();
-    if (vis(buttons2[n]) && /^T[âa]che suivante/i.test(tn)) {
+    if (vis(buttons2[n]) && /T[âa]che suivante/i.test(tn)) {
       buttons2[n].click();
-      return JSON.stringify({ r: 'skipped' });
+      return JSON.stringify({ r: 'next_task' });
     }
   }
 

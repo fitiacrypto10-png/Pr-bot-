@@ -75,12 +75,22 @@
   var fullText = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
   var check = find(/V[ée]rifier mon abonnement/i)
     || find(/V[ée]rifier mon j['’]aime/i)
+    || find(/Valider la t[âa]che/i)
     || find(/^V[ée]rifier/i);
+  var nextTask = find(/T[âa]che suivante/i);
   var cont = find(/Continuer/i);
   var close = find(/^Fermer/i);
   var confirmCancel = find(/^Oui, l['’]annuler/i);
-  var popupClose = find(/^(OK|Compris|Fermer l['’]alerte|×|X)$/i)
-    || document.querySelector('[role="alert"] button, .modal.show .close, .modal.show button.btn-close');
+  var popupClose = find(/^(OK|Compris|Fermer l['’]alerte)$/i)
+    || document.querySelector('[role="alert"] button');
+
+  if (mode === 'next_task') {
+    if (nextTask) {
+      safeClick(nextTask);
+      return JSON.stringify({ r: 'next_clicked' });
+    }
+    return JSON.stringify({ r: 'none' });
+  }
 
   var diagText = check ? panelTextFor(check) : (close ? panelTextFor(close) : fullText.slice(0, 700));
   var alreadyInProgress = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours/i.test(fullText);
@@ -107,12 +117,16 @@
     }
   }
 
-  // CHECK-ONLY MODE: Confirm whether the prior Verify click actually succeeded and closed the task
+  // CHECK-ONLY MODE: Confirm whether the prior Verify click actually succeeded
   if (mode === 'check_only') {
-    if ((!check && !close && !alreadyInProgress && !notDone) || (confirmedToast && !check)) {
+    var isConfirmed = (!check && !close && !alreadyInProgress && !notDone)
+      || (confirmedToast && !check)
+      || (!check && !!nextTask && !notDone && !alreadyInProgress);
+    if (isConfirmed) {
       return JSON.stringify({
         r: 'confirmed',
         hasContinue: !!cont,
+        hasNextTask: !!nextTask,
         obstacle: 'none'
       });
     }
@@ -122,13 +136,23 @@
       hasCheck: !!check,
       hasContinue: !!cont,
       hasClose: !!close,
+      hasNextTask: !!nextTask,
       hasPopup: !!(popupClose && vis(popupClose)),
       hint: diagText.slice(0, 140)
     });
   }
 
-  // CLICK MODE: Dismiss blocking obstacle alert or click Vérifier / Continuer
+  // CLICK MODE: Dismiss blocking obstacle alert or click Vérifier / Valider / Continuer
   if (alreadyInProgress) {
+    if (nextTask) {
+      safeClick(nextTask);
+      return JSON.stringify({
+        r: 'obstacle',
+        obstacle: 'next_task_clicked',
+        hasContinue: !!cont,
+        hint: fullText.slice(0, 120)
+      });
+    }
     if (popupClose && vis(popupClose)) safeClick(popupClose);
     else if (close) safeClick(close);
     try { window.scrollTo(0, 0); } catch (e) {}
@@ -162,16 +186,16 @@
       r: 'clicked_verify',
       k: taskKind,
       obstacle: obstacle,
+      hasNextTask: !!nextTask,
       hasPopup: !!(popupClose && vis(popupClose)),
       hint: diagText.slice(0, 120)
     });
   }
 
   if (expired) {
-    var nextBtn = find(/^T[âa]che suivante/i);
-    if (nextBtn) safeClick(nextBtn);
+    if (nextTask) safeClick(nextTask);
     else if (close) safeClick(close);
-    return JSON.stringify({ r: 'obstacle', obstacle: 'expired', hint: diagText.slice(0, 120) });
+    return JSON.stringify({ r: 'obstacle', obstacle: nextTask ? 'next_task_clicked' : 'expired', hint: diagText.slice(0, 120) });
   }
 
   if (cont) {
@@ -184,6 +208,7 @@
     obstacle: obstacle,
     hasContinue: false,
     hasClose: !!close,
+    hasNextTask: !!nextTask,
     hint: diagText.slice(0, 140)
   });
 })()

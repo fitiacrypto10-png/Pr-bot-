@@ -345,7 +345,7 @@ fun AutoRunnerBar(
                         Slider(
                             value = runner.cooldownSeconds.toFloat(),
                             onValueChange = { onCooldownChange(it.toInt()) },
-                            valueRange = 3f..30f,
+                            valueRange = 6f..30f,
                             enabled = !runner.isRunning,
                             colors = SliderDefaults.colors(
                                 thumbColor = EmeraldPrimary,

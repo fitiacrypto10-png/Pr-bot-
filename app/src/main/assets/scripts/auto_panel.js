@@ -45,8 +45,12 @@
   }
 
   var start = find(/^Commencer/i);
-  var check = find(/V[ée]rifier mon abonnement/i) || find(/V[ée]rifier mon j['’]aime/i) || find(/^V[ée]rifier/i);
+  var check = find(/V[ée]rifier mon abonnement/i)
+    || find(/V[ée]rifier mon j['’]aime/i)
+    || find(/Valider la t[âa]che/i)
+    || find(/^V[ée]rifier/i);
   var close = find(/^Fermer/i);
+  var nextTask = find(/T[âa]che suivante/i);
   var text = panelText();
 
   var confirmCancel = find(/^Oui, l['’]annuler/i);
@@ -66,6 +70,10 @@
       scrollAndClick(contForce);
       return JSON.stringify({ r: 'opening' });
     }
+    if (nextTask) {
+      scrollAndClick(nextTask);
+      return JSON.stringify({ r: 'next_task' });
+    }
     if (close) {
       scrollAndClick(close);
       return JSON.stringify({ r: 'closed' });
@@ -73,14 +81,18 @@
     return JSON.stringify({ r: 'none' });
   }
 
-  // Detect "Vous avez déjà une tâche en cours" concurrency error popup
-  var isAlreadyInProgress = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours/i.test(text);
+  // Detect "Vous avez déjà une tâche en cours" / double-opened task -> press Tâche suivante instead of X
+  var fullBodyText = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
+  var isAlreadyInProgress = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours/i.test(text)
+    || /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours/i.test(fullBodyText);
   if (isAlreadyInProgress) {
-    var closeAlert = find(/^(Fermer|×|X|OK)$/i) || document.querySelector('.close, [aria-label*="Fermer"], [aria-label*="Close"], button.btn-close');
-    if (closeAlert) {
-      scrollAndClick(closeAlert);
-    } else if (close) {
-      scrollAndClick(close);
+    if (nextTask) {
+      scrollAndClick(nextTask);
+      return JSON.stringify({ r: 'next_task', text: text.slice(0, 120) });
+    }
+    var okAlert = find(/^(OK|Compris)$/i) || close;
+    if (okAlert) {
+      scrollAndClick(okAlert);
     }
     try { window.scrollTo(0, 0); } catch (e) {}
     return JSON.stringify({ r: 'inprogress_alert', text: text.slice(0, 120) });
@@ -88,10 +100,10 @@
 
   // Detect already completed, expired, or unavailable tasks inside panel
   var isExpiredOrDone = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|d[ée]j[àa]\s+effectu[ée]e/i.test(text);
-  var nextTask = find(/^T[âa]che suivante/i);
   if (isExpiredOrDone) {
     if (nextTask) {
       scrollAndClick(nextTask);
+      return JSON.stringify({ r: 'next_task', expired: true });
     } else if (close) {
       scrollAndClick(close);
     }
@@ -105,8 +117,12 @@
   var allowLike = !!window.__pbAllowLike;
 
   // Une tache qu'on ne veut pas (commentaire, autre reseau, ou type desactive par le mode)
-  // ne doit JAMAIS etre demarree : on l'annule ou on ferme la fiche.
+  // ne doit JAMAIS etre demarree : passer a Tâche suivante si possible, sinon annuler/fermer.
   if (isComment || (!isFollow && !isLike) || (isLike && !allowLike) || (isFollow && !allowFollow)) {
+    if (nextTask) {
+      scrollAndClick(nextTask);
+      return JSON.stringify({ r: 'next_task', text: text.slice(0, 120) });
+    }
     var cancel = find(/Annuler la t[âa]che/i);
     if (cancel) {
       scrollAndClick(cancel);
@@ -120,7 +136,7 @@
 
   if (!start && !check && nextTask) {
     scrollAndClick(nextTask);
-    return JSON.stringify({ r: 'skipped' });
+    return JSON.stringify({ r: 'next_task' });
   }
 
   var r = start ? 'start' : (check ? 'inprogress' : (close ? 'waiting' : 'next'));

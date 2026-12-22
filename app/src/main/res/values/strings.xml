@@ -26,7 +26,7 @@
     <string name="gate_battery_opt_title">Mode veille (écran éteint)</string>
     <string name="gate_battery_opt_needed">Réglez la batterie sur « Sans restriction » pour continuer écran éteint</string>
     <string name="gate_battery_opt_ok">Arrière-plan autorisé sans restriction</string>
-    <string name="gate_battery_opt_action">Régler</string>
+    <string name="gate_battery_opt_action">Autoriser</string>
     <string name="gate_step_pr">01</string>
     <string name="gate_step_ig">02</string>
     <string name="gate_pr_name">PR.SOCIAL</string>
