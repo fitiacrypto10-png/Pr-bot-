@@ -191,5 +191,28 @@ class AutoTaskEngineJsonTest {
         assertTrue(obstacleObj?.optBoolean("hasCheck") == true)
         assertTrue(obstacleObj?.optBoolean("hasContinue") == true)
     }
+
+    @Test
+    fun computeAntiBanPauseSecondsMatchesSafetyBufferExamples() {
+        assertEquals(120, AutoTaskEngine.computeAntiBanPauseSeconds(60))   // 1 min -> 2 min
+        assertEquals(180, AutoTaskEngine.computeAntiBanPauseSeconds(120))  // 2 min -> 3 min
+        assertEquals(240, AutoTaskEngine.computeAntiBanPauseSeconds(180))  // 3 min -> 4 min
+        assertEquals(420, AutoTaskEngine.computeAntiBanPauseSeconds(300))  // 5 min -> 7 min
+        assertEquals(540, AutoTaskEngine.computeAntiBanPauseSeconds(420))  // 7 min -> 9 min
+        assertEquals(780, AutoTaskEngine.computeAntiBanPauseSeconds(600))  // 10 min -> 13 min
+        assertEquals(1200, AutoTaskEngine.computeAntiBanPauseSeconds(900)) // 15 min -> 20 min
+        assertEquals(120, AutoTaskEngine.computeAntiBanPauseSeconds(30))   // <1 min -> 2 min min safety
+        assertEquals(AutoTaskEngine.MAX_ANTI_BAN_PAUSE_SECONDS, AutoTaskEngine.computeAntiBanPauseSeconds(99_999))
+    }
+
+    @Test
+    fun decodesPrPausePayload() {
+        val raw = "\"{\\\"r\\\":\\\"pr_pause\\\",\\\"pauseSeconds\\\":120,\\\"scope\\\":\\\"follow\\\",\\\"hint\\\":\\\"Limite horaire atteinte: 50.\\\"}\""
+        val obj = AutoTaskEngine.decodeJsJsonResult(raw)
+        assertNotNull(obj)
+        assertEquals("pr_pause", obj?.optString("r"))
+        assertEquals(120, obj?.optInt("pauseSeconds"))
+        assertEquals("follow", obj?.optString("scope"))
+    }
 }
 

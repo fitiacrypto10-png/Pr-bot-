@@ -342,11 +342,11 @@ fun FloatingAssistantBubbleOverlay(
         bottomStart = animBl,
     )
 
+    val isBatchRest = (runner.phase == RunnerPhase.BATCH_COOLDOWN || runner.phase == RunnerPhase.RATE_LIMITED) &&
+        runner.batchRestRemainingSeconds > 0
     val isAlert = hasBlockedAlert ||
-        runner.phase == RunnerPhase.RATE_LIMITED ||
-        runner.phase == RunnerPhase.NEEDS_LOGIN
-
-    val isBatchRest = runner.phase == RunnerPhase.BATCH_COOLDOWN
+        runner.phase == RunnerPhase.NEEDS_LOGIN ||
+        (runner.phase == RunnerPhase.RATE_LIMITED && runner.batchRestRemainingSeconds <= 0)
     val accentColor = when {
         isAlert -> BlockedRose
         isBatchRest -> WarnAmber

@@ -493,6 +493,38 @@ class AutoTaskEngine(
                         delay(450)
                         continue
                     }
+                    "pr_pause" -> {
+                        emptyReloadCount = 0
+                        val rawSeconds = selectRes?.optInt("pauseSeconds", 60) ?: 60
+                        val scope = selectRes?.optString("scope", "all") ?: "all"
+                        val scopeLabel = when (scope) {
+                            "follow" -> "Abonnements"
+                            "like" -> "J'aime"
+                            else -> "Toutes tâches"
+                        }
+                        val bufferedSeconds = computeAntiBanPauseSeconds(rawSeconds)
+                        log(
+                            "WARN",
+                            "auto_select",
+                            "PR.SOCIAL",
+                            "Pause PR.SOCIAL détectée (${formatCountdownMmSs(rawSeconds)} · $scopeLabel) — pause anti-ban majorée à ${formatCountdownMmSs(bufferedSeconds)}.",
+                        )
+                        waitSafetyCooldown(bufferedSeconds, "Pause anti-ban PR.SOCIAL")
+                        if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+                            break
+                        }
+                        evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbWaitInProgress = 0;")
+                        val prTokenAfterPause = prPageLoadToken
+                        acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
+                        var waitedAfterPause = 0
+                        while (prPageLoadToken == prTokenAfterPause && waitedAfterPause < 6_000) {
+                            delay(250)
+                            waitedAfterPause += 250
+                        }
+                        delay(900)
+                        refreshPrStats()
+                        continue
+                    }
                     "none" -> {
                         emptyReloadCount++
                         if (tasksSinceMyTasksSync > 0 || emptyReloadCount % 4 == 1) {
@@ -1507,6 +1539,24 @@ class AutoTaskEngine(
             if (todayTasksDone <= 0) return batchLimit
             val remainder = todayTasksDone % batchLimit
             return if (remainder == 0) batchLimit else (batchLimit - remainder)
+        }
+
+        const val MAX_ANTI_BAN_PAUSE_SECONDS = 120 * 60 // 2h safety cap
+
+        /**
+         * Adds a safety buffer on top of a PR.SOCIAL pause duration to protect accounts from bans:
+         * 1 min -> 2 min, 2 min -> 3 min, 5 min -> 7 min, 7 min -> 9 min, 10 min -> 13 min, 15 min -> 20 min.
+         */
+        fun computeAntiBanPauseSeconds(detectedSeconds: Int): Int {
+            val safeDetected = detectedSeconds.coerceAtLeast(1)
+            val bufferedSeconds = if (safeDetected < 60) {
+                maxOf(120, safeDetected + 60)
+            } else {
+                val detectedMins = kotlin.math.ceil(safeDetected / 60.0).toInt()
+                val extraMins = ((detectedMins + 1) / 3).coerceAtLeast(1)
+                (detectedMins + extraMins) * 60
+            }
+            return bufferedSeconds.coerceAtMost(MAX_ANTI_BAN_PAUSE_SECONDS)
         }
 
         fun formatCountdownMmSs(totalSeconds: Int): String {

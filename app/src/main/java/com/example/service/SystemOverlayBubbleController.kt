@@ -828,8 +828,9 @@ class SystemOverlayBubbleController(
         if (runner.isRunning) {
             showCreatorSupportInCard = false
         }
-        val isResting = runner.phase == RunnerPhase.BATCH_COOLDOWN && runner.batchRestRemainingSeconds > 0
-        val isAlert = runner.phase == RunnerPhase.RATE_LIMITED ||
+        val isResting = (runner.phase == RunnerPhase.BATCH_COOLDOWN || runner.phase == RunnerPhase.RATE_LIMITED) &&
+            runner.batchRestRemainingSeconds > 0
+        val isAlert = (runner.phase == RunnerPhase.RATE_LIMITED && runner.batchRestRemainingSeconds <= 0) ||
             runner.phase == RunnerPhase.NEEDS_LOGIN ||
             snapshot.hasBlockedAlert
 
@@ -884,7 +885,7 @@ class SystemOverlayBubbleController(
                 runner.stats.rejected?.toString() ?: "—"
             }
 
-            cardStatusText?.text = if (isResting) {
+            cardStatusText?.text = if (isResting && runner.phase == RunnerPhase.BATCH_COOLDOWN) {
                 "Pause 15 min · reprise dans ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
             } else {
                 "${runner.phase.label} · ${runner.lastDetail}"

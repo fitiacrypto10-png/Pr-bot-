@@ -163,6 +163,77 @@
     var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !window.__pbAllowLike;
     var allowLike = !!window.__pbAllowLike;
 
+    // Detection de la banniere anti-ban / limite horaire PR.SOCIAL ("Une pause pour protéger vos comptes").
+    function detectPrPauseBanner() {
+      var headlineRe = /Une pause pour prot[ée]ger vos comptes|Limite horaire atteinte|Limite journali[èe]re atteinte|pause to protect your accounts|hourly limit reached|daily limit reached/i;
+      var stopExpandRe = /\$\s*\d+[.,]\d+|(?:Commentaire|Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram/i;
+      var nodes = document.querySelectorAll('div, section, article, aside, p, span, h2, h3, h4');
+      var bestNode = null;
+      var bestLen = 1e9;
+      for (var p = 0; p < nodes.length; p++) {
+        var el = nodes[p];
+        if (!vis(el)) continue;
+        var txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
+        if (txt.length < 18 || txt.length > 400) continue;
+        if (headlineRe.test(txt) && txt.length < bestLen) {
+          bestNode = el;
+          bestLen = txt.length;
+        }
+      }
+      if (!bestNode) return null;
+
+      var card = bestNode;
+      for (var d = 0; d < 5 && card && card.parentElement; d++) {
+        var par = card.parentElement;
+        if (!par || par === document.body || par === document.documentElement) break;
+        var pt = (par.innerText || '').replace(/\s+/g, ' ').trim();
+        if (pt.length > 360 || stopExpandRe.test(pt)) break;
+        card = par;
+      }
+
+      var cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
+      var secs = 0;
+      var hm = cardText.match(/(\d+)\s*h(?:eures?|r)?(?:\s*(\d+)\s*m(?:in(?:utes?)?)?)?\b/i);
+      var mmss = cardText.match(/\b(\d{1,2}):(\d{2})\b/);
+      var minM = cardText.match(/(\d+)\s*min(?:utes?)?\b/i) || cardText.match(/(\d+)\s*m\b/i);
+      var secM = cardText.match(/(\d+)\s*s(?:ec(?:ondes?)?)?\b/i);
+
+      if (hm) {
+        secs = (parseInt(hm[1], 10) || 0) * 3600 + (parseInt(hm[2] || '0', 10) || 0) * 60;
+      } else if (mmss) {
+        secs = (parseInt(mmss[1], 10) || 0) * 60 + (parseInt(mmss[2], 10) || 0);
+      } else if (minM) {
+        secs = (parseInt(minM[1], 10) || 0) * 60;
+      } else if (secM) {
+        secs = parseInt(secM[1], 10) || 0;
+      }
+      if (secs <= 0) secs = 120;
+
+      var hasFollow = /Abonnements?|Follow/i.test(cardText);
+      var hasLike = /J['’]aime|Like/i.test(cardText);
+      var scope = (hasFollow && !hasLike) ? 'follow' : (hasLike && !hasFollow) ? 'like' : 'all';
+
+      return {
+        pauseSeconds: secs,
+        scope: scope,
+        hint: cardText.slice(0, 140)
+      };
+    }
+
+    var prPause = detectPrPauseBanner();
+    if (prPause) {
+      if (prPause.scope === 'all' || (prPause.scope === 'follow' && !allowLike) || (prPause.scope === 'like' && !allowFollow)) {
+        return JSON.stringify({
+          r: 'pr_pause',
+          pauseSeconds: prPause.pauseSeconds,
+          scope: prPause.scope,
+          hint: prPause.hint
+        });
+      }
+      if (prPause.scope === 'follow') allowFollow = false;
+      if (prPause.scope === 'like') allowLike = false;
+    }
+
     // Toujours revenir en haut lors d'un nouveau cycle de scan pour ne jamais rater une nouvelle tache.
     if (!window.__pbScroll && window.scrollY > 40) {
       window.scrollTo(0, 0);
@@ -284,6 +355,15 @@
         window.scrollBy(0, Math.round((window.innerHeight || 800) * 0.85));
         return JSON.stringify({ r: 'scrolled' });
       }
+    }
+
+    if (prPause) {
+      return JSON.stringify({
+        r: 'pr_pause',
+        pauseSeconds: prPause.pauseSeconds,
+        scope: prPause.scope,
+        hint: prPause.hint
+      });
     }
 
     window.scrollTo(0, 0);
