@@ -867,8 +867,9 @@ class AutoTaskEngine(
                 }
                 // For Instagram Follow: switch directly back to PR.SOCIAL verifier right after tapping Follow
                 if (isFollowTask) {
+                    lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
                     log("LOG", actionScript, "Instagram", "Suivi cliqué — bascule directe vers vérificateur PR.SOCIAL.")
-                    delay(250)
+                    delay(200)
                     return IgExecutionOutcome.SUCCESS
                 }
 
@@ -923,6 +924,7 @@ class AutoTaskEngine(
                     delay(350)
                     return IgExecutionOutcome.SKIPPED
                 }
+                lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
                 return IgExecutionOutcome.SUCCESS
             }
             "already" -> {
@@ -941,6 +943,9 @@ class AutoTaskEngine(
         }
     }
 
+    @Volatile
+    private var lastIgFreshActionAtMs: Long = 0L
+
     private suspend fun verifyPrTaskWithObstacleRecovery(
         acc: WebViewAccessor,
         prView: WebView,
@@ -952,24 +957,62 @@ class AutoTaskEngine(
         acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
         delay(180)
 
+        // PR.SOCIAL returns "Un peu trop vite" if we click "Vérifier" < ~4s after following/liking.
+        // Switch back immediately so the user sees PR.SOCIAL, then finish waiting here before clicking!
+        val actionTs = lastIgFreshActionAtMs
+        if (actionTs > 0L) {
+            lastIgFreshActionAtMs = 0L
+            val minDelayMs = 4_200L
+            val elapsed = SystemClock.elapsedRealtime() - actionTs
+            val remainingMs = (minDelayMs - elapsed).coerceAtLeast(0L)
+            if (remainingMs > 250L) {
+                var leftMs = remainingMs
+                while (leftMs > 0L) {
+                    val secs = ((leftMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                    updatePhase(RunnerPhase.VERIFYING_PR, "Attente vérificateur (${secs}s)...")
+                    val step = leftMs.coerceAtMost(500L)
+                    delay(step)
+                    leftMs -= step
+                }
+            }
+        }
+
         var resolvedUrl = igUrl
         var igRetryUsed = false
 
-        for (attempt in 1..4) {
+        for (attempt in 1..6) {
             evalRaw(prView, "window.__pbVerifyMode = 'click';")
             val verifyRes = evalScriptJson(prView, "auto_verify.js")
             val vCode = verifyRes?.optString("r", "none") ?: "none"
 
             when (vCode) {
+                "wait_countdown" -> {
+                    val waitSecs = (verifyRes?.optInt("waitSeconds", 2) ?: 2).coerceIn(1, 6) + 1
+                    val hint = verifyRes?.optString("hint", "Un peu trop vite") ?: "Un peu trop vite"
+                    log("INFO", "auto_verify", "PR.SOCIAL", "$hint — attente ${waitSecs}s sur PR.SOCIAL avant Revérifier...")
+                    for (sec in waitSecs downTo 1) {
+                        updatePhase(RunnerPhase.VERIFYING_PR, "Un peu trop vite · Revérifier dans ${sec}s...")
+                        delay(1000)
+                    }
+                    continue
+                }
+                "kept_task" -> {
+                    log("INFO", "auto_verify", "PR.SOCIAL", "Fenêtre d'annulation fermée (Garder la tâche) — reprise vérification.")
+                    delay(450)
+                    continue
+                }
                 "clicked_verify" -> {
-                    // Fast confirm check, then 1 extra quick poll if response is still in flight
-                    delay(650)
+                    // Wait for PR.SOCIAL server verification response, poll once more if spinner is in flight
+                    delay(900)
                     evalRaw(prView, "window.__pbVerifyMode = 'check_only';")
                     var confirmRes = evalScriptJson(prView, "auto_verify.js")
-                    if (confirmRes?.optString("r") == "still_pending" &&
-                        confirmRes.optString("obstacle", "none") == "none"
+                    var polls = 0
+                    while (polls < 3 &&
+                        confirmRes?.optString("r") == "still_pending" &&
+                        (confirmRes.optBoolean("verifyingInFlight", false) || confirmRes.optString("obstacle", "none") == "none")
                     ) {
-                        delay(650)
+                        polls++
+                        delay(700)
                         confirmRes = evalScriptJson(prView, "auto_verify.js")
                     }
                     evalRaw(prView, "window.__pbVerifyMode = 'click';")
@@ -989,13 +1032,33 @@ class AutoTaskEngine(
 
                     // Verification did not close yet — diagnose exact obstacle
                     val obstacle = confirmRes?.optString("obstacle", "none") ?: "none"
+                    val waitSecsFromJs = confirmRes?.optInt("waitSeconds", 0) ?: 0
                     val hasCheck = confirmRes?.optBoolean("hasCheck", false) == true
                     val hasContinue = confirmRes?.optBoolean("hasContinue", false) == true
                     val hasPopup = confirmRes?.optBoolean("hasPopup", false) == true
                     val hint = confirmRes?.optString("hint", "") ?: ""
-                    log("WARN", "auto_verify", "PR.SOCIAL", "Obstacle vérification (tentative $attempt/4 · $obstacle) : $hint")
+                    log("WARN", "auto_verify", "PR.SOCIAL", "Obstacle vérification (tentative $attempt/6 · $obstacle) : $hint")
 
                     when (obstacle) {
+                        "too_fast", "wait_retry" -> {
+                            // Stay right on PR.SOCIAL — NEVER reload Instagram when PR.SOCIAL just asks to wait a few seconds!
+                            val pauseSec = if (waitSecsFromJs > 0) (waitSecsFromJs + 1).coerceIn(2, 6) else 4
+                            for (sec in pauseSec downTo 1) {
+                                updatePhase(RunnerPhase.VERIFYING_PR, "Attente ${sec}s avant Revérifier...")
+                                delay(1000)
+                            }
+                            evalRaw(prView, "window.__pbVerifyMode = 'check_only';")
+                            val recheck = evalScriptJson(prView, "auto_verify.js")
+                            evalRaw(prView, "window.__pbVerifyMode = 'click';")
+                            if (recheck?.optString("r") == "confirmed") {
+                                if (recheck.optBoolean("hasNextTask", false)) {
+                                    evalRaw(prView, "window.__pbVerifyMode = 'next_task';")
+                                    evalScriptJson(prView, "auto_verify.js")
+                                    evalRaw(prView, "window.__pbVerifyMode = 'click';")
+                                }
+                                return true
+                            }
+                        }
                         "not_done" -> {
                             if (resolvedUrl == null) {
                                 resolvedUrl = evalScriptJson(prView, "auto_link.js")
@@ -1021,47 +1084,33 @@ class AutoTaskEngine(
                                     return false
                                 }
                                 acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                                delay(200)
+                                delay(3_500L)
                             } else {
-                                delay(750)
+                                delay(2_500L)
                             }
                         }
                         "already_in_progress" -> {
                             evalScriptJson(prView, "auto_verify.js")
                             delay(500)
                         }
-                        "wait_retry" -> {
-                            delay(1500)
-                            evalRaw(prView, "window.__pbVerifyMode = 'check_only';")
-                            val recheck = evalScriptJson(prView, "auto_verify.js")
-                            evalRaw(prView, "window.__pbVerifyMode = 'click';")
-                            if (recheck?.optString("r") == "confirmed") {
-                                if (recheck.optBoolean("hasNextTask", false)) {
-                                    evalRaw(prView, "window.__pbVerifyMode = 'next_task';")
-                                    evalScriptJson(prView, "auto_verify.js")
-                                    evalRaw(prView, "window.__pbVerifyMode = 'click';")
-                                }
-                                return true
-                            }
-                        }
                         "expired" -> {
                             cancelCurrentPrTask(prView)
                             return false
                         }
                         "rate" -> {
-                            delay(3000)
+                            delay(4000)
                         }
                         else -> {
                             if (hasPopup || hasCheck || hasContinue) {
-                                delay(600)
+                                delay(800)
                             } else {
-                                delay(700)
+                                delay(800)
                             }
                         }
                     }
                 }
                 "resumed" -> {
-                    log("INFO", "auto_verify", "PR.SOCIAL", "Reprise via Continuer (tentative $attempt/4)...")
+                    log("INFO", "auto_verify", "PR.SOCIAL", "Reprise via Continuer (tentative $attempt/6)...")
                     delay(750)
                 }
                 "obstacle" -> {
@@ -1077,8 +1126,8 @@ class AutoTaskEngine(
                             cancelCurrentPrTask(prView)
                             return false
                         }
-                        "wait_retry", "rate" -> delay(1600)
-                        else -> delay(550)
+                        "too_fast", "wait_retry", "rate" -> delay(3000)
+                        else -> delay(650)
                     }
                 }
                 else -> {
@@ -1093,12 +1142,22 @@ class AutoTaskEngine(
                         }
                         return true
                     }
-                    delay(550)
+                    delay(700)
                 }
             }
         }
 
-        // Clean up any stuck panel so future iterations aren't blocked
+        // Before giving up, leave a still-pending PR.SOCIAL task open instead of throwing away a followed account!
+        evalRaw(prView, "window.__pbVerifyMode = 'check_only';")
+        val finalCheck = evalScriptJson(prView, "auto_verify.js")
+        evalRaw(prView, "window.__pbVerifyMode = 'click';")
+        val finalObstacle = finalCheck?.optString("obstacle", "none") ?: "none"
+        if (finalCheck?.optBoolean("hasCountdown", false) == true || finalObstacle == "too_fast") {
+            log("WARN", "auto_verify", "PR.SOCIAL", "Tâche encore en attente de Revérifier — conservée pour la prochaine passe.")
+            return false
+        }
+
+        // Clean up any truly stuck/unavailable panel so future iterations aren't blocked
         cancelCurrentPrTask(prView)
         return false
     }

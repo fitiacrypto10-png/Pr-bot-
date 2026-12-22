@@ -117,11 +117,13 @@
       return JSON.stringify({ r: 'inprogress_alert' });
     }
 
-    // Si une tache déjà faite attend d'etre verifiee ("Vérifier mon ..." / "Valider la tâche"), on la verifie avant de fermer!
+    // Si une tache déjà faite attend d'etre verifiee ("Vérifier mon ..." / "Revérifier" / "Valider la tâche"), on la verifie avant de fermer!
     var pendingCheck = find(/V[ée]rifier mon abonnement|Verify (?:my )?follow/i)
       || find(/V[ée]rifier mon j['’]aime|Verify (?:my )?like/i)
       || find(/Valider la t[âa]che|Validate task|Complete task/i)
-      || find(/(?:^|\s)V[ée]rifier\b/i);
+      || find(/Rev[ée]rifier(?:\s+dans\s+\d+\s*s)?|Re-?verify/i)
+      || find(/(?:^|\s)V[ée]rifier\b/i)
+      || find(/^Garder la t[âa]che/i);
     if (pendingCheck) {
       var pendingKind = /j['’]aime|like/i.test(label(pendingCheck)) ? 'like' : 'follow';
       return JSON.stringify({ r: 'pending_verify', k: pendingKind });

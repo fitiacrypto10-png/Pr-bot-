@@ -77,18 +77,25 @@
     var check = find(/V[ée]rifier mon abonnement|Verify (?:my )?follow/i)
       || find(/V[ée]rifier mon j['’]aime|Verify (?:my )?like/i)
       || find(/Valider la t[âa]che|Validate task|Complete task/i)
+      || find(/Rev[ée]rifier(?:\s+dans\s+\d+\s*s)?|Re-?verify/i)
       || find(/(?:^|\s)V[ée]rifier\b/i);
     var close = find(/^(?:Fermer|Close)$/i);
     var nextTask = find(/T[âa]che suivante|Next task/i);
-    var container = panelContainer(start || check || nextTask || close);
+    var keepTask = find(/^Garder la t[âa]che|^Keep task/i);
+    var container = panelContainer(start || check || nextTask || keepTask || close);
     var text = container
       ? (container.innerText || '').replace(/\s+/g, ' ').trim()
       : (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
 
-    var confirmCancel = find(/^Oui, l['’]annuler|^Yes, cancel/i);
-    if (confirmCancel) {
+    if (keepTask && !window.__pbForceCancel) {
+      scrollAndClick(keepTask);
+      return JSON.stringify({ r: 'inprogress', k: /j['’]aime|like/i.test(text) ? 'like' : 'follow', start: false, check: true, text: text.slice(0, 120) });
+    }
+
+    var confirmCancel = find(/^Oui,?\s*(?:l['’])?annuler|^Yes,?\s*cancel/i);
+    if (confirmCancel && window.__pbForceCancel) {
       scrollAndClick(confirmCancel);
-      return JSON.stringify({ r: window.__pbForceCancel ? 'cancelled' : 'skipped' });
+      return JSON.stringify({ r: 'cancelled' });
     }
 
     if (window.__pbForceCancel) {

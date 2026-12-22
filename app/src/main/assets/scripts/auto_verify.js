@@ -16,6 +16,13 @@
       return t.replace(/\s+/g, ' ').trim();
     }
 
+    function isDisabled(e) {
+      if (!e) return true;
+      if (e.disabled === true) return true;
+      var ad = e.getAttribute ? e.getAttribute('aria-disabled') : null;
+      return ad === 'true';
+    }
+
     function els() {
       return document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
     }
@@ -75,21 +82,45 @@
 
     var mode = window.__pbVerifyMode || 'click';
     var fullText = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
+
+    // Detect "Revérifier dans Xs" countdown button (seen after "Un peu trop vite" on PR.SOCIAL)
+    var reverifyCountdownBtn = find(/Rev[ée]rifier\s+dans\s+\d+\s*s|Re-?verify\s+in\s+\d+\s*s/i)
+      || find(/V[ée]rifier\s+dans\s+\d+\s*s/i);
+    var countdownSecs = 0;
+    if (reverifyCountdownBtn) {
+      var cm = label(reverifyCountdownBtn).match(/(\d+)\s*s/i);
+      if (cm && cm[1]) countdownSecs = parseInt(cm[1], 10) || 2;
+      if (countdownSecs < 1) countdownSecs = 2;
+    }
+
+    // Active verify / reverify button (not locked by countdown)
     var check = find(/V[ée]rifier mon abonnement|Verify (?:my )?follow/i)
       || find(/V[ée]rifier mon j['’]aime|Verify (?:my )?like/i)
       || find(/Valider la t[âa]che|Validate task|Complete task/i)
-      || find(/(?:^|\s)(?:V[ée]rifier|Verify)\b/i);
+      || find(/^Rev[ée]rifier$|^Re-?verify$/i)
+      || find(/(?:^|\s)(?:Rev[ée]rifier|V[ée]rifier|Verify)\b/i);
+
+    if (check && (/dans\s+\d+\s*s|in\s+\d+\s*s/i.test(label(check)) || isDisabled(check))) {
+      var cm2 = label(check).match(/(\d+)\s*s/i);
+      if (cm2 && cm2[1] && countdownSecs === 0) countdownSecs = parseInt(cm2[1], 10) || 2;
+      if (!reverifyCountdownBtn) reverifyCountdownBtn = check;
+      check = null;
+    }
+
     var nextTask = find(/T[âa]che suivante|Next task/i);
     var cont = find(/\bContinuer\b/i);
     var close = find(/^(?:Fermer|Close)$/i);
-    var confirmCancel = find(/^Oui, l['’]annuler|^Yes, cancel/i);
+    var keepTask = find(/^Garder la t[âa]che|^Keep task/i);
+    var confirmCancel = find(/^Oui,?\s*(?:l['’])?annuler|^Yes,?\s*cancel/i);
 
     var rawPopupClose = find(/^(OK|Compris|Fermer l['’]alerte|Dismiss)$/i)
       || document.querySelector('[role="alert"] button');
     var popupClose = (rawPopupClose
       && rawPopupClose !== check
+      && rawPopupClose !== reverifyCountdownBtn
       && rawPopupClose !== nextTask
       && rawPopupClose !== cont
+      && rawPopupClose !== keepTask
       && rawPopupClose !== confirmCancel)
       ? rawPopupClose
       : null;
@@ -102,18 +133,26 @@
       return JSON.stringify({ r: 'none' });
     }
 
-    var diagText = check ? panelTextFor(check) : (close ? panelTextFor(close) : fullText.slice(0, 700));
+    var anchor = check || reverifyCountdownBtn || close || keepTask;
+    var diagText = anchor ? panelTextFor(anchor) : fullText.slice(0, 700);
     var alertBox = document.querySelector('[role="alert"]');
     var alertText = alertBox && vis(alertBox) ? (alertBox.innerText || '').replace(/\s+/g, ' ').trim() : '';
+
     var alreadyInProgress = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress/i.test(alertText || fullText);
-    var notDone = /vous n['’][êe]tes pas abonn[ée]|n['’]avez pas aim[ée]|n['’]avez pas lik[ée]|pas encore abonn[ée]|pas encore aim[ée]|veuillez d['’]abord|abonnez-vous d['’]abord|aimez la publication d['’]abord|action non effectu[ée]e|not followed|not liked|haven['’]t followed|haven['’]t liked|v[ée]rification [ée]chou[ée]e|impossible de v[ée]rifier|verification failed/i.test(fullText);
-    var waitRetry = /veuillez patienter|r[ée]essayer|trop vite|attendez|please wait|try again|v[ée]rifiez votre connexion/i.test(fullText);
+    var tooFast = !!reverifyCountdownBtn
+      || /un peu trop vite|trop vite|veuillez patienter quelques secondes|puis v[ée]rifiez de nouveau|too fast|wait a few seconds|rev[ée]rifier dans/i.test(diagText + ' ' + alertText);
+    var notDone = !tooFast && /vous n['’][êe]tes pas abonn[ée]|n['’]avez pas aim[ée]|n['’]avez pas lik[ée]|pas encore abonn[ée]|pas encore aim[ée]|veuillez d['’]abord|abonnez-vous d['’]abord|aimez la publication d['’]abord|action non effectu[ée]e|not followed|not liked|haven['’]t followed|haven['’]t liked|v[ée]rification [ée]chou[ée]e|impossible de v[ée]rifier|verification failed/i.test(diagText + ' ' + alertText);
+    var waitRetry = tooFast || /veuillez patienter|r[ée]essayer|attendez|please wait|try again|v[ée]rifiez votre connexion/i.test(diagText + ' ' + alertText);
     var expired = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|annul[ée]e|already completed|expired/i.test(diagText);
     var rate = /limite|trop de tentatives|rate limit|bloque/i.test(fullText);
     var confirmedToast = /t[âa]che valid[ée]e|r[ée]compense attribu[ée]e|vous avez gagn[ée]|succ[èe]s|cr[ée]dit[ée]e?|task (?:validated|completed)|reward credited/i.test(alertText || fullText);
 
+    // Check if PR.SOCIAL is still mid-verification spinner ("Vérification...")
+    var verifyingInFlight = !!find(/^V[ée]rification(?:\.\.\.|…)?$|^Verifying(?:\.\.\.|…)?$/i);
+
     var obstacle = 'none';
-    if (alreadyInProgress) obstacle = 'already_in_progress';
+    if (alreadyInProgress && !check && !reverifyCountdownBtn) obstacle = 'already_in_progress';
+    else if (tooFast) obstacle = 'too_fast';
     else if (notDone) obstacle = 'not_done';
     else if (expired) obstacle = 'expired';
     else if (waitRetry) obstacle = 'wait_retry';
@@ -131,10 +170,11 @@
 
     // CHECK-ONLY MODE: Confirm whether the prior Verify click actually succeeded
     if (mode === 'check_only') {
-      var isConfirmed = (!notDone && !alreadyInProgress) && (
-        (!check && !close)
-        || (confirmedToast && !check)
-        || (!check && !!nextTask)
+      var hasAnyPendingUi = !!check || !!reverifyCountdownBtn || verifyingInFlight || tooFast || notDone || alreadyInProgress || !!keepTask;
+      var isConfirmed = !hasAnyPendingUi && (
+        (!close)
+        || confirmedToast
+        || !!nextTask
       );
       if (isConfirmed) {
         return JSON.stringify({
@@ -147,7 +187,10 @@
       return JSON.stringify({
         r: 'still_pending',
         obstacle: obstacle,
+        waitSeconds: countdownSecs > 0 ? countdownSecs : (tooFast ? 3 : 0),
         hasCheck: !!check,
+        hasCountdown: !!reverifyCountdownBtn,
+        verifyingInFlight: verifyingInFlight,
         hasContinue: !!cont,
         hasClose: !!close,
         hasNextTask: !!nextTask,
@@ -156,8 +199,39 @@
       });
     }
 
-    // CLICK MODE: Dismiss blocking obstacle alert or click Vérifier / Valider / Continuer
-    if (alreadyInProgress) {
+    // If the inline cancel confirmation ("Annuler cette tâche ?") popped up accidentally,
+    // KEEP the task unless explicit forceCancel is requested so we never throw away a followed task!
+    if (keepTask && !window.__pbForceCancel) {
+      safeClick(keepTask);
+      return JSON.stringify({ r: 'kept_task', obstacle: 'cancel_prompt_dismissed', hint: 'Garder la tâche' });
+    }
+    if (confirmCancel && window.__pbForceCancel) {
+      safeClick(confirmCancel);
+      return JSON.stringify({ r: 'obstacle', obstacle: 'cancel_prompt', hint: 'Confirmation annulation' });
+    }
+
+    // If countdown button "Revérifier dans Xs" is active, wait cleanly on PR.SOCIAL (never reload Instagram!)
+    if (reverifyCountdownBtn) {
+      return JSON.stringify({
+        r: 'wait_countdown',
+        obstacle: 'too_fast',
+        waitSeconds: countdownSecs > 0 ? countdownSecs : 2,
+        hint: label(reverifyCountdownBtn)
+      });
+    }
+
+    // If still showing "Vérification..." spinner, let it finish before clicking again
+    if (verifyingInFlight && !check) {
+      return JSON.stringify({
+        r: 'wait_countdown',
+        obstacle: 'verifying',
+        waitSeconds: 1,
+        hint: 'Vérification en cours'
+      });
+    }
+
+    // CLICK MODE: Handle in-progress alert ONLY if we don't already have the Verify button open
+    if (alreadyInProgress && !check) {
       if (nextTask) {
         safeClick(nextTask);
         return JSON.stringify({
@@ -166,6 +240,10 @@
           hasContinue: !!cont,
           hint: fullText.slice(0, 120)
         });
+      }
+      if (cont) {
+        safeClick(cont);
+        return JSON.stringify({ r: 'resumed', obstacle: 'already_in_progress', hasContinue: true });
       }
       if (popupClose && vis(popupClose)) safeClick(popupClose);
       else if (close) safeClick(close);
@@ -176,11 +254,6 @@
         hasContinue: !!cont,
         hint: fullText.slice(0, 120)
       });
-    }
-
-    if (confirmCancel) {
-      safeClick(confirmCancel);
-      return JSON.stringify({ r: 'obstacle', obstacle: 'cancel_prompt', hint: 'Confirmation annulation' });
     }
 
     if (popupClose && vis(popupClose) && !check) {
