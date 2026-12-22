@@ -35,24 +35,24 @@ class BubbleCapabilitiesTest {
 
     @Test
     @Config(sdk = [29])
-    fun android10UsesGlslLiquidGlassWithoutBlur() {
+    fun android10UsesGlslLiquidGlassWithBackdrop() {
         assertTrue(BubbleCapabilities.isAndroid10OrAbove)
         assertFalse(BubbleCapabilities.isAndroid12OrAbove)
         assertFalse(BubbleCapabilities.isAgslSupported)
         assertTrue(BubbleCapabilities.effectiveLiquidGlass(forceClassic = false))
-        assertFalse(BubbleCapabilities.effectiveBackdropBlur(forceClassic = false))
+        assertTrue(BubbleCapabilities.effectiveBackdropBlur(forceClassic = false))
         assertFalse(BubbleCapabilities.effectiveLiquidGlass(forceClassic = true))
         assertTrue(BubbleCapabilities.rendererBadgeLabel(forceClassic = false).contains("GLSL"))
     }
 
     @Test
     @Config(sdk = [30])
-    fun android11UsesGlslLiquidGlassWithoutBlur() {
+    fun android11UsesGlslLiquidGlassWithBackdrop() {
         assertTrue(BubbleCapabilities.isAndroid10OrAbove)
         assertFalse(BubbleCapabilities.isAndroid12OrAbove)
         assertFalse(BubbleCapabilities.isAgslSupported)
         assertTrue(BubbleCapabilities.effectiveLiquidGlass(forceClassic = false))
-        assertFalse(BubbleCapabilities.effectiveBackdropBlur(forceClassic = false))
+        assertTrue(BubbleCapabilities.effectiveBackdropBlur(forceClassic = false))
         assertTrue(BubbleCapabilities.rendererBadgeLabel(forceClassic = false).contains("GLSL"))
     }
 

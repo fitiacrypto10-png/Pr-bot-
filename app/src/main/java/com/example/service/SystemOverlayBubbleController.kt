@@ -504,15 +504,16 @@ class SystemOverlayBubbleController(
     private fun buildCardBackground(): GradientDrawable =
         if (useLiquidGlass) {
             GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
+                GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    Color.parseColor("#D41A263C"),
-                    Color.parseColor("#DC101826"),
+                    Color.parseColor("#E0223554"),
+                    Color.parseColor("#D4162236"),
+                    Color.parseColor("#E40D1422"),
                 ),
             ).apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dpF(20f)
-                setStroke(dp(1.2f), Color.parseColor("#78FFFFFF"))
+                setStroke(dp(1.4f), Color.parseColor("#98D8F0FF"))
             }
         } else {
             GradientDrawable().apply {
