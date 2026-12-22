@@ -36,30 +36,38 @@
     return (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
   }
 
+  function scrollAndClick(el) {
+    if (!el) return;
+    try {
+      el.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'center' });
+    } catch (e) {}
+    el.click();
+  }
+
   var start = find(/^Commencer/i);
-  var check = find(/V[ée]رifier mon abonnement/i) || find(/V[ée]rifier mon abonnement/i) || find(/V[ée]rifier mon j['’]aime/i);
+  var check = find(/V[ée]rifier mon abonnement/i) || find(/V[ée]rifier mon j['’]aime/i) || find(/^V[ée]rifier/i);
   var close = find(/^Fermer/i);
   var text = panelText();
 
   var confirmCancel = find(/^Oui, l['’]annuler/i);
   if (confirmCancel) {
-    confirmCancel.click();
+    scrollAndClick(confirmCancel);
     return JSON.stringify({ r: window.__pbForceCancel ? 'cancelled' : 'skipped' });
   }
 
   if (window.__pbForceCancel) {
     var cancelForce = find(/Annuler la t[âa]che/i);
     if (cancelForce) {
-      cancelForce.click();
+      scrollAndClick(cancelForce);
       return JSON.stringify({ r: 'confirming' });
     }
     var contForce = find(/Continuer/i);
     if (contForce) {
-      contForce.click();
+      scrollAndClick(contForce);
       return JSON.stringify({ r: 'opening' });
     }
     if (close) {
-      close.click();
+      scrollAndClick(close);
       return JSON.stringify({ r: 'closed' });
     }
     return JSON.stringify({ r: 'none' });
@@ -68,23 +76,24 @@
   // Detect "Vous avez déjà une tâche en cours" concurrency error popup
   var isAlreadyInProgress = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours/i.test(text);
   if (isAlreadyInProgress) {
-    var closeAlert = find(/^Fermer|×|X|OK/i) || document.querySelector('.close, [aria-label*="Fermer"], [aria-label*="Close"], button.btn-close');
+    var closeAlert = find(/^(Fermer|×|X|OK)$/i) || document.querySelector('.close, [aria-label*="Fermer"], [aria-label*="Close"], button.btn-close');
     if (closeAlert) {
-      closeAlert.click();
+      scrollAndClick(closeAlert);
     } else if (close) {
-      close.click();
+      scrollAndClick(close);
     }
-    return JSON.stringify({ r: 'inprogress_alert', text: text.slice(0, 100) });
+    try { window.scrollTo(0, 0); } catch (e) {}
+    return JSON.stringify({ r: 'inprogress_alert', text: text.slice(0, 120) });
   }
 
   // Detect already completed, expired, or unavailable tasks inside panel
-  var isExpiredOrDone = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]ت[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|d[ée]j[àa]\s+effectu[ée]e/i.test(text);
+  var isExpiredOrDone = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|d[ée]j[àa]\s+effectu[ée]e/i.test(text);
   var nextTask = find(/^T[âa]che suivante/i);
   if (isExpiredOrDone) {
     if (nextTask) {
-      nextTask.click();
+      scrollAndClick(nextTask);
     } else if (close) {
-      close.click();
+      scrollAndClick(close);
     }
     return JSON.stringify({ r: 'skipped', expired: true });
   }
@@ -100,17 +109,17 @@
   if (isComment || (!isFollow && !isLike) || (isLike && !allowLike) || (isFollow && !allowFollow)) {
     var cancel = find(/Annuler la t[âa]che/i);
     if (cancel) {
-      cancel.click();
+      scrollAndClick(cancel);
       return JSON.stringify({ r: 'skipped', text: text.slice(0, 120) });
     }
     if (close) {
-      close.click();
+      scrollAndClick(close);
     }
     return JSON.stringify({ r: 'skipped', text: text.slice(0, 120) });
   }
 
   if (!start && !check && nextTask) {
-    nextTask.click();
+    scrollAndClick(nextTask);
     return JSON.stringify({ r: 'skipped' });
   }
 

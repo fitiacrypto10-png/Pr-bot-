@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -57,6 +58,7 @@ import com.example.domain.SiteTarget
 import com.example.ui.LogFilter
 import com.example.ui.MainUiState
 import com.example.ui.components.BubbleCapabilities
+import com.example.ui.components.PrSryMiniBadge
 import com.example.ui.theme.BlockedRose
 import com.example.ui.theme.BlockedRoseContainer
 import com.example.ui.theme.EmeraldContainer
@@ -70,6 +72,7 @@ import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PrSocialBlue
+import com.example.ui.theme.RoyaleGold
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
@@ -110,35 +113,56 @@ fun ConsoleAndAccountsScreen(
             color = ObsidianSurface,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.console_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = TextPrimary,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = stringResource(R.string.console_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                    )
-                }
-                IconButton(
-                    onClick = onClearLogs,
-                    modifier = Modifier.testTag("clear_logs_button"),
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteSweep,
-                        contentDescription = stringResource(R.string.console_clear),
-                        tint = TextSecondary,
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = stringResource(R.string.console_title),
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = TextPrimary,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            PrSryMiniBadge()
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.console_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                        )
+                    }
+                    IconButton(
+                        onClick = onClearLogs,
+                        modifier = Modifier.testTag("clear_logs_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = stringResource(R.string.console_clear),
+                            tint = TextSecondary,
+                        )
+                    }
                 }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    RoyaleGold.copy(alpha = 0.45f),
+                                    EmeraldPrimary.copy(alpha = 0.50f),
+                                    Color.Transparent,
+                                ),
+                            ),
+                        ),
+                )
             }
         }
 

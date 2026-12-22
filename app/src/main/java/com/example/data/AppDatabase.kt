@@ -42,7 +42,7 @@ abstract class AppDatabase : RoomDatabase() {
                                 level = "INFO",
                                 source = "Système",
                                 site = "Système",
-                                message = "14 scripts intégrés. Liste blanche stricte : pr.social et instagram.com.",
+                                message = "15 scripts intégrés activés. Liste blanche stricte : pr.social et instagram.com.",
                             )
                         )
                     }

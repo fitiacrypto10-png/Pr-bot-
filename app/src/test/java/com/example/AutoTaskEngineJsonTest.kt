@@ -2,6 +2,7 @@ package com.example
 
 import android.webkit.WebView
 import com.example.browser.AutoTaskEngine
+import com.example.browser.BundledScripts
 import com.example.browser.RunnerPhase
 import com.example.browser.WebViewAccessor
 import com.example.domain.SiteTarget
@@ -159,6 +160,36 @@ class AutoTaskEngineJsonTest {
         } finally {
             testScope.cancel()
         }
+    }
+
+    @Test
+    fun allFifteenBundledScriptsAreActiveLoadableAndClean() {
+        val appContext = RuntimeEnvironment.getApplication()
+        assertEquals(15, BundledScripts.all.size)
+        for (meta in BundledScripts.all) {
+            assertTrue("${meta.filename} should be active by default", meta.enabledInQuickBar)
+            val src = BundledScripts.loadSource(appContext, meta.filename)
+            assertTrue("${meta.filename} should not be blank", src.isNotBlank())
+            val hasArabicTypo = src.any { it in '\u0600'..'\u06FF' }
+            assertFalse("${meta.filename} must not contain stray Arabic characters", hasArabicTypo)
+        }
+    }
+
+    @Test
+    fun decodesPendingVerifyAndObstacleDiagnosticsPayloads() {
+        val pendingObj = AutoTaskEngine.decodeJsJsonResult("\"{\\\"r\\\":\\\"pending_verify\\\",\\\"k\\\":\\\"like\\\"}\"")
+        assertNotNull(pendingObj)
+        assertEquals("pending_verify", pendingObj?.optString("r"))
+        assertEquals("like", pendingObj?.optString("k"))
+
+        val obstacleObj = AutoTaskEngine.decodeJsJsonResult(
+            "\"{\\\"r\\\":\\\"still_pending\\\",\\\"obstacle\\\":\\\"not_done\\\",\\\"hasCheck\\\":true,\\\"hasContinue\\\":true,\\\"hint\\\":\\\"Abonnez-vous d'abord\\\"}\""
+        )
+        assertNotNull(obstacleObj)
+        assertEquals("still_pending", obstacleObj?.optString("r"))
+        assertEquals("not_done", obstacleObj?.optString("obstacle"))
+        assertTrue(obstacleObj?.optBoolean("hasCheck") == true)
+        assertTrue(obstacleObj?.optBoolean("hasContinue") == true)
     }
 }
 

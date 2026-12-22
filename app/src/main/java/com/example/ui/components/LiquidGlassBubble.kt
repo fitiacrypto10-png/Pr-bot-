@@ -70,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -855,10 +856,12 @@ private fun BubbleQuickControlPanel(
                         drawRect(ObsidianBg.copy(alpha = 0.24f))
                     },
                 )
+            } else if (useLiquidGlass) {
+                base.clip(RoundedCornerShape(cornerRadius))
             } else {
                 base
                     .clip(RoundedCornerShape(cornerRadius))
-                    .shadow(elevation = if (useLiquidGlass) 16.dp else 8.dp, shape = RoundedCornerShape(cornerRadius))
+                    .shadow(elevation = 8.dp, shape = RoundedCornerShape(cornerRadius))
             }
         }
         .testTag("bubble_quick_panel")
@@ -900,45 +903,48 @@ private fun BubbleQuickControlPanel(
                 animationSpec = infiniteRepeatable(tween(9000), RepeatMode.Reverse),
                 label = "panel_gl_pos",
             )
-            Canvas(modifier = Modifier.matchParentSize()) {
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xD81A273D),
-                            Color(0xCC111928),
-                            Color(0xDC0C121D),
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawWithCache {
+                        val cr = CornerRadius(cornerPx, cornerPx)
+                        val baseBrush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xD81A273D),
+                                Color(0xCC111928),
+                                Color(0xDC0C121D),
+                            )
                         )
-                    ),
-                    cornerRadius = CornerRadius(cornerPx, cornerPx),
-                )
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.22f),
-                            accentColor.copy(alpha = 0.14f),
-                            Color.Transparent,
-                        ),
-                        start = Offset(size.width * (shimmerPos - 0.35f), 0f),
-                        end = Offset(size.width * (shimmerPos + 0.35f), size.height * 0.65f),
-                    ),
-                    cornerRadius = CornerRadius(cornerPx, cornerPx),
-                )
-                drawRoundRect(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            Color(0xAA68D5FF),
-                            Color.White.copy(alpha = 0.72f),
-                            accentColor.copy(alpha = 0.75f),
-                            Color(0x99FF6BB5),
-                            Color.White.copy(alpha = 0.50f),
-                            Color(0xAA68D5FF),
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.5f),
-                    ),
-                    cornerRadius = CornerRadius(cornerPx, cornerPx),
-                    style = Stroke(width = 1.5.dp.toPx()),
-                )
-            }
+                        val sweepBrush = Brush.sweepGradient(
+                            colors = listOf(
+                                Color(0xAA68D5FF),
+                                Color.White.copy(alpha = 0.72f),
+                                accentColor.copy(alpha = 0.75f),
+                                Color(0x99FF6BB5),
+                                Color.White.copy(alpha = 0.50f),
+                                Color(0xAA68D5FF),
+                            ),
+                            center = Offset(size.width * 0.5f, size.height * 0.5f),
+                        )
+                        val strokeStyle = Stroke(width = 1.5.dp.toPx())
+                        onDrawBehind {
+                            drawRoundRect(brush = baseBrush, cornerRadius = cr)
+                            drawRoundRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.22f),
+                                        accentColor.copy(alpha = 0.14f),
+                                        Color.Transparent,
+                                    ),
+                                    start = Offset(size.width * (shimmerPos - 0.35f), 0f),
+                                    end = Offset(size.width * (shimmerPos + 0.35f), size.height * 0.65f),
+                                ),
+                                cornerRadius = cr,
+                            )
+                            drawRoundRect(brush = sweepBrush, cornerRadius = cr, style = strokeStyle)
+                        }
+                    },
+            )
         } else if (!useLiquidGlass) {
             Surface(
                 color = ObsidianSurfaceElevated,

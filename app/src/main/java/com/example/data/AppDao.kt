@@ -15,6 +15,9 @@ interface AppDao {
     @Query("SELECT COUNT(*) FROM scripts")
     suspend fun countScripts(): Int
 
+    @Query("SELECT * FROM scripts")
+    suspend fun getAllScripts(): List<ScriptEntity>
+
     @Query("SELECT name FROM scripts")
     suspend fun getAllScriptNames(): List<String>
 

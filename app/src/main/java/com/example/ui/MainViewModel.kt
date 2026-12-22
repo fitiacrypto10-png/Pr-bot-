@@ -202,10 +202,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Auto-show the external overlay if permission is already granted & enabled
-        if (_uiState.value.bubbleEnabled && android.provider.Settings.canDrawOverlays(application)) {
-            AutoRunnerForegroundService.showOverlay(application)
-        }
+        // Lifecycle ON_RESUME / ON_PAUSE handles showing the external overlay only when backgrounded
     }
 
     override fun onCleared() {

@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -340,50 +341,57 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                     .padding(innerPadding),
             ) {
                 if (uiState.isBrowserUnlocked || autoRunnerState.isRunning) {
-                    BrowserWorkspace(
-                        uiState = uiState,
-                        autoRunnerState = autoRunnerState,
-                        scripts = scripts,
-                        isVisible = uiState.isBrowserUnlocked && uiState.activeMainTab == MainTab.BROWSER,
-                        webViewHolder = webViewHolder,
-                        browserCommands = viewModel.browserCommands,
-                        scriptRunEvents = viewModel.scriptRunEvents,
-                        onAttachAccessor = viewModel::attachWebViewAccessor,
-                        onDetachAccessor = viewModel::detachWebViewAccessor,
-                        onStartRunner = startRunnerWithNotificationCheck,
-                        onStopRunner = viewModel::stopAutoRunner,
-                        onModeChange = viewModel::setTaskMode,
-                        onCooldownChange = viewModel::setCooldownSeconds,
-                        onToggleRunnerPanel = viewModel::toggleRunnerPanel,
-                        onRefreshLiveData = viewModel::refreshLiveData,
-                        onSelectSite = viewModel::selectBrowserSite,
-                        onUrlChanged = viewModel::updateUrl,
-                        onProgressChanged = viewModel::updateProgress,
-                        onNavStateChanged = viewModel::updateNavState,
-                        onPageFinished = viewModel::onPageFinishedInBrowser,
-                        onBlockedNavigation = viewModel::onBlockedNavigation,
-                        onConsoleLog = { level, source, site, message ->
-                            viewModel.logEvent(level, source, site.displayName, message)
-                        },
-                        onScriptDispatchResult = viewModel::onScriptDispatchResult,
-                        onRunScript = viewModel::runScript,
-                        onToggleBubbleEnabled = { enabled ->
-                            if (enabled && !Settings.canDrawOverlays(context)) {
-                                requestOverlayPermission()
-                            } else {
-                                viewModel.setBubbleEnabled(enabled)
-                            }
-                        },
-                        onVibrationChange = viewModel::setVibrationEnabled,
-                        onToggleWebViewSoftwareMode = viewModel::setWebViewSoftwareMode,
-                        onReturnToGate = viewModel::returnToGate,
-                        onOpenScriptsTab = { viewModel.selectMainTab(MainTab.SCRIPTS) },
-                        onOpenConsoleTab = { viewModel.selectMainTab(MainTab.CONSOLE) },
-                        onDismissBlockedBanner = viewModel::dismissBlockedBanner,
-                        onOpenBlockedSheet = viewModel::openBlockedSheet,
-                        onRequestOverlayPermission = requestOverlayPermission,
-                        onSendCommand = viewModel::sendBrowserCommand,
-                    )
+                    val browserVisible = uiState.isBrowserUnlocked && uiState.activeMainTab == MainTab.BROWSER
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(if (browserVisible) 0f else -1f),
+                    ) {
+                        BrowserWorkspace(
+                            uiState = uiState,
+                            autoRunnerState = autoRunnerState,
+                            scripts = scripts,
+                            isVisible = browserVisible,
+                            webViewHolder = webViewHolder,
+                            browserCommands = viewModel.browserCommands,
+                            scriptRunEvents = viewModel.scriptRunEvents,
+                            onAttachAccessor = viewModel::attachWebViewAccessor,
+                            onDetachAccessor = viewModel::detachWebViewAccessor,
+                            onStartRunner = startRunnerWithNotificationCheck,
+                            onStopRunner = viewModel::stopAutoRunner,
+                            onModeChange = viewModel::setTaskMode,
+                            onCooldownChange = viewModel::setCooldownSeconds,
+                            onToggleRunnerPanel = viewModel::toggleRunnerPanel,
+                            onRefreshLiveData = viewModel::refreshLiveData,
+                            onSelectSite = viewModel::selectBrowserSite,
+                            onUrlChanged = viewModel::updateUrl,
+                            onProgressChanged = viewModel::updateProgress,
+                            onNavStateChanged = viewModel::updateNavState,
+                            onPageFinished = viewModel::onPageFinishedInBrowser,
+                            onBlockedNavigation = viewModel::onBlockedNavigation,
+                            onConsoleLog = { level, source, site, message ->
+                                viewModel.logEvent(level, source, site.displayName, message)
+                            },
+                            onScriptDispatchResult = viewModel::onScriptDispatchResult,
+                            onRunScript = viewModel::runScript,
+                            onToggleBubbleEnabled = { enabled ->
+                                if (enabled && !Settings.canDrawOverlays(context)) {
+                                    requestOverlayPermission()
+                                } else {
+                                    viewModel.setBubbleEnabled(enabled)
+                                }
+                            },
+                            onVibrationChange = viewModel::setVibrationEnabled,
+                            onToggleWebViewSoftwareMode = viewModel::setWebViewSoftwareMode,
+                            onReturnToGate = viewModel::returnToGate,
+                            onOpenScriptsTab = { viewModel.selectMainTab(MainTab.SCRIPTS) },
+                            onOpenConsoleTab = { viewModel.selectMainTab(MainTab.CONSOLE) },
+                            onDismissBlockedBanner = viewModel::dismissBlockedBanner,
+                            onOpenBlockedSheet = viewModel::openBlockedSheet,
+                            onRequestOverlayPermission = requestOverlayPermission,
+                            onSendCommand = viewModel::sendBrowserCommand,
+                        )
+                    }
                 }
 
                 if (!uiState.isBrowserUnlocked) {

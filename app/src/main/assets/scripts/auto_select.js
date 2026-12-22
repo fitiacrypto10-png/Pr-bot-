@@ -40,10 +40,35 @@
   window.__pbTried = window.__pbTried || {};
   window.__pbKnownTasks = window.__pbKnownTasks || {};
 
-  // Une fiche ouverte (modale) bloque le reste : on la ferme d'abord.
+  function scrollAndClick(el) {
+    if (!el) return;
+    try {
+      el.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'center' });
+    } catch (e) {}
+    el.click();
+  }
+
+  var bodyTextNow = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
+  if (/Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours/i.test(bodyTextNow)) {
+    var closeAlert = find(/^(Fermer|×|X|OK)$/i) || document.querySelector('.close, [aria-label*="Fermer"], [aria-label*="Close"], button.btn-close');
+    if (closeAlert) {
+      scrollAndClick(closeAlert);
+    }
+    try { window.scrollTo(0, 0); } catch (e) {}
+    return JSON.stringify({ r: 'inprogress_alert' });
+  }
+
+  // Si une tache déjà faite attend d'etre verifiee ("Vérifier mon ..."), on la verifie avant de fermer!
+  var pendingCheck = find(/V[ée]rifier mon abonnement/i) || find(/V[ée]rifier mon j['’]aime/i) || find(/^V[ée]rifier/i);
+  if (pendingCheck) {
+    var pendingKind = /j['’]aime|like/i.test(label(pendingCheck)) ? 'like' : 'follow';
+    return JSON.stringify({ r: 'pending_verify', k: pendingKind });
+  }
+
+  // Une autre fiche ouverte (modale sans Vérifier) bloque le reste : on la ferme d'abord.
   var close = find(/^Fermer/i);
   if (close) {
-    close.click();
+    scrollAndClick(close);
     return JSON.stringify({ r: 'closed' });
   }
 
@@ -51,8 +76,9 @@
   var cont = window.__pbSkipContinue ? null : find(/Continuer/i);
   if (cont) {
     window.__pbCancelOther = /Instagram/i.test(label(cont)) ? 0 : 1;
-    cont.click();
-    return JSON.stringify({ r: 'continue' });
+    var contKind = /J['’]aime|Like/i.test(label(cont)) ? 'like' : 'follow';
+    scrollAndClick(cont);
+    return JSON.stringify({ r: 'continue', k: contKind });
   }
 
   if (window.__pbWaitInProgress) {
@@ -151,7 +177,7 @@
   if (chosen) {
     window.__pbTried[chosen.key] = 1;
     chosen.el.setAttribute('data-pb-tried', '1');
-    chosen.el.click();
+    scrollAndClick(chosen.el);
     return JSON.stringify({
       r: 'clicked',
       t: chosen.label.slice(0, 140),
@@ -164,7 +190,7 @@
   // Page suivante de taches.
   var next = find(/^(T[âa]ches?|Page) suivante/i);
   if (next) {
-    next.click();
+    scrollAndClick(next);
     return JSON.stringify({ r: 'next' });
   }
 

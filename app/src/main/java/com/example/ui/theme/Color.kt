@@ -33,3 +33,11 @@ val BlockedRoseContainer = Color(0xFF36121C)
 
 val WarnAmber = Color(0xFFF59E0B)
 val WarnAmberContainer = Color(0xFF33240C)
+
+// PR SRY Signature Motion Design Tokens
+val MidnightVelvet = Color(0xFF06080E)
+val RoyaleGold = Color(0xFFF5C542)
+val RoyaleGoldBright = Color(0xFFFFE596)
+val RoyaleGoldContainer = Color(0xFF2B210A)
+val MotionCyan = Color(0xFF38BDF8)
+val MotionCyanContainer = Color(0xFF0B253A)

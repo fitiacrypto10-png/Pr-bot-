@@ -1,15 +1,8 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
-import android.graphics.ImageDecoder
-import android.graphics.drawable.AnimatedImageDrawable
-import android.graphics.drawable.Drawable
 import android.os.Build
 import android.webkit.WebView
-import android.widget.ImageView
-import androidx.annotation.DrawableRes
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -34,10 +27,13 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,7 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
@@ -90,10 +86,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -114,6 +107,11 @@ import com.example.browser.WebViewCallbacks
 import com.example.domain.SiteTarget
 import com.example.ui.MainUiState
 import com.example.ui.components.BubbleCapabilities
+import com.example.ui.components.PrSryAuroraBackdrop
+import com.example.ui.components.PrSryCtaShimmerOverlay
+import com.example.ui.components.PrSryHeroFrame
+import com.example.ui.components.PrSryMotionHeader
+import com.example.ui.components.staggeredEntrance
 import com.example.ui.theme.BlockedRose
 import com.example.ui.theme.BlockedRoseContainer
 import com.example.ui.theme.EmeraldContainer
@@ -129,40 +127,25 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PrSocialBlue
 import com.example.ui.theme.PrSocialBlueContainer
+import com.example.ui.theme.RoyaleGold
+import com.example.ui.theme.RoyaleGoldBright
+import com.example.ui.theme.RoyaleGoldContainer
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.highlight.HighlightStyle
 import com.kyant.backdrop.shadow.Shadow
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlin.math.sin
 
-private val ChristmasRed = Color(0xFFDC2626)
-private val ChristmasRedContainer = Color(0xFF3A1219)
-private val ChristmasGold = Color(0xFFFBBF24)
-private val ChristmasGoldContainer = Color(0xFF32250C)
-private val SnowWhite = Color(0xFFF8FAFC)
-
-private data class SnowFlakeSpec(
-    val xFraction: Float,
-    val yOffset: Float,
-    val radiusDp: Float,
-    val speedFactor: Float,
-    val alpha: Float,
-    val driftPhase: Float,
-)
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ConnectionGateScreen(
     uiState: MainUiState,
@@ -190,47 +173,19 @@ fun ConnectionGateScreen(
     }
 
     val screenBackdrop = if (supportsBackdropBlur) rememberLayerBackdrop() else null
-    val heroBackdrop = if (supportsBackdropBlur) rememberLayerBackdrop() else null
+    val animateMotion = !isNormalMode && backdropEffectsEnabled
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianBg),
     ) {
-        // Christmas festive background — completely static & zero-blur on lower Android versions
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (screenBackdrop != null) Modifier.layerBackdrop(screenBackdrop) else Modifier)
-                .background(ObsidianBg)
-                .drawWithCache {
-                    val redBrush = Brush.radialGradient(
-                        colors = listOf(ChristmasRed.copy(alpha = 0.22f), Color.Transparent),
-                        center = Offset(size.width * 0.14f, size.height * 0.16f),
-                        radius = size.width * 0.72f,
-                    )
-                    val goldBrush = Brush.radialGradient(
-                        colors = listOf(ChristmasGold.copy(alpha = 0.15f), Color.Transparent),
-                        center = Offset(size.width * 0.86f, size.height * 0.24f),
-                        radius = size.width * 0.65f,
-                    )
-                    val emeraldBrush = Brush.radialGradient(
-                        colors = listOf(EmeraldPrimary.copy(alpha = 0.18f), Color.Transparent),
-                        center = Offset(size.width * 0.50f, size.height * 0.88f),
-                        radius = size.width * 0.70f,
-                    )
-                    onDrawBehind {
-                        drawCircle(brush = redBrush)
-                        drawCircle(brush = goldBrush)
-                        drawCircle(brush = emeraldBrush)
-                    }
-                },
+        // PR SRY Signature dark obsidian/gold/emerald aurora backdrop (zero blur < Android 12)
+        PrSryAuroraBackdrop(
+            animateMotion = animateMotion,
+            screenBackdrop = screenBackdrop,
+            modifier = Modifier.fillMaxSize(),
         )
-
-        // Subtle falling snow only on Android 10+ when not in normal mode and modal is closed
-        if (!isNormalMode && backdropEffectsEnabled) {
-            FestiveSnowfallOverlay(modifier = Modifier.fillMaxSize())
-        }
 
         Column(
             modifier = Modifier
@@ -247,163 +202,80 @@ fun ConnectionGateScreen(
             ) {
                 Spacer(Modifier.height(12.dp))
 
-                // Christmas Sandbox Pill Badge (frosted glass on Android 12+, crisp pill below)
-                Box(
-                    modifier = if (screenBackdrop != null) {
-                        Modifier.drawBackdrop(
-                            backdrop = screenBackdrop,
-                            shape = { CircleShape },
-                            effects = {
-                                vibrancy()
-                                blur(16f.dp.toPx())
-                                lens(
-                                    refractionHeight = 8f.dp.toPx(),
-                                    refractionAmount = 14f.dp.toPx(),
-                                    depthEffect = true,
-                                    chromaticAberration = true,
-                                )
-                            },
-                            highlight = { Highlight(style = HighlightStyle.Default(angle = 45f, falloff = 2f)) },
-                            shadow = { Shadow.Default },
-                            onDrawSurface = {
-                                drawRect(ChristmasRedContainer.copy(alpha = 0.72f))
-                            },
-                        )
-                    } else {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(ChristmasRedContainer)
-                            .border(1.dp, ChristmasGold.copy(alpha = 0.48f), CircleShape)
-                    }.padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.AcUnit,
-                            contentDescription = null,
-                            tint = ChristmasGold,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.gate_badge_restricted),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = SnowWhite,
-                        )
-                    }
-                }
+                // Motion Design PR SRY Brand Header
+                PrSryMotionHeader(
+                    isRunnerRunning = isRunnerRunning,
+                    canUnlockBrowser = uiState.canUnlockBrowser,
+                    isNormalMode = isNormalMode,
+                    screenBackdrop = screenBackdrop,
+                )
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
 
-                // Hero Banner Art with Animated Christmas Character, DomainChips & Festive Tag
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(180.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(ObsidianSurface)
-                        .border(1.dp, ChristmasGold.copy(alpha = 0.35f), RoundedCornerShape(22.dp)),
+                // Hero Banner Showcase (16:9 anime artwork 100% visible, uncropped, kinetic perimeter glow)
+                PrSryHeroFrame(
+                    animateMotion = animateMotion,
+                    modifier = Modifier.staggeredEntrance(index = 1, animateMotion = animateMotion),
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .then(if (heroBackdrop != null) Modifier.layerBackdrop(heroBackdrop) else Modifier),
+                            .fillMaxWidth()
+                            .aspectRatio(1671f / 941f)
+                            .background(ObsidianBg),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.img_gate_hero_1797849646446),
+                            painter = painterResource(id = R.drawable.img_gate_hero_pr),
                             contentDescription = stringResource(R.string.hero_banner_desc),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        Box(
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(
-                                            ObsidianBg.copy(alpha = 0.92f),
-                                            ObsidianBg.copy(alpha = 0.60f),
-                                            ChristmasRed.copy(alpha = 0.20f),
-                                        )
-                                    )
-                                ),
+                                .testTag("gate_hero_image"),
                         )
                     }
 
-                    // Animated Christmas Character (Chroma-keyed green screen removed, smooth loop)
-                    Box(
+                    FlowRow(
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 4.dp)
-                            .width(136.dp)
-                            .height(180.dp),
+                            .fillMaxWidth()
+                            .background(ObsidianSurface.copy(alpha = 0.94f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        // Ambient holiday glow behind character
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            ChristmasGold.copy(alpha = 0.28f),
-                                            ChristmasRed.copy(alpha = 0.15f),
-                                            Color.Transparent,
-                                        ),
-                                    )
-                                )
-                        )
-                        AnimatedWebpView(
-                            resId = R.drawable.anim_christmas_character,
-                            contentDescription = stringResource(R.string.gate_christmas_character_desc),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("hero_christmas_animation"),
-                        )
-                    }
-
-                    // Festive holiday tag at top-start of hero banner
-                    Surface(
-                        color = ChristmasGoldContainer.copy(alpha = 0.90f),
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, ChristmasGold.copy(alpha = 0.60f)),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(12.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Surface(
+                            color = RoyaleGoldContainer.copy(alpha = 0.92f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.58f)),
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.AcUnit,
-                                contentDescription = null,
-                                tint = ChristmasGold,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = stringResource(R.string.gate_christmas_greeting),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ChristmasGold,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Bolt,
+                                    contentDescription = null,
+                                    tint = RoyaleGoldBright,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.gate_motion_edition),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = RoyaleGoldBright,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
                         DomainChip(
-                            backdrop = heroBackdrop,
+                            backdrop = screenBackdrop,
                             label = "pr.social",
                             accent = PrSocialBlue,
                             connected = uiState.isPrSocialConnected,
                         )
-                        Spacer(Modifier.width(8.dp))
                         DomainChip(
-                            backdrop = heroBackdrop,
+                            backdrop = screenBackdrop,
                             label = "instagram.com",
                             accent = InstagramMagenta,
                             connected = uiState.isInstagramConnected,
@@ -413,52 +285,60 @@ fun ConnectionGateScreen(
 
                 Spacer(Modifier.height(18.dp))
 
-                Text(
-                    text = stringResource(R.string.gate_title),
-                    style = MaterialTheme.typography.displaySmall,
-                    color = TextPrimary,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.gate_subtitle),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = TextSecondary,
-                )
+                Column(
+                    modifier = Modifier.staggeredEntrance(index = 2, animateMotion = animateMotion),
+                ) {
+                    Text(
+                        text = stringResource(R.string.gate_title),
+                        style = MaterialTheme.typography.displaySmall,
+                        color = TextPrimary,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.gate_subtitle),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = TextSecondary,
+                    )
+                }
 
                 Spacer(Modifier.height(16.dp))
 
                 // Progress indicator row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier.staggeredEntrance(index = 3, animateMotion = animateMotion),
                 ) {
-                    Text(
-                        text = stringResource(R.string.gate_progress_label, uiState.connectedCount),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (uiState.canUnlockBrowser) EmeraldText else TextSecondary,
-                    )
-                    Text(
-                        text = when {
-                            isRunnerRunning -> "ACTIF EN ARRIÈRE-PLAN"
-                            uiState.canUnlockBrowser -> "PRÊT"
-                            else -> "VERROUILLÉ"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (uiState.canUnlockBrowser) EmeraldPrimary else ChristmasGold.copy(alpha = 0.85f),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gate_progress_label, uiState.connectedCount),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (uiState.canUnlockBrowser) EmeraldText else TextSecondary,
+                        )
+                        Text(
+                            text = when {
+                                isRunnerRunning -> "ACTIF EN ARRIÈRE-PLAN"
+                                uiState.canUnlockBrowser -> "PRÊT"
+                                else -> "VERROUILLÉ"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (uiState.canUnlockBrowser) EmeraldPrimary else RoyaleGold,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { progressFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape),
+                        color = if (uiState.canUnlockBrowser) EmeraldPrimary else RoyaleGold,
+                        trackColor = ObsidianSurfaceElevated,
+                        strokeCap = StrokeCap.Round,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { progressFraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(CircleShape),
-                    color = if (uiState.canUnlockBrowser) EmeraldPrimary else ChristmasRed,
-                    trackColor = ObsidianSurfaceElevated,
-                    strokeCap = StrokeCap.Round,
-                )
 
                 Spacer(Modifier.height(16.dp))
 
@@ -482,6 +362,7 @@ fun ConnectionGateScreen(
                         )
                     },
                     testTag = "connect_pr_social_button",
+                    modifier = Modifier.staggeredEntrance(index = 4, animateMotion = animateMotion),
                     onClick = { onConnectClick(SiteTarget.PR_SOCIAL) },
                 )
 
@@ -507,6 +388,7 @@ fun ConnectionGateScreen(
                         )
                     },
                     testTag = "connect_instagram_button",
+                    modifier = Modifier.staggeredEntrance(index = 5, animateMotion = animateMotion),
                     onClick = { onConnectClick(SiteTarget.INSTAGRAM) },
                 )
 
@@ -514,34 +396,39 @@ fun ConnectionGateScreen(
 
                 // Security Note (blur only on Android 12+ and not normal mode)
                 Box(
-                    modifier = if (screenBackdrop != null) {
-                        Modifier
-                            .fillMaxWidth()
-                            .drawBackdrop(
-                                backdrop = screenBackdrop,
-                                shape = { RoundedCornerShape(14.dp) },
-                                effects = {
-                                    vibrancy()
-                                    blur(16f.dp.toPx())
-                                    lens(
-                                        refractionHeight = 8f.dp.toPx(),
-                                        refractionAmount = 16f.dp.toPx(),
-                                        depthEffect = true,
-                                        chromaticAberration = false,
+                    modifier = Modifier
+                        .staggeredEntrance(index = 6, animateMotion = animateMotion)
+                        .then(
+                            if (screenBackdrop != null) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .drawBackdrop(
+                                        backdrop = screenBackdrop,
+                                        shape = { RoundedCornerShape(14.dp) },
+                                        effects = {
+                                            vibrancy()
+                                            blur(16f.dp.toPx())
+                                            lens(
+                                                refractionHeight = 8f.dp.toPx(),
+                                                refractionAmount = 16f.dp.toPx(),
+                                                depthEffect = true,
+                                                chromaticAberration = false,
+                                            )
+                                        },
+                                        highlight = { Highlight(style = HighlightStyle.Default(angle = 45f, falloff = 2f)) },
+                                        onDrawSurface = {
+                                            drawRect(ObsidianSurface.copy(alpha = 0.62f))
+                                        },
                                     )
-                                },
-                                highlight = { Highlight(style = HighlightStyle.Default(angle = 45f, falloff = 2f)) },
-                                onDrawSurface = {
-                                    drawRect(ObsidianSurface.copy(alpha = 0.62f))
-                                },
-                            )
-                    } else {
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(ObsidianSurface)
-                            .border(1.dp, EmeraldPrimary.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
-                    }.padding(horizontal = 14.dp, vertical = 11.dp),
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(ObsidianSurface)
+                                    .border(1.dp, EmeraldPrimary.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                            },
+                        )
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -624,11 +511,19 @@ fun ConnectionGateScreen(
                         .height(56.dp)
                         .clip(shape)
                         .background(
-                            if (uiState.canUnlockBrowser) EmeraldPrimary else ObsidianSurfaceElevated
+                            if (uiState.canUnlockBrowser) {
+                                Brush.horizontalGradient(
+                                    listOf(EmeraldPrimary, EmeraldText, EmeraldPrimary),
+                                )
+                            } else {
+                                Brush.horizontalGradient(
+                                    listOf(ObsidianSurfaceElevated, ObsidianSurfaceElevated),
+                                )
+                            },
                         )
                         .border(
                             width = 1.2.dp,
-                            color = if (uiState.canUnlockBrowser) ChristmasGold.copy(alpha = 0.65f) else ObsidianBorder,
+                            color = if (uiState.canUnlockBrowser) RoyaleGold.copy(alpha = 0.65f) else ObsidianBorder,
                             shape = shape,
                         )
                 }
@@ -666,6 +561,10 @@ fun ConnectionGateScreen(
                         }
                         .testTag("open_browser_button"),
                 ) {
+                    PrSryCtaShimmerOverlay(
+                        enabled = uiState.canUnlockBrowser,
+                        animateMotion = animateMotion,
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
@@ -709,58 +608,6 @@ fun ConnectionGateScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun FestiveSnowfallOverlay(modifier: Modifier = Modifier) {
-    var startSnow by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(250)
-        startSnow = true
-    }
-    if (!startSnow) return
-
-    val flakes = remember {
-        listOf(
-            SnowFlakeSpec(0.08f, 0.12f, 2.2f, 0.85f, 0.50f, 0.2f),
-            SnowFlakeSpec(0.19f, 0.54f, 1.8f, 1.10f, 0.38f, 1.1f),
-            SnowFlakeSpec(0.31f, 0.28f, 2.6f, 0.72f, 0.55f, 2.4f),
-            SnowFlakeSpec(0.44f, 0.76f, 1.7f, 0.95f, 0.40f, 0.7f),
-            SnowFlakeSpec(0.56f, 0.18f, 2.4f, 0.80f, 0.52f, 3.1f),
-            SnowFlakeSpec(0.68f, 0.62f, 2.0f, 1.05f, 0.44f, 1.9f),
-            SnowFlakeSpec(0.79f, 0.38f, 2.5f, 0.78f, 0.50f, 4.0f),
-            SnowFlakeSpec(0.91f, 0.84f, 1.9f, 0.92f, 0.42f, 2.8f),
-            SnowFlakeSpec(0.14f, 0.89f, 2.1f, 0.88f, 0.45f, 5.0f),
-            SnowFlakeSpec(0.62f, 0.94f, 1.6f, 1.15f, 0.36f, 3.6f),
-        )
-    }
-    val infinite = rememberInfiniteTransition(label = "christmas_snow")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "snow_phase",
-    )
-
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-        flakes.forEach { flake ->
-            val yFrac = (flake.yOffset + phase * flake.speedFactor) % 1f
-            val drift = sin((phase * 6.283f + flake.driftPhase).toDouble()).toFloat() * 14.dp.toPx()
-            val x = (flake.xFraction * w + drift).coerceIn(0f, w)
-            val y = yFrac * h
-            drawCircle(
-                color = SnowWhite.copy(alpha = flake.alpha),
-                radius = flake.radiusDp.dp.toPx(),
-                center = Offset(x, y),
-            )
         }
     }
 }
@@ -829,61 +676,64 @@ private fun AccountGateCard(
     isConnected: Boolean,
     icon: @Composable () -> Unit,
     testTag: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val pressProgress = remember { Animatable(0f) }
     val cardShape = RoundedCornerShape(18.dp)
-    val borderAccent = if (isConnected) EmeraldPrimary else ChristmasGold.copy(alpha = 0.42f)
+    val borderAccent = if (isConnected) EmeraldPrimary else RoyaleGold.copy(alpha = 0.38f)
 
-    val containerModifier = if (backdrop != null) {
-        Modifier
-            .fillMaxWidth()
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { cardShape },
-                effects = {
-                    vibrancy()
-                    blur(20f.dp.toPx())
-                    lens(
-                        refractionHeight = 10f.dp.toPx(),
-                        refractionAmount = 20f.dp.toPx(),
-                        depthEffect = true,
-                        chromaticAberration = true,
-                    )
-                },
-                highlight = {
-                    Highlight(
-                        style = HighlightStyle.Default(angle = 45f, falloff = 2f)
-                    )
-                },
-                shadow = { Shadow.Default },
-                layerBlock = {
-                    val p = pressProgress.value
-                    val s = lerp(1f, 1.022f, p)
-                    scaleX = s
-                    scaleY = s
-                },
-                onDrawSurface = {
-                    drawRect(ObsidianSurface.copy(alpha = if (isConnected) 0.65f else 0.56f))
-                    drawRect(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.14f),
-                                Color.Transparent,
-                                borderAccent.copy(alpha = 0.08f),
+    val containerModifier = modifier.then(
+        if (backdrop != null) {
+            Modifier
+                .fillMaxWidth()
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { cardShape },
+                    effects = {
+                        vibrancy()
+                        blur(20f.dp.toPx())
+                        lens(
+                            refractionHeight = 10f.dp.toPx(),
+                            refractionAmount = 20f.dp.toPx(),
+                            depthEffect = true,
+                            chromaticAberration = true,
+                        )
+                    },
+                    highlight = {
+                        Highlight(
+                            style = HighlightStyle.Default(angle = 45f, falloff = 2f)
+                        )
+                    },
+                    shadow = { Shadow.Default },
+                    layerBlock = {
+                        val p = pressProgress.value
+                        val s = lerp(1f, 1.022f, p)
+                        scaleX = s
+                        scaleY = s
+                    },
+                    onDrawSurface = {
+                        drawRect(ObsidianSurface.copy(alpha = if (isConnected) 0.65f else 0.56f))
+                        drawRect(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.14f),
+                                    Color.Transparent,
+                                    borderAccent.copy(alpha = 0.08f),
+                                )
                             )
                         )
-                    )
-                },
-            )
-    } else {
-        Modifier
-            .fillMaxWidth()
-            .clip(cardShape)
-            .background(ObsidianSurface)
-            .border(1.1.dp, borderAccent, cardShape)
-    }
+                    },
+                )
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(ObsidianSurface)
+                .border(1.1.dp, borderAccent, cardShape)
+        },
+    )
 
     Box(
         modifier = containerModifier.then(
@@ -937,13 +787,15 @@ private fun AccountGateCard(
                     Text(
                         text = stepNumber,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isConnected) EmeraldPrimary else ChristmasGold,
+                        color = if (isConnected) EmeraldPrimary else RoyaleGold,
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Spacer(Modifier.height(2.dp))
@@ -951,6 +803,8 @@ private fun AccountGateCard(
                     text = domain,
                     style = MaterialTheme.typography.labelMedium,
                     color = if (isConnected) EmeraldText else accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1580,83 +1434,5 @@ fun AccountLoginModal(
     }
 }
 
-/**
- * Renders an animated WebP resource using Android's hardware-accelerated AnimatedImageDrawable
- * on API 28+ (including Android 11), automatically starting playback in an infinite loop and pausing on dispose.
- */
-@Composable
-fun AnimatedWebpView(
-    @DrawableRes resId: Int,
-    contentDescription: String?,
-    modifier: Modifier = Modifier,
-    scaleType: ImageView.ScaleType = ImageView.ScaleType.FIT_CENTER,
-) {
-    val context = LocalContext.current
-    var currentDrawable by remember(resId) { mutableStateOf<Drawable?>(null) }
 
-    LaunchedEffect(resId) {
-        val decoded = withContext(Dispatchers.IO) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                try {
-                    val source = ImageDecoder.createSource(context.resources, resId)
-                    ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
-                        val w = info.size.width
-                        val h = info.size.height
-                        if (w > 320 || h > 444) {
-                            val ratio = minOf(320f / w.coerceAtLeast(1), 444f / h.coerceAtLeast(1))
-                            decoder.setTargetSize(
-                                (w * ratio).toInt().coerceAtLeast(1),
-                                (h * ratio).toInt().coerceAtLeast(1),
-                            )
-                        }
-                    }
-                } catch (_: Throwable) {
-                    null
-                }
-            } else {
-                null
-            } ?: ContextCompat.getDrawable(context, resId)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && decoded is AnimatedImageDrawable) {
-            decoded.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
-            decoded.start()
-        }
-        currentDrawable = decoded
-    }
-
-    DisposableEffect(currentDrawable) {
-        val d = currentDrawable
-        onDispose {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                (d as? AnimatedImageDrawable)?.stop()
-            }
-        }
-    }
-
-    val fadeAlpha by animateFloatAsState(
-        targetValue = if (currentDrawable != null) 1f else 0f,
-        animationSpec = tween(durationMillis = 220),
-        label = "webp_fade_in",
-    )
-
-    AndroidView(
-        factory = { ctx ->
-            ImageView(ctx).apply {
-                setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
-                this.scaleType = scaleType
-                if (contentDescription != null) {
-                    this.contentDescription = contentDescription
-                }
-                currentDrawable?.let { setImageDrawable(it) }
-            }
-        },
-        update = { imageView ->
-            val d = currentDrawable
-            if (d != null && imageView.drawable !== d) {
-                imageView.setImageDrawable(d)
-            }
-        },
-        modifier = modifier.alpha(fadeAlpha),
-    )
-}
 

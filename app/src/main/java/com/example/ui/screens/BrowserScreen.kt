@@ -639,9 +639,7 @@ fun BrowserWorkspace(
 
             key(prGeneration) {
                 AndroidView(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .zIndex(if (prIsActive) 1f else 0f),
+                    modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         RestrictedWebViewFactory.create(
                             context = ctx,
@@ -682,9 +680,7 @@ fun BrowserWorkspace(
 
             key(igGeneration) {
                 AndroidView(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .zIndex(if (igIsActive) 1f else 0f),
+                    modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         RestrictedWebViewFactory.create(
                             context = ctx,
@@ -716,7 +712,7 @@ fun BrowserWorkspace(
                             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                         }
                         if (igIsActive) {
-                            if (view.url.isNullOrBlank()) {
+                            if (!autoRunnerState.isRunning && view.url.isNullOrBlank()) {
                                 view.loadUrl(igPendingUrl)
                             }
                             if (!wasActive) {
@@ -793,6 +789,7 @@ fun BrowserWorkspace(
                                     text = stringResource(R.string.browser_compat_mode_action),
                                     style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             OutlinedButton(
@@ -810,7 +807,7 @@ fun BrowserWorkspace(
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, ObsidianBorder),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                 modifier = Modifier.weight(1f).height(48.dp).testTag("recovery_reload_button"),
                             ) {
                                 Text(
@@ -822,6 +819,7 @@ fun BrowserWorkspace(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextPrimary,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             OutlinedButton(
@@ -855,6 +853,7 @@ fun BrowserWorkspace(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextPrimary,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -1079,13 +1078,17 @@ fun BrowserWorkspace(
                                             text = mode.label,
                                             style = MaterialTheme.typography.labelSmall,
                                             maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = EmeraldContainer,
                                         selectedLabelColor = EmeraldText,
                                     ),
-                                    modifier = Modifier.height(40.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp),
                                 )
                             }
                         }

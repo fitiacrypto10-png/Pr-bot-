@@ -310,11 +310,19 @@ class AutoTaskEngine(
         }
     }
 
+    private enum class IgExecutionOutcome {
+        SUCCESS,
+        RATE_LIMITED,
+        NEEDS_LOGIN,
+        SKIPPED,
+    }
+
     private suspend fun runLoop(acc: WebViewAccessor) {
         val initialMode = _state.value.mode
         var skipContinue = false
         tasksSinceMyTasksSync = 0
         var emptyReloadCount = 0
+        var lastSelectedKey: String? = null
 
         _state.update {
             it.copy(
@@ -407,7 +415,8 @@ class AutoTaskEngine(
                     prView,
                     "window.__pbAllowFollow = ${if (allowFollow) 1 else 0}; " +
                         "window.__pbAllowLike = ${if (allowLike) 1 else 0}; " +
-                        "window.__pbSkipContinue = ${if (skipContinue) 1 else 0};"
+                        "window.__pbSkipContinue = ${if (skipContinue) 1 else 0}; " +
+                        "window.__pbVerifyMode = 'click';"
                 )
 
                 // STEP 1: Fast scan & priority selection on PR.SOCIAL
@@ -423,6 +432,9 @@ class AutoTaskEngine(
                 val selectRes = evalScriptJson(prView, "auto_select.js")
                 val selectCode = selectRes?.optString("r", "none") ?: "none"
 
+                var pendingDirectVerify = false
+                var taskKind = if (allowLike && !allowFollow) "like" else "follow"
+
                 when (selectCode) {
                     "login" -> {
                         delay(2500)
@@ -433,6 +445,21 @@ class AutoTaskEngine(
                             delay(5000)
                         }
                         continue
+                    }
+                    "inprogress_alert" -> {
+                        clearLastSelectedKey(prView, lastSelectedKey)
+                        lastSelectedKey = null
+                        _state.update { it.copy(lastDetail = "Alerte tâche en cours fermée — reprise...") }
+                        log("INFO", "auto_select", "PR.SOCIAL", "Alerte 'Tâche en cours' fermée — recherche du bouton Continuer.")
+                        delay(800)
+                        continue
+                    }
+                    "pending_verify" -> {
+                        emptyReloadCount = 0
+                        taskKind = selectRes?.optString("k", taskKind) ?: taskKind
+                        _state.update { it.copy(currentTaskKind = taskKind) }
+                        pendingDirectVerify = true
+                        log("INFO", "auto_select", "PR.SOCIAL", "Fiche déjà prête pour vérification ($taskKind) — contrôle avant nouvelle tâche.")
                     }
                     "closed" -> {
                         delay(450)
@@ -472,270 +499,152 @@ class AutoTaskEngine(
                         val key = selectRes?.optString("key", "") ?: ""
                         if (key.isNotEmpty()) {
                             triedTaskKeys.add(key)
+                            lastSelectedKey = key
+                        } else {
+                            lastSelectedKey = null
                         }
-                        val kind = selectRes?.optString("k", if (allowLike && !allowFollow) "like" else "follow") ?: "follow"
+                        taskKind = selectRes?.optString("k", taskKind) ?: taskKind
                         val isNew = selectRes?.optBoolean("isNew", false) == true
-                        _state.update { it.copy(currentTaskKind = kind) }
+                        _state.update { it.copy(currentTaskKind = taskKind) }
                         val tag = if (isNew) "nouvelle priorité" else selectCode
-                        log("LOG", "auto_select", "PR.SOCIAL", "Tâche sélectionnée ($tag · $kind)")
+                        log("LOG", "auto_select", "PR.SOCIAL", "Tâche sélectionnée ($tag · $taskKind)")
                         delay(900)
                     }
                 }
 
-                // STEP 2: Analyze opened task panel
-                updatePhase(RunnerPhase.OPENING_PANEL, "Lecture de la fiche PR.SOCIAL...")
-                var panelRes = evalScriptJson(prView, "auto_panel.js")
-                var panelCode = panelRes?.optString("r", "next") ?: "next"
-
-                if (panelCode == "waiting") {
-                    delay(1500)
-                    panelRes = evalScriptJson(prView, "auto_panel.js")
-                    panelCode = panelRes?.optString("r", "next") ?: "next"
-                }
-
-                when (panelCode) {
-                    "inprogress_alert" -> {
-                        _state.update { it.copy(lastDetail = "Tâche en cours détectée — reprise...") }
-                        log("INFO", "auto_panel", "PR.SOCIAL", "Alerte 'Tâche en cours' détectée — fermeture et reprise.")
-                        delay(1400)
-                        continue
-                    }
-                    "skipped" -> {
-                        skipContinue = true
-                        _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Tâche ignorée") }
-                        log("INFO", "auto_panel", "PR.SOCIAL", "Tâche non compatible ignorée/annulée.")
-                        delay(1200)
-                        skipContinue = false
-                        continue
-                    }
-                    "next" -> {
-                        delay(1000)
-                        continue
-                    }
-                    "start" -> {
-                        updatePhase(RunnerPhase.STARTING_TASK, "Clic sur Commencer...")
-                        evalScriptJson(prView, "auto_start.js")
-                        delay(1800)
-                    }
-                    "inprogress" -> {
-                        // Already started: jump straight to finding the link
-                    }
-                }
-
-                val taskKind = panelRes?.optString("k", _state.value.currentTaskKind) ?: _state.value.currentTaskKind
-                _state.update { it.copy(currentTaskKind = taskKind) }
-
-                // STEP 3: Extract Instagram URL from panel
-                updatePhase(RunnerPhase.FINDING_LINK, "Extraction du lien Instagram...")
                 var igUrl: String? = null
-                for (attempt in 1..6) {
-                    val linkRes = evalScriptJson(prView, "auto_link.js")
-                    val linkCode = linkRes?.optString("r", "none") ?: "none"
-                    when (linkCode) {
-                        "link" -> {
-                            igUrl = linkRes?.optString("u", "")?.takeIf { it.isNotBlank() }
-                            break
+
+                if (!pendingDirectVerify) {
+                    // STEP 2: Analyze opened task panel
+                    updatePhase(RunnerPhase.OPENING_PANEL, "Lecture de la fiche PR.SOCIAL...")
+                    var panelRes = evalScriptJson(prView, "auto_panel.js")
+                    var panelCode = panelRes?.optString("r", "next") ?: "next"
+
+                    if (panelCode == "waiting") {
+                        delay(1500)
+                        panelRes = evalScriptJson(prView, "auto_panel.js")
+                        panelCode = panelRes?.optString("r", "next") ?: "next"
+                    }
+
+                    when (panelCode) {
+                        "inprogress_alert" -> {
+                            clearLastSelectedKey(prView, lastSelectedKey)
+                            lastSelectedKey = null
+                            evalRaw(prView, "window.__pbScroll = 0;")
+                            _state.update { it.copy(lastDetail = "Tâche en cours détectée — reprise...") }
+                            log("INFO", "auto_panel", "PR.SOCIAL", "Alerte 'Tâche en cours' détectée — fermeture (X) et reprise en haut.")
+                            delay(1200)
+                            continue
                         }
                         "skipped" -> {
-                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1) }
-                            log("INFO", "auto_link", "PR.SOCIAL", "Tâche ignorée lors de la recherche du lien.")
-                            break
-                        }
-                        "waiting", "none" -> delay(1600)
-                    }
-                }
-
-                if (igUrl == null) {
-                    _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Lien IG introuvable") }
-                    log("WARN", "auto_link", "PR.SOCIAL", "Aucun lien Instagram trouvé sur la fiche.")
-                    delay(1400)
-                    continue
-                }
-
-                // Strictly validate extracted URL against our DomainWhitelist!
-                val verdict = DomainWhitelist.validateUrl(igUrl)
-                if (!verdict.isAllowed || verdict.matchedSite != SiteTarget.INSTAGRAM) {
-                    onBlockedExternal(SiteTarget.PR_SOCIAL, verdict.host, "Lien extrait hors instagram.com")
-                    _state.update { it.copy(skippedInSession = it.skippedInSession + 1) }
-                    delay(1200)
-                    continue
-                }
-
-                // STEP 4: Load URL in Instagram WebView
-                updatePhase(RunnerPhase.LOADING_INSTAGRAM, "Chargement : ${igUrl.removePrefix("https://www.")}")
-                _state.update { it.copy(currentTargetUrl = igUrl) }
-                val tokenBeforeLoad = igPageLoadToken
-                acc.switchVisibleSite(SiteTarget.INSTAGRAM)
-                acc.loadUrl(SiteTarget.INSTAGRAM, igUrl)
-
-                // Wait up to 12 seconds for onPageFinished
-                var waited = 0
-                while (igPageLoadToken == tokenBeforeLoad && waited < 12_000) {
-                    delay(400)
-                    waited += 400
-                }
-                // Extra settle time for React SPA hydration
-                delay(2800)
-
-                // STEP 5: Execute Follow or Like action on Instagram
-                updatePhase(
-                    RunnerPhase.EXECUTING_IG_ACTION,
-                    if (taskKind == "like") "Exécution J'aime sur Instagram..." else "Exécution Abonnement sur Instagram...",
-                )
-                val actionScript = if (taskKind == "like") "ig_like.js" else "auto_ig_follow.js"
-                val stateScript = if (taskKind == "like") "ig_like_state.js" else "auto_ig_state.js"
-                val expectedConfirmed = if (taskKind == "like") "liked" else "following"
-
-                var actionRes = evalScriptJson(igView, actionScript)
-                var actionCode = actionRes?.optString("r", "notfound") ?: "notfound"
-                var rateLimited = actionRes?.optBoolean("rate", false) == true
-
-                var retryFind = 0
-                while (!rateLimited && (actionCode == "notfound" || actionCode == "dismissed" || actionCode == "error") && retryFind < 2) {
-                    retryFind++
-                    if (actionCode == "notfound") {
-                        evalRaw(igView, "window.scrollBy(0, 260);")
-                    }
-                    delay(1200)
-                    actionRes = evalScriptJson(igView, actionScript)
-                    actionCode = actionRes?.optString("r", "notfound") ?: "notfound"
-                    rateLimited = actionRes?.optBoolean("rate", false) == true
-                }
-
-                if (rateLimited) {
-                    log("ERROR", actionScript, "Instagram", "Limite Instagram détectée — pause sécurité 5 min.")
-                    waitSafetyCooldown(RATE_LIMIT_COOLDOWN_SECONDS, "Limite IG · pause")
-                    continue
-                }
-
-                when (actionCode) {
-                    "login" -> {
-                        delay(2500)
-                        val confirmLogin = evalScriptJson(igView, actionScript)
-                        if (confirmLogin?.optString("r") == "login") {
-                            updatePhase(RunnerPhase.NEEDS_LOGIN, "Session Instagram expirée — en attente")
-                            log("WARN", actionScript, "Instagram", "Session Instagram expirée — en attente de reconnexion.")
-                            delay(5000)
-                        }
-                        continue
-                    }
-                    "unavailable" -> {
-                        log("WARN", actionScript, "Instagram", "Publication Instagram indisponible — annulation de la tâche.")
-                        _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
-                        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                        delay(800)
-                        cancelCurrentPrTask(prView)
-                        delay(1000)
-                        continue
-                    }
-                    "clicked", "located" -> {
-                        if (actionCode == "located" && actionRes != null) {
-                            performNativeTap(
-                                webView = igView,
-                                cx = actionRes.optDouble("cx", 0.0),
-                                cy = actionRes.optDouble("cy", 0.0),
-                                vw = actionRes.optDouble("vw", 0.0),
-                                vh = actionRes.optDouble("vh", 0.0),
-                            )
-                        }
-                        log("LOG", actionScript, "Instagram", "Action effectuée ($taskKind), confirmation...")
-                        updatePhase(RunnerPhase.CONFIRMING_IG_ACTION, "Vérification de l'état sur Instagram...")
-                        delay(1800)
-                        var confirmRes = evalScriptJson(igView, stateScript)
-                        if (confirmRes?.optBoolean("rate", false) == true) {
-                            log("ERROR", stateScript, "Instagram", "Limite détectée après clic — pause sécurité 5 min.")
-                            waitSafetyCooldown(RATE_LIMIT_COOLDOWN_SECONDS, "Limite IG · pause")
+                            skipContinue = true
+                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Tâche ignorée") }
+                            log("INFO", "auto_panel", "PR.SOCIAL", "Tâche non compatible/expirée ignorée.")
+                            delay(1200)
+                            skipContinue = false
                             continue
                         }
-                        var confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
+                        "next" -> {
+                            delay(1000)
+                            continue
+                        }
+                        "start" -> {
+                            updatePhase(RunnerPhase.STARTING_TASK, "Clic sur Commencer...")
+                            evalScriptJson(prView, "auto_start.js")
+                            delay(1800)
+                        }
+                        "inprogress" -> {
+                            // Already started: check link or direct verification
+                        }
+                    }
 
-                        // If Like still shows "not" or "unknown", perform a native Android touch tap directly on the heart button
-                        if (taskKind == "like" && confirmedState != expectedConfirmed) {
-                            evalRaw(igView, "window.__pbLocateOnly = 1;")
-                            val locRes = evalScriptJson(igView, "ig_like.js")
-                            evalRaw(igView, "window.__pbLocateOnly = 0;")
-                            val locCode = locRes?.optString("r", "") ?: ""
-                            if (locCode == "already") {
-                                confirmedState = "liked"
-                            } else if (locCode == "located" && locRes != null) {
-                                val tapped = performNativeTap(
-                                    webView = igView,
-                                    cx = locRes.optDouble("cx", 0.0),
-                                    cy = locRes.optDouble("cy", 0.0),
-                                    vw = locRes.optDouble("vw", 0.0),
-                                    vh = locRes.optDouble("vh", 0.0),
-                                )
-                                if (tapped) {
-                                    log("INFO", "ig_like.js", "Instagram", "Tapotage natif envoyé sur le bouton J'aime...")
-                                    delay(1800)
-                                    confirmRes = evalScriptJson(igView, stateScript)
-                                    if (confirmRes?.optBoolean("rate", false) == true) {
-                                        log("ERROR", stateScript, "Instagram", "Limite détectée — pause sécurité 5 min.")
-                                        waitSafetyCooldown(RATE_LIMIT_COOLDOWN_SECONDS, "Limite IG · pause")
-                                        continue
-                                    }
-                                    confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
-                                }
+                    taskKind = panelRes?.optString("k", taskKind) ?: taskKind
+                    _state.update { it.copy(currentTaskKind = taskKind) }
+
+                    // STEP 3: Extract Instagram URL from panel
+                    updatePhase(RunnerPhase.FINDING_LINK, "Extraction du lien Instagram...")
+                    for (attempt in 1..6) {
+                        val linkRes = evalScriptJson(prView, "auto_link.js")
+                        val linkCode = linkRes?.optString("r", "none") ?: "none"
+                        when (linkCode) {
+                            "link" -> {
+                                igUrl = linkRes?.optString("u", "")?.takeIf { it.isNotBlank() }
+                                break
                             }
+                            "skipped" -> {
+                                _state.update { it.copy(skippedInSession = it.skippedInSession + 1) }
+                                log("INFO", "auto_link", "PR.SOCIAL", "Tâche ignorée lors de la recherche du lien.")
+                                igUrl = ""
+                                break
+                            }
+                            "waiting", "none" -> delay(1400)
                         }
+                    }
 
-                        log("INFO", stateScript, "Instagram", "État confirmé : $confirmedState")
-                        if (taskKind == "like" && confirmedState != expectedConfirmed) {
-                            log("WARN", stateScript, "Instagram", "J'aime non confirmé ($confirmedState) — tâche annulée pour éviter un rejet.")
-                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
-                            acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                            delay(800)
-                            cancelCurrentPrTask(prView)
-                            delay(1000)
-                            continue
-                        }
-                        if (taskKind != "like" && confirmedState == "follow") {
-                            log("WARN", stateScript, "Instagram", "Abonnement non confirmé — tâche annulée pour éviter un rejet.")
-                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
-                            acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                            delay(800)
-                            cancelCurrentPrTask(prView)
-                            delay(1000)
-                            continue
-                        }
-                    }
-                    "already" -> {
-                        log("INFO", actionScript, "Instagram", "Action déjà effectuée ($taskKind).")
-                    }
-                    else -> {
-                        log("WARN", actionScript, "Instagram", "Bouton introuvable ($actionCode) — tâche annulée sur PR.SOCIAL.")
-                        _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
-                        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                        delay(800)
-                        cancelCurrentPrTask(prView)
+                    if (igUrl == "") {
                         delay(1000)
                         continue
                     }
-                }
 
-                // STEP 6: Return to PR.SOCIAL and click Vérifier
-                updatePhase(RunnerPhase.VERIFYING_PR, "Validation de la tâche sur PR.SOCIAL...")
-                acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                delay(1000)
-
-                var verified = false
-                for (attempt in 1..3) {
-                    val verifyRes = evalScriptJson(prView, "auto_verify.js")
-                    val vCode = verifyRes?.optString("r", "none") ?: "none"
-                    when (vCode) {
-                        "verified" -> {
-                            verified = true
-                            break
+                    if (igUrl == null) {
+                        // Before skipping, verify whether a "Vérifier" button is already waiting on the panel!
+                        evalRaw(prView, "window.__pbVerifyMode = 'check_only';")
+                        val directCheck = evalScriptJson(prView, "auto_verify.js")
+                        evalRaw(prView, "window.__pbVerifyMode = 'click';")
+                        if (directCheck?.optBoolean("hasCheck", false) == true) {
+                            log("INFO", "auto_link", "PR.SOCIAL", "Bouton Vérifier déjà visible — vérification de la tâche en attente.")
+                            pendingDirectVerify = true
+                        } else {
+                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Lien IG introuvable") }
+                            log("WARN", "auto_link", "PR.SOCIAL", "Aucun lien Instagram trouvé sur la fiche.")
+                            delay(1400)
+                            continue
                         }
-                        "resumed" -> delay(1400)
-                        else -> delay(1000)
+                    }
+
+                    val targetIgUrl = igUrl
+                    if (!pendingDirectVerify && targetIgUrl != null) {
+                        // Strictly validate extracted URL against our DomainWhitelist!
+                        val verdict = DomainWhitelist.validateUrl(targetIgUrl)
+                        if (!verdict.isAllowed || verdict.matchedSite != SiteTarget.INSTAGRAM) {
+                            onBlockedExternal(SiteTarget.PR_SOCIAL, verdict.host, "Lien extrait hors instagram.com")
+                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1) }
+                            delay(1200)
+                            continue
+                        }
+
+                        // STEP 4 & 5: Load Instagram URL, execute action, and confirm state
+                        val outcome = performInstagramTaskAction(
+                            acc = acc,
+                            prView = prView,
+                            igView = igView,
+                            igUrl = targetIgUrl,
+                            taskKind = taskKind,
+                            forceReload = true,
+                        )
+                        when (outcome) {
+                            IgExecutionOutcome.SUCCESS -> { /* Proceed to PR.SOCIAL verification */ }
+                            IgExecutionOutcome.RATE_LIMITED,
+                            IgExecutionOutcome.NEEDS_LOGIN,
+                            IgExecutionOutcome.SKIPPED -> continue
+                        }
                     }
                 }
+
+                // STEP 6: Aligned PR.SOCIAL verification + double-check + obstacle diagnosis & recovery
+                val verified = verifyPrTaskWithObstacleRecovery(
+                    acc = acc,
+                    prView = prView,
+                    igView = igView,
+                    igUrl = igUrl?.takeIf { it.isNotBlank() },
+                    taskKind = taskKind,
+                )
 
                 evalRaw(prView, "window.__pbWaitInProgress = 0;")
 
                 if (verified) {
                     tasksSinceMyTasksSync++
+                    lastSelectedKey = null
                     if (_state.value.vibrationEnabled) {
                         try {
                             val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
@@ -756,7 +665,7 @@ class AutoTaskEngine(
                             currentTargetUrl = "",
                         )
                     }
-                    log("INFO", "auto_verify", "PR.SOCIAL", "Tâche validée ! Cycle #${_state.value.cycleNumber} : ${_state.value.completedInSession}/${_state.value.maxTasksPerSession}")
+                    log("INFO", "auto_verify", "PR.SOCIAL", "Tâche validée et confirmée ! Cycle #${_state.value.cycleNumber} : ${_state.value.completedInSession}/${_state.value.maxTasksPerSession}")
                     refreshPrStats()
                     if (tasksSinceMyTasksSync >= MY_TASKS_SYNC_INTERVAL) {
                         syncStatsFromMyTasks(acc, prView, setAsBaseline = false)
@@ -766,11 +675,11 @@ class AutoTaskEngine(
                     _state.update {
                         it.copy(
                             errorsInSession = it.errorsInSession + 1,
-                            lastDetail = "Bouton Vérifier introuvable",
+                            lastDetail = "Validation impossible après diagnostic",
                             currentTargetUrl = "",
                         )
                     }
-                    log("WARN", "auto_verify", "PR.SOCIAL", "Impossible de valider automatiquement cette fiche.")
+                    log("WARN", "auto_verify", "PR.SOCIAL", "La fiche n'a pas pu être validée malgré la levée d'obstacles.")
                 }
 
                 // Cooldown before next cycle
@@ -792,6 +701,325 @@ class AutoTaskEngine(
                 delay(4000)
             }
         }
+    }
+
+    private suspend fun clearLastSelectedKey(prView: WebView, key: String?) {
+        if (key.isNullOrEmpty()) return
+        triedTaskKeys.remove(key)
+        val escaped = key.replace("\\", "\\\\").replace("'", "\\'")
+        evalRaw(prView, "if (window.__pbTried) { delete window.__pbTried['$escaped']; }")
+    }
+
+    private suspend fun performInstagramTaskAction(
+        acc: WebViewAccessor,
+        prView: WebView,
+        igView: WebView,
+        igUrl: String,
+        taskKind: String,
+        forceReload: Boolean,
+    ): IgExecutionOutcome {
+        val currentUrl = lastLoadedIgUrl
+        val needLoad = forceReload || !currentUrl.contains(igUrl.removePrefix("https://www.").removePrefix("https://"), ignoreCase = true)
+
+        updatePhase(RunnerPhase.LOADING_INSTAGRAM, "Chargement : ${igUrl.removePrefix("https://www.")}")
+        _state.update { it.copy(currentTargetUrl = igUrl) }
+        acc.switchVisibleSite(SiteTarget.INSTAGRAM)
+
+        if (needLoad) {
+            val tokenBeforeLoad = igPageLoadToken
+            acc.loadUrl(SiteTarget.INSTAGRAM, igUrl)
+            var waited = 0
+            while (igPageLoadToken == tokenBeforeLoad && waited < 12_000) {
+                delay(400)
+                waited += 400
+            }
+            delay(2800)
+        } else {
+            delay(1000)
+        }
+
+        updatePhase(
+            RunnerPhase.EXECUTING_IG_ACTION,
+            if (taskKind == "like") "Exécution J'aime sur Instagram..." else "Exécution Abonnement sur Instagram...",
+        )
+        val actionScript = if (taskKind == "like") "ig_like.js" else "auto_ig_follow.js"
+        val stateScript = if (taskKind == "like") "ig_like_state.js" else "auto_ig_state.js"
+        val expectedConfirmed = if (taskKind == "like") "liked" else "following"
+
+        var actionRes = evalScriptJson(igView, actionScript)
+        var actionCode = actionRes?.optString("r", "notfound") ?: "notfound"
+        var rateLimited = actionRes?.optBoolean("rate", false) == true
+
+        var retryFind = 0
+        while (!rateLimited && (actionCode == "notfound" || actionCode == "dismissed" || actionCode == "error") && retryFind < 2) {
+            retryFind++
+            if (actionCode == "notfound") {
+                evalRaw(igView, "window.scrollBy(0, 260);")
+            }
+            delay(1200)
+            actionRes = evalScriptJson(igView, actionScript)
+            actionCode = actionRes?.optString("r", "notfound") ?: "notfound"
+            rateLimited = actionRes?.optBoolean("rate", false) == true
+        }
+
+        if (rateLimited) {
+            log("ERROR", actionScript, "Instagram", "Limite Instagram détectée — pause sécurité 5 min.")
+            waitSafetyCooldown(RATE_LIMIT_COOLDOWN_SECONDS, "Limite IG · pause")
+            return IgExecutionOutcome.RATE_LIMITED
+        }
+
+        when (actionCode) {
+            "login" -> {
+                delay(2500)
+                val confirmLogin = evalScriptJson(igView, actionScript)
+                if (confirmLogin?.optString("r") == "login") {
+                    updatePhase(RunnerPhase.NEEDS_LOGIN, "Session Instagram expirée — en attente")
+                    log("WARN", actionScript, "Instagram", "Session Instagram expirée — en attente de reconnexion.")
+                    delay(5000)
+                }
+                return IgExecutionOutcome.NEEDS_LOGIN
+            }
+            "unavailable" -> {
+                log("WARN", actionScript, "Instagram", "Publication Instagram indisponible — annulation de la tâche.")
+                _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
+                acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                delay(800)
+                cancelCurrentPrTask(prView)
+                delay(1000)
+                return IgExecutionOutcome.SKIPPED
+            }
+            "clicked", "located" -> {
+                if (actionCode == "located" && actionRes != null) {
+                    performNativeTap(
+                        webView = igView,
+                        cx = actionRes.optDouble("cx", 0.0),
+                        cy = actionRes.optDouble("cy", 0.0),
+                        vw = actionRes.optDouble("vw", 0.0),
+                        vh = actionRes.optDouble("vh", 0.0),
+                    )
+                }
+                log("LOG", actionScript, "Instagram", "Action effectuée ($taskKind), confirmation...")
+                updatePhase(RunnerPhase.CONFIRMING_IG_ACTION, "Vérification de l'état sur Instagram...")
+                delay(1800)
+                var confirmRes = evalScriptJson(igView, stateScript)
+                if (confirmRes?.optBoolean("rate", false) == true) {
+                    log("ERROR", stateScript, "Instagram", "Limite détectée après clic — pause sécurité 5 min.")
+                    waitSafetyCooldown(RATE_LIMIT_COOLDOWN_SECONDS, "Limite IG · pause")
+                    return IgExecutionOutcome.RATE_LIMITED
+                }
+                var confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
+
+                // If Like still shows "not" or "unknown", perform a native Android touch tap directly on the heart button
+                if (taskKind == "like" && confirmedState != expectedConfirmed) {
+                    evalRaw(igView, "window.__pbLocateOnly = 1;")
+                    val locRes = evalScriptJson(igView, "ig_like.js")
+                    evalRaw(igView, "window.__pbLocateOnly = 0;")
+                    val locCode = locRes?.optString("r", "") ?: ""
+                    if (locCode == "already") {
+                        confirmedState = "liked"
+                    } else if (locCode == "located" && locRes != null) {
+                        val tapped = performNativeTap(
+                            webView = igView,
+                            cx = locRes.optDouble("cx", 0.0),
+                            cy = locRes.optDouble("cy", 0.0),
+                            vw = locRes.optDouble("vw", 0.0),
+                            vh = locRes.optDouble("vh", 0.0),
+                        )
+                        if (tapped) {
+                            log("INFO", "ig_like.js", "Instagram", "Tapotage natif envoyé sur le bouton J'aime...")
+                            delay(1800)
+                            confirmRes = evalScriptJson(igView, stateScript)
+                            if (confirmRes?.optBoolean("rate", false) == true) {
+                                log("ERROR", stateScript, "Instagram", "Limite détectée — pause sécurité 5 min.")
+                                waitSafetyCooldown(RATE_LIMIT_COOLDOWN_SECONDS, "Limite IG · pause")
+                                return IgExecutionOutcome.RATE_LIMITED
+                            }
+                            confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
+                        }
+                    }
+                }
+
+                log("INFO", stateScript, "Instagram", "État confirmé : $confirmedState")
+                if (taskKind == "like" && confirmedState != expectedConfirmed) {
+                    log("WARN", stateScript, "Instagram", "J'aime non confirmé ($confirmedState) — tâche annulée pour éviter un rejet.")
+                    _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
+                    acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                    delay(800)
+                    cancelCurrentPrTask(prView)
+                    delay(1000)
+                    return IgExecutionOutcome.SKIPPED
+                }
+                if (taskKind != "like" && confirmedState == "follow") {
+                    log("WARN", stateScript, "Instagram", "Abonnement non confirmé — tâche annulée pour éviter un rejet.")
+                    _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
+                    acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                    delay(800)
+                    cancelCurrentPrTask(prView)
+                    delay(1000)
+                    return IgExecutionOutcome.SKIPPED
+                }
+                return IgExecutionOutcome.SUCCESS
+            }
+            "already" -> {
+                log("INFO", actionScript, "Instagram", "Action déjà effectuée ($taskKind).")
+                return IgExecutionOutcome.SUCCESS
+            }
+            else -> {
+                log("WARN", actionScript, "Instagram", "Bouton introuvable ($actionCode) — tâche annulée sur PR.SOCIAL.")
+                _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
+                acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                delay(800)
+                cancelCurrentPrTask(prView)
+                delay(1000)
+                return IgExecutionOutcome.SKIPPED
+            }
+        }
+    }
+
+    private suspend fun verifyPrTaskWithObstacleRecovery(
+        acc: WebViewAccessor,
+        prView: WebView,
+        igView: WebView,
+        igUrl: String?,
+        taskKind: String,
+    ): Boolean {
+        updatePhase(RunnerPhase.VERIFYING_PR, "Validation de la tâche sur PR.SOCIAL...")
+        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+        delay(1000)
+
+        var resolvedUrl = igUrl
+        var igRetryUsed = false
+
+        for (attempt in 1..4) {
+            evalRaw(prView, "window.__pbVerifyMode = 'click';")
+            val verifyRes = evalScriptJson(prView, "auto_verify.js")
+            val vCode = verifyRes?.optString("r", "none") ?: "none"
+
+            when (vCode) {
+                "clicked_verify" -> {
+                    // Wait for PR.SOCIAL backend to validate & close panel, then explicitly verify it passed!
+                    delay(1700)
+                    evalRaw(prView, "window.__pbVerifyMode = 'check_only';")
+                    val confirmRes = evalScriptJson(prView, "auto_verify.js")
+                    evalRaw(prView, "window.__pbVerifyMode = 'click';")
+
+                    val confirmCode = confirmRes?.optString("r", "still_pending") ?: "still_pending"
+                    if (confirmCode == "confirmed") {
+                        if (confirmRes?.optBoolean("hasContinue", false) == true) {
+                            log("INFO", "auto_verify", "PR.SOCIAL", "Validation confirmée (une autre vérification en attente détectée).")
+                        }
+                        return true
+                    }
+
+                    // Verification did not close yet — diagnose exact obstacle
+                    val obstacle = confirmRes?.optString("obstacle", "none") ?: "none"
+                    val hasCheck = confirmRes?.optBoolean("hasCheck", false) == true
+                    val hasContinue = confirmRes?.optBoolean("hasContinue", false) == true
+                    val hasPopup = confirmRes?.optBoolean("hasPopup", false) == true
+                    val hint = confirmRes?.optString("hint", "") ?: ""
+                    log("WARN", "auto_verify", "PR.SOCIAL", "Obstacle vérification (tentative $attempt/4 · $obstacle) : $hint")
+
+                    when (obstacle) {
+                        "not_done" -> {
+                            // Try extracting link from panel if we didn't have it (e.g. pending_verify on startup)
+                            if (resolvedUrl == null) {
+                                resolvedUrl = evalScriptJson(prView, "auto_link.js")
+                                    ?.takeIf { it.optString("r") == "link" }
+                                    ?.optString("u")
+                                    ?.takeIf { it.isNotBlank() }
+                            }
+                            if (resolvedUrl != null && !igRetryUsed) {
+                                igRetryUsed = true
+                                log("INFO", "auto_verify", "Instagram", "Vérification refusée — contrôle & ré-exécution sur Instagram...")
+                                val igRes = performInstagramTaskAction(
+                                    acc = acc,
+                                    prView = prView,
+                                    igView = igView,
+                                    igUrl = resolvedUrl,
+                                    taskKind = taskKind,
+                                    forceReload = true,
+                                )
+                                if (igRes == IgExecutionOutcome.SKIPPED ||
+                                    igRes == IgExecutionOutcome.NEEDS_LOGIN ||
+                                    igRes == IgExecutionOutcome.RATE_LIMITED
+                                ) {
+                                    return false
+                                }
+                                acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                                delay(1000)
+                            } else {
+                                delay(1500)
+                            }
+                        }
+                        "already_in_progress" -> {
+                            // Dismiss popup if open and click Continuer on next pass
+                            evalScriptJson(prView, "auto_verify.js")
+                            delay(1100)
+                        }
+                        "wait_retry" -> {
+                            delay(2500)
+                            evalRaw(prView, "window.__pbVerifyMode = 'check_only';")
+                            val recheck = evalScriptJson(prView, "auto_verify.js")
+                            evalRaw(prView, "window.__pbVerifyMode = 'click';")
+                            if (recheck?.optString("r") == "confirmed") {
+                                return true
+                            }
+                        }
+                        "expired" -> {
+                            cancelCurrentPrTask(prView)
+                            return false
+                        }
+                        "rate" -> {
+                            delay(4000)
+                        }
+                        else -> {
+                            if (hasPopup) {
+                                delay(900)
+                            } else if (hasCheck) {
+                                log("INFO", "auto_verify", "PR.SOCIAL", "Vérification encore demandée (2e passe) — nouvel essai...")
+                                delay(1200)
+                            } else if (hasContinue) {
+                                delay(1100)
+                            } else {
+                                delay(1200)
+                            }
+                        }
+                    }
+                }
+                "resumed" -> {
+                    // "Continuer" opened (even if a 2nd verification panel returned) — wait then click Vérifier
+                    log("INFO", "auto_verify", "PR.SOCIAL", "Reprise via Continuer (tentative $attempt/4)...")
+                    delay(1500)
+                }
+                "obstacle" -> {
+                    val obstacle = verifyRes?.optString("obstacle", "none") ?: "none"
+                    val hint = verifyRes?.optString("hint", "") ?: ""
+                    log("WARN", "auto_verify", "PR.SOCIAL", "Obstacle levé ($obstacle) : $hint")
+                    when (obstacle) {
+                        "expired" -> {
+                            cancelCurrentPrTask(prView)
+                            return false
+                        }
+                        "wait_retry", "rate" -> delay(2500)
+                        else -> delay(1100)
+                    }
+                }
+                else -> {
+                    // Check if the panel actually validated cleanly on its own before giving up
+                    evalRaw(prView, "window.__pbVerifyMode = 'check_only';")
+                    val passiveConfirm = evalScriptJson(prView, "auto_verify.js")
+                    evalRaw(prView, "window.__pbVerifyMode = 'click';")
+                    if (passiveConfirm?.optString("r") == "confirmed") {
+                        return true
+                    }
+                    delay(1100)
+                }
+            }
+        }
+
+        // Clean up any stuck panel so future iterations aren't blocked
+        cancelCurrentPrTask(prView)
+        return false
     }
 
     private suspend fun waitSafetyCooldown(seconds: Int, prefix: String) {

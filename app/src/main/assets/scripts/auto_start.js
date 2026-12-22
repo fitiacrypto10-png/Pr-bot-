@@ -25,6 +25,9 @@
 
   var start = find(/^Commencer/i);
   if (start) {
+    try {
+      start.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'center' });
+    } catch (e) {}
     start.click();
     return JSON.stringify({ r: 'started' });
   }
