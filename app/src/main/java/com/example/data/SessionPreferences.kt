@@ -27,8 +27,20 @@ class SessionPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_BUBBLE_FORCE_CLASSIC, value).apply()
 
     var webViewSoftwareMode: Boolean
-        get() = prefs.getBoolean(KEY_WEBVIEW_SOFTWARE_MODE, false)
-        set(value) = prefs.edit().putBoolean(KEY_WEBVIEW_SOFTWARE_MODE, value).apply()
+        get() {
+            if (!prefs.getBoolean(KEY_SOFTWARE_MODE_RESET_V1, false)) {
+                prefs.edit()
+                    .putBoolean(KEY_WEBVIEW_SOFTWARE_MODE, false)
+                    .putBoolean(KEY_SOFTWARE_MODE_RESET_V1, true)
+                    .apply()
+                return false
+            }
+            return prefs.getBoolean(KEY_WEBVIEW_SOFTWARE_MODE, false)
+        }
+        set(value) = prefs.edit()
+            .putBoolean(KEY_WEBVIEW_SOFTWARE_MODE, value)
+            .putBoolean(KEY_SOFTWARE_MODE_RESET_V1, true)
+            .apply()
 
     var batteryPromptShown: Boolean
         get() = prefs.getBoolean(KEY_BATTERY_PROMPT_SHOWN, false)
@@ -52,6 +64,7 @@ class SessionPreferences(context: Context) {
         private const val KEY_BUBBLE_ENABLED = "bubble_enabled"
         private const val KEY_BUBBLE_FORCE_CLASSIC = "bubble_force_classic"
         private const val KEY_WEBVIEW_SOFTWARE_MODE = "webview_software_mode"
+        private const val KEY_SOFTWARE_MODE_RESET_V1 = "webview_software_mode_reset_v1"
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
     }
 }

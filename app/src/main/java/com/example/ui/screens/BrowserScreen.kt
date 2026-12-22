@@ -210,11 +210,14 @@ fun BrowserWorkspace(
     var prPendingUrl by remember { mutableStateOf(SiteTarget.PR_SOCIAL.homeUrl) }
     var igPendingUrl by remember { mutableStateOf(SiteTarget.INSTAGRAM.homeUrl) }
     var lastSoftwareMode by remember { mutableStateOf(uiState.webViewSoftwareMode) }
+    var sessionSoftwareFallback by remember { mutableStateOf(false) }
+    val effectiveSoftwareMode = uiState.webViewSoftwareMode || sessionSoftwareFallback
 
     // Recreate both WebViews cleanly when toggling software rendering, keeping current URLs
     LaunchedEffect(uiState.webViewSoftwareMode) {
         if (lastSoftwareMode != uiState.webViewSoftwareMode) {
             lastSoftwareMode = uiState.webViewSoftwareMode
+            sessionSoftwareFallback = false
             val savedPr = webViewHolder.prWebView?.url?.takeIf { it.startsWith("https://") }
             val savedIg = webViewHolder.igWebView?.url?.takeIf { it.startsWith("https://") }
             prPendingUrl = savedPr ?: SiteTarget.PR_SOCIAL.homeUrl
@@ -270,7 +273,7 @@ fun BrowserWorkspace(
                 if (site == SiteTarget.PR_SOCIAL) prErrorMessage = message
                 else igErrorMessage = message
             },
-            onRendererGone = { crashedSite, _ ->
+            onRendererGone = { crashedSite, didCrash ->
                 if (crashedSite == SiteTarget.PR_SOCIAL) {
                     prPendingUrl = RestrictedWebViewFactory.cleanRecoveryUrl(
                         SiteTarget.PR_SOCIAL,
@@ -280,8 +283,9 @@ fun BrowserWorkspace(
                     RestrictedWebViewFactory.safeDestroy(webViewHolder.prWebView, rendererGone = true)
                     webViewHolder.prWebView = null
                     prCrashCount++
-                    if (!uiState.webViewSoftwareMode && prCrashCount <= 1) {
-                        onToggleWebViewSoftwareMode(true)
+                    if (didCrash && !effectiveSoftwareMode && prCrashCount <= 1) {
+                        sessionSoftwareFallback = true
+                        prGeneration++
                     } else if (prCrashCount <= 2) {
                         prGeneration++
                     } else {
@@ -296,8 +300,9 @@ fun BrowserWorkspace(
                     RestrictedWebViewFactory.safeDestroy(webViewHolder.igWebView, rendererGone = true)
                     webViewHolder.igWebView = null
                     igCrashCount++
-                    if (!uiState.webViewSoftwareMode && igCrashCount <= 1) {
-                        onToggleWebViewSoftwareMode(true)
+                    if (didCrash && !effectiveSoftwareMode && igCrashCount <= 1) {
+                        sessionSoftwareFallback = true
+                        igGeneration++
                     } else if (igCrashCount <= 2) {
                         igGeneration++
                     } else {
@@ -672,6 +677,7 @@ fun BrowserWorkspace(
         ) {
             val prIsActive = isVisible && activeSite == SiteTarget.PR_SOCIAL
             val igIsActive = isVisible && activeSite == SiteTarget.INSTAGRAM
+            val keepBothAwake = autoRunnerState.isRunning
 
             key(prGeneration) {
                 AndroidView(
@@ -681,20 +687,26 @@ fun BrowserWorkspace(
                             context = ctx,
                             site = SiteTarget.PR_SOCIAL,
                             attachScriptBridge = true,
-                            useSoftwareRendering = uiState.webViewSoftwareMode,
+                            useSoftwareRendering = effectiveSoftwareMode,
                             callbacks = callbacks,
                         ).also {
-                            it.keepAwakeInBackground = autoRunnerState.isRunning
+                            it.keepAwakeInBackground = keepBothAwake
                             webViewHolder.prWebView = it
                             it.visibility = if (prIsActive) View.VISIBLE else View.INVISIBLE
-                            it.onResume()
-                            it.resumeTimers()
+                            if (prIsActive || keepBothAwake) {
+                                it.onResume()
+                                it.resumeTimers()
+                            } else {
+                                it.onPause()
+                            }
+                            it.tag = prIsActive to keepBothAwake
                             it.loadUrl(prPendingUrl)
                         }
                     },
                     update = { view ->
-                        val prevActive = view.tag as? Boolean
-                        if (prevActive != prIsActive) {
+                        val desired = prIsActive to keepBothAwake
+                        val prev = view.tag as? Pair<*, *>
+                        if (prev != desired) {
                             view.visibility = if (prIsActive) View.VISIBLE else View.INVISIBLE
                             view.isFocusable = prIsActive
                             view.isFocusableInTouchMode = prIsActive
@@ -703,14 +715,17 @@ fun BrowserWorkspace(
                             } else {
                                 View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                             }
-                            if (prIsActive) {
+                            (view as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground =
+                                keepBothAwake
+                            if (prIsActive || keepBothAwake) {
                                 view.onResume()
                                 view.resumeTimers()
+                            } else {
+                                // Pause inactive tab during manual browsing so foreground scroll gets full 60fps GPU/CPU
+                                view.onPause()
                             }
-                            view.tag = prIsActive
+                            view.tag = desired
                         }
-                        (view as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground =
-                            autoRunnerState.isRunning
                     },
                 )
             }
@@ -723,22 +738,30 @@ fun BrowserWorkspace(
                             context = ctx,
                             site = SiteTarget.INSTAGRAM,
                             attachScriptBridge = true,
-                            useSoftwareRendering = uiState.webViewSoftwareMode,
+                            useSoftwareRendering = effectiveSoftwareMode,
                             callbacks = callbacks,
                         ).also {
-                            it.keepAwakeInBackground = autoRunnerState.isRunning
+                            it.keepAwakeInBackground = keepBothAwake
                             webViewHolder.igWebView = it
                             it.visibility = if (igIsActive) View.VISIBLE else View.INVISIBLE
                             if (activeSite == SiteTarget.INSTAGRAM || igPendingUrl != SiteTarget.INSTAGRAM.homeUrl) {
-                                it.onResume()
-                                it.resumeTimers()
+                                if (igIsActive || keepBothAwake) {
+                                    it.onResume()
+                                    it.resumeTimers()
+                                } else {
+                                    it.onPause()
+                                }
                                 it.loadUrl(igPendingUrl)
+                            } else if (!keepBothAwake) {
+                                it.onPause()
                             }
+                            it.tag = igIsActive to keepBothAwake
                         }
                     },
                     update = { view ->
-                        val prevActive = view.tag as? Boolean
-                        if (prevActive != igIsActive) {
+                        val desired = igIsActive to keepBothAwake
+                        val prev = view.tag as? Pair<*, *>
+                        if (prev != desired) {
                             view.visibility = if (igIsActive) View.VISIBLE else View.INVISIBLE
                             view.isFocusable = igIsActive
                             view.isFocusableInTouchMode = igIsActive
@@ -747,17 +770,20 @@ fun BrowserWorkspace(
                             } else {
                                 View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                             }
-                            if (igIsActive) {
-                                if (!autoRunnerState.isRunning && view.url.isNullOrBlank()) {
+                            (view as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground =
+                                keepBothAwake
+                            if (igIsActive || keepBothAwake) {
+                                if (igIsActive && !keepBothAwake && view.url.isNullOrBlank()) {
                                     view.loadUrl(igPendingUrl)
                                 }
                                 view.onResume()
                                 view.resumeTimers()
+                            } else {
+                                // Pause hidden Instagram WebView during manual browsing so foreground scroll stays silky smooth
+                                view.onPause()
                             }
-                            view.tag = igIsActive
+                            view.tag = desired
                         }
-                        (view as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground =
-                            autoRunnerState.isRunning
                     },
                 )
             }

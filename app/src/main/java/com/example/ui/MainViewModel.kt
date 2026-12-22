@@ -524,9 +524,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateUrl(site: SiteTarget, url: String) {
         _uiState.update { state ->
             if (site == SiteTarget.PR_SOCIAL) {
-                state.copy(prTabState = state.prTabState.copy(currentUrl = url))
+                if (state.prTabState.currentUrl == url) state
+                else state.copy(prTabState = state.prTabState.copy(currentUrl = url))
             } else {
-                state.copy(igTabState = state.igTabState.copy(currentUrl = url))
+                if (state.igTabState.currentUrl == url) state
+                else state.copy(igTabState = state.igTabState.copy(currentUrl = url))
             }
         }
     }
@@ -534,9 +536,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateProgress(site: SiteTarget, progress: Int) {
         _uiState.update { state ->
             if (site == SiteTarget.PR_SOCIAL) {
-                state.copy(prTabState = state.prTabState.copy(progress = progress))
+                if (state.prTabState.progress == progress) state
+                else state.copy(prTabState = state.prTabState.copy(progress = progress))
             } else {
-                state.copy(igTabState = state.igTabState.copy(progress = progress))
+                if (state.igTabState.progress == progress) state
+                else state.copy(igTabState = state.igTabState.copy(progress = progress))
             }
         }
     }
@@ -544,19 +548,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateNavState(site: SiteTarget, canGoBack: Boolean, canGoForward: Boolean) {
         _uiState.update { state ->
             if (site == SiteTarget.PR_SOCIAL) {
-                state.copy(
-                    prTabState = state.prTabState.copy(
-                        canGoBack = canGoBack,
-                        canGoForward = canGoForward,
+                if (state.prTabState.canGoBack == canGoBack && state.prTabState.canGoForward == canGoForward) {
+                    state
+                } else {
+                    state.copy(
+                        prTabState = state.prTabState.copy(
+                            canGoBack = canGoBack,
+                            canGoForward = canGoForward,
+                        )
                     )
-                )
+                }
             } else {
-                state.copy(
-                    igTabState = state.igTabState.copy(
-                        canGoBack = canGoBack,
-                        canGoForward = canGoForward,
+                if (state.igTabState.canGoBack == canGoBack && state.igTabState.canGoForward == canGoForward) {
+                    state
+                } else {
+                    state.copy(
+                        igTabState = state.igTabState.copy(
+                            canGoBack = canGoBack,
+                            canGoForward = canGoForward,
+                        )
                     )
-                )
+                }
             }
         }
     }

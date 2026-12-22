@@ -191,9 +191,27 @@ object RestrictedWebViewFactory {
         }
     }
 
+    private val cookieFlushExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val lastCookieFlushAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun flushCookiesAsync() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val prev = lastCookieFlushAtMs.get()
+        if (now - prev < 4_000L) return
+        if (!lastCookieFlushAtMs.compareAndSet(prev, now)) return
+        cookieFlushExecutor.execute {
+            try {
+                CookieManager.getInstance().flush()
+            } catch (_: Exception) {
+                // Safe best-effort flush
+            }
+        }
+    }
+
     /**
      * WebView subclass that keeps Chromium's compositor & JS timers active while PR SRY
-     * runs in the background or when the phone screen is locked/off.
+     * runs in the background or when the phone screen is locked/off, and keeps vertical
+     * scroll gestures strictly native without Compose parent interception delays.
      */
     class KeepAliveWebView(context: Context) : WebView(context) {
         @Volatile
@@ -205,6 +223,13 @@ object RestrictedWebViewFactory {
             } else {
                 super.onWindowVisibilityChanged(visibility)
             }
+        }
+
+        override fun onTouchEvent(event: android.view.MotionEvent?): Boolean {
+            if (event?.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            return super.onTouchEvent(event)
         }
     }
 
@@ -230,12 +255,22 @@ object RestrictedWebViewFactory {
                 isForceDarkAllowed = false
             }
 
-            // Use LAYER_TYPE_NONE by default (avoids unnecessary offscreen GPU FBO textures that trigger
-            // rendernode / Chromium renderer crashes), or LAYER_TYPE_SOFTWARE for compatibility recovery.
+            // Use direct hardware compositor (LAYER_TYPE_NONE) by default for native 60fps+ scrolling,
+            // or LAYER_TYPE_SOFTWARE only when compatibility recovery is explicitly enabled.
             setLayerType(
                 if (useSoftwareRendering) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE,
                 null,
             )
+
+            // Disable View<->Compose nested scrolling dispatch so 60/120Hz touch moves stay strictly native in Chromium
+            isNestedScrollingEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+            isVerticalScrollBarEnabled = true
+            isHorizontalScrollBarEnabled = false
+            isScrollbarFadingEnabled = true
+            isFocusable = true
+            isFocusableInTouchMode = true
 
             cookieManager.setAcceptThirdPartyCookies(this, true)
 
@@ -263,6 +298,10 @@ object RestrictedWebViewFactory {
                 loadWithOverviewMode = true
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mediaPlaybackRequiresUserGesture = true
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    // Matches Chrome's tile pre-rasterization so fast vertical scrolling never stalls or flashes
+                    offscreenPreRaster = true
+                }
 
                 val cleanedUa = sanitizeWebViewUserAgent(userAgentString)
                 if (cleanedUa.isNotEmpty()) {
@@ -410,7 +449,7 @@ object RestrictedWebViewFactory {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    CookieManager.getInstance().flush()
+                    flushCookiesAsync()
                     if (!url.isNullOrBlank() && !url.startsWith("about:")) {
                         callbacks.onUrlChanged(site, url)
                         callbacks.onPageFinished(site, url)
