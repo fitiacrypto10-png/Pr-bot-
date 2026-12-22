@@ -119,4 +119,5 @@
     <string name="blocked_sheet_empty">Aucune tentative de redirection externe bloquée.</string>
     <string name="blocked_sheet_subtitle">Seuls pr.social et instagram.com (HTTPS) sont autorisés.</string>
     <string name="hero_banner_desc">Portails sécurisés PR.SOCIAL et Instagram</string>
+    <string name="gate_christmas_character_desc">Animation festive de Noël</string>
 </resources>

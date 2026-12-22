@@ -1,8 +1,15 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.webkit.WebView
+import android.widget.ImageView
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -285,14 +292,14 @@ fun ConnectionGateScreen(
 
                 Spacer(Modifier.height(14.dp))
 
-                // Hero Banner Art with DomainChips & Christmas Joyeuses Fêtes pill
+                // Hero Banner Art with Animated Christmas Character, DomainChips & Festive Tag
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(152.dp)
+                        .height(180.dp)
                         .clip(RoundedCornerShape(22.dp))
                         .background(ObsidianSurface)
-                        .border(1.dp, ChristmasGold.copy(alpha = 0.30f), RoundedCornerShape(22.dp)),
+                        .border(1.dp, ChristmasGold.copy(alpha = 0.35f), RoundedCornerShape(22.dp)),
                 ) {
                     Box(
                         modifier = Modifier
@@ -309,24 +316,55 @@ fun ConnectionGateScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
-                                    Brush.verticalGradient(
+                                    Brush.horizontalGradient(
                                         colors = listOf(
-                                            ChristmasRed.copy(alpha = 0.14f),
-                                            ObsidianBg.copy(alpha = 0.34f),
-                                            ObsidianBg.copy(alpha = 0.90f),
+                                            ObsidianBg.copy(alpha = 0.92f),
+                                            ObsidianBg.copy(alpha = 0.60f),
+                                            ChristmasRed.copy(alpha = 0.20f),
                                         )
                                     )
                                 ),
                         )
                     }
 
-                    // Festive holiday tag at top-right of hero banner
-                    Surface(
-                        color = ChristmasGoldContainer.copy(alpha = 0.88f),
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, ChristmasGold.copy(alpha = 0.55f)),
+                    // Animated Christmas Character (Chroma-keyed green screen removed, smooth loop)
+                    Box(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 4.dp)
+                            .width(136.dp)
+                            .height(180.dp),
+                    ) {
+                        // Ambient holiday glow behind character
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            ChristmasGold.copy(alpha = 0.28f),
+                                            ChristmasRed.copy(alpha = 0.15f),
+                                            Color.Transparent,
+                                        ),
+                                    )
+                                )
+                        )
+                        AnimatedWebpView(
+                            resId = R.drawable.anim_christmas_character,
+                            contentDescription = stringResource(R.string.gate_christmas_character_desc),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("hero_christmas_animation"),
+                        )
+                    }
+
+                    // Festive holiday tag at top-start of hero banner
+                    Surface(
+                        color = ChristmasGoldContainer.copy(alpha = 0.90f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, ChristmasGold.copy(alpha = 0.60f)),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
                             .padding(12.dp),
                     ) {
                         Row(
@@ -1532,3 +1570,61 @@ fun AccountLoginModal(
         }
     }
 }
+
+/**
+ * Renders an animated WebP resource using Android's hardware-accelerated AnimatedImageDrawable
+ * on API 28+ (including Android 11), automatically starting playback in an infinite loop and pausing on dispose.
+ */
+@Composable
+fun AnimatedWebpView(
+    @DrawableRes resId: Int,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    scaleType: ImageView.ScaleType = ImageView.ScaleType.FIT_CENTER,
+) {
+    val context = LocalContext.current
+    var currentDrawable by remember(resId) { mutableStateOf<Drawable?>(null) }
+
+    DisposableEffect(resId) {
+        val animDrawable: AnimatedImageDrawable? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val source = ImageDecoder.createSource(context.resources, resId)
+                val d = ImageDecoder.decodeDrawable(source)
+                if (d is AnimatedImageDrawable) {
+                    d.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                    d.start()
+                    d
+                } else null
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+
+        currentDrawable = animDrawable ?: ContextCompat.getDrawable(context, resId)
+
+        onDispose {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                (currentDrawable as? AnimatedImageDrawable)?.stop()
+            }
+        }
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            ImageView(ctx).apply {
+                this.scaleType = scaleType
+                if (contentDescription != null) {
+                    this.contentDescription = contentDescription
+                }
+                currentDrawable?.let { setImageDrawable(it) }
+            }
+        },
+        update = { imageView ->
+            currentDrawable?.let { imageView.setImageDrawable(it) }
+        },
+        modifier = modifier,
+    )
+}
+
