@@ -74,7 +74,8 @@
       }
     }
 
-    var state = (mainUnlike || anyUnlike) ? 'liked' : ((mainLike || anyLike) ? 'not' : 'unknown');
+    var effectiveUnlike = mainUnlike || (!mainLike ? anyUnlike : null);
+    var state = effectiveUnlike ? 'liked' : ((mainLike || anyLike) ? 'not' : 'unknown');
     return JSON.stringify({ r: state, rate: rate });
   } catch (err) {
     return JSON.stringify({ r: 'unknown', rate: false });

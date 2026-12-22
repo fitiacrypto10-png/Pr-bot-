@@ -76,6 +76,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow as TextDropShadow
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -86,6 +87,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -622,104 +624,137 @@ fun FloatingAssistantBubbleOverlay(
                 )
             }
 
-            // Crisp Foreground Icon / Live Task Counter with high-contrast scrim
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(
-                        ObsidianBg.copy(
-                            alpha = if (useLiquidGlass) 0.54f else 0.72f
-                        )
-                    )
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
+            // Crisp Foreground Icon / Live Task Counter floating directly inside the crystal glass
+            val mainTextShadow = TextDropShadow(
+                color = Color.Black.copy(alpha = 0.78f),
+                offset = Offset(0f, 1.5f),
+                blurRadius = 6f,
+            )
+            val subTextShadow = TextDropShadow(
+                color = Color.Black.copy(alpha = 0.72f),
+                offset = Offset(0f, 1f),
+                blurRadius = 4f,
+            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    when {
-                        isExpanded -> {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Fermer le menu",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        isAlert -> {
-                            Icon(
-                                imageVector = Icons.Filled.Warning,
-                                contentDescription = "Alerte active",
-                                tint = BlockedRose,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        isBatchRest -> {
-                            Text(
-                                text = AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds),
+                when {
+                    isExpanded -> {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Fermer le menu",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    isAlert -> {
+                        Icon(
+                            imageVector = Icons.Filled.Warning,
+                            contentDescription = "Alerte active",
+                            tint = BlockedRose,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    isBatchRest -> {
+                        Text(
+                            text = AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds),
+                            style = TextStyle(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 10.5.sp,
+                                lineHeight = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = WarnAmber,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = "pause",
+                                shadow = mainTextShadow,
+                            ),
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "pause",
+                            style = TextStyle(
                                 fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 8.sp,
-                                color = TextPrimary,
-                                maxLines = 1,
-                            )
-                        }
-                        runner.isRunning || runner.completedInSession > 0 -> {
-                            Text(
-                                text = "${runner.completedInSession}",
+                                fontSize = 7.5.sp,
+                                lineHeight = 8.5.sp,
+                                color = TextPrimary.copy(alpha = 0.92f),
+                                shadow = subTextShadow,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                    runner.isRunning || runner.completedInSession > 0 -> {
+                        Text(
+                            text = "${runner.completedInSession}",
+                            style = TextStyle(
                                 fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 14.5.sp,
+                                fontSize = 15.5.sp,
+                                lineHeight = 15.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (runner.isRunning) EmeraldText else TextPrimary,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = "/${runner.maxTasksPerSession}",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 8.5.sp,
-                                color = TextPrimary.copy(alpha = 0.88f),
-                                maxLines = 1,
-                            )
-                        }
-                        runner.stats.todayCount != null -> {
-                            Text(
-                                text = "${runner.stats.todayCount}",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = "auj.",
+                                shadow = mainTextShadow,
+                            ),
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "/${runner.maxTasksPerSession}",
+                            style = TextStyle(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 8.sp,
+                                lineHeight = 8.5.sp,
+                                color = TextPrimary.copy(alpha = 0.90f),
+                                shadow = subTextShadow,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                    runner.stats.todayCount != null -> {
+                        Text(
+                            text = "${runner.stats.todayCount}",
+                            style = TextStyle(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 15.sp,
+                                lineHeight = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                shadow = mainTextShadow,
+                            ),
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "auj.",
+                            style = TextStyle(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 7.5.sp,
+                                lineHeight = 8.5.sp,
                                 color = EmeraldText,
-                                maxLines = 1,
-                            )
-                        }
-                        else -> {
-                            Text(
-                                text = "${runner.completedTotal}",
+                                shadow = subTextShadow,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                    else -> {
+                        Text(
+                            text = "${runner.completedTotal}",
+                            style = TextStyle(
                                 fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 14.sp,
+                                fontSize = 15.sp,
+                                lineHeight = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimary,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = "/${runner.maxTasksPerSession}",
+                                shadow = mainTextShadow,
+                            ),
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "/${runner.maxTasksPerSession}",
+                            style = TextStyle(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 8.sp,
-                                color = TextPrimary.copy(alpha = 0.82f),
-                                maxLines = 1,
-                            )
-                        }
+                                lineHeight = 8.5.sp,
+                                color = TextPrimary.copy(alpha = 0.88f),
+                                shadow = subTextShadow,
+                            ),
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -760,9 +795,9 @@ private fun LiquidGlassBubbleVisual(
             label = "glass_pulse",
         ).value
     } else {
-        // Static crystal state when idle so the WebView receives full GPU/frame headroom
-        time = 2.4f
-        pulse = 0.35f
+        // Crisp luminous resting crystal pose so the WebView receives full GPU/frame headroom
+        time = 3.2f
+        pulse = 0.55f
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

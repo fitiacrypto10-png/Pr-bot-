@@ -136,7 +136,8 @@
       }
     }
 
-    var unlikeEl = mainUnlike || anyUnlike;
+    // Do not let a liked comment heart mask an unliked main post heart
+    var unlikeEl = mainUnlike || (!mainLike ? anyUnlike : null);
     if (unlikeEl) {
       return JSON.stringify({ r: 'already', rate: rate });
     }

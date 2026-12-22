@@ -975,19 +975,17 @@ class SystemOverlayBubbleController(
         private val hairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val specArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(136, 9, 13, 22)
-        }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setShadowLayer(dp(4f), 0f, dp(1f), 0xCC000000.toInt())
+            setShadowLayer(dp(5f), 0f, dp(1.2f), 0xCC000000.toInt())
         }
         private val subTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(230, 226, 232, 240)
+            color = Color.argb(235, 241, 245, 249)
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            setShadowLayer(dp(3.5f), 0f, dp(0.8f), 0xB8000000.toInt())
         }
 
         private val glassPath = Path()
@@ -1234,21 +1232,21 @@ class SystemOverlayBubbleController(
             )
             canvas.drawCircle(cx, cy + dp(1.5f), innerW * 0.64f, shadowPaint)
 
-            // 2. Crystalline Liquid Glass interior (frosted top luminance fading into refractive lens depth)
-            val topAlpha = 112
-            val midAlpha = 78
-            val botAlpha = 128
+            // 2. Crystalline Liquid Glass interior (luminous frosted top fading into clear refractive lens depth)
+            val topAlpha = 128
+            val midAlpha = 68
+            val botAlpha = 138
             bodyPaint.shader = LinearGradient(
                 rect.left,
                 rect.top,
                 rect.right,
                 rect.bottom,
                 intArrayOf(
-                    Color.argb(topAlpha, 226, 240, 255),
-                    Color.argb(midAlpha, 58, 86, 128),
-                    Color.argb(botAlpha, 14, 22, 36),
+                    Color.argb(topAlpha, 232, 244, 255),
+                    Color.argb(midAlpha, 54, 84, 132),
+                    Color.argb(botAlpha, 12, 20, 36),
                 ),
-                floatArrayOf(0f, 0.48f, 1f),
+                floatArrayOf(0f, 0.46f, 1f),
                 Shader.TileMode.CLAMP,
             )
             canvas.drawPath(glassPath, bodyPaint)
@@ -1366,25 +1364,28 @@ class SystemOverlayBubbleController(
                 specArcPaint,
             )
 
-            // 7. Compact status dot & razor-sharp dual-line counter badge
-            val dotRadius = dp(2.7f)
+            // 7. Delicate luminous status dot & floating dual-line crystal counter
+            val dotY = rect.top + dp(8.2f)
+            if (isRunning) {
+                dotPaint.color = Color.argb(95, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+                canvas.drawCircle(cx, dotY, dp(4.2f), dotPaint)
+            }
             dotPaint.color = accentColor
-            canvas.drawCircle(cx, rect.top + dp(9.5f), dotRadius, dotPaint)
+            canvas.drawCircle(cx, dotY, dp(2.0f), dotPaint)
 
             drawCounterBadge(canvas, cx, cy, innerW)
         }
 
         private fun drawCounterBadge(canvas: Canvas, cx: Float, cy: Float, innerW: Float) {
-            canvas.drawCircle(cx, cy + dp(2f), innerW * 0.34f, scrimPaint)
-            textPaint.textSize = if (badgeText.length >= 4) dp(9.5f) else dp(13.0f)
+            textPaint.textSize = if (badgeText.length >= 4) dp(9.8f) else dp(13.8f)
             val fm = textPaint.fontMetrics
-            val mainY = cy - dp(1f) - (fm.ascent + fm.descent) / 2f
+            val mainY = cy - dp(0.6f) - (fm.ascent + fm.descent) / 2f
             canvas.drawText(badgeText, cx, mainY, textPaint)
 
             if (subBadgeText.isNotEmpty()) {
-                subTextPaint.textSize = dp(7.8f)
+                subTextPaint.textSize = dp(7.6f)
                 val sfm = subTextPaint.fontMetrics
-                val subY = cy + dp(10.5f) - (sfm.ascent + sfm.descent) / 2f
+                val subY = cy + dp(10.0f) - (sfm.ascent + sfm.descent) / 2f
                 canvas.drawText(subBadgeText, cx, subY, subTextPaint)
             }
         }

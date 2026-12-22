@@ -1,151 +1,188 @@
 (function () {
-  function vis(e) {
-    var r = e.getBoundingClientRect();
-    if (r.width < 2 || r.height < 2) {
-      return false;
+  try {
+    function vis(e) {
+      if (!e || !e.getBoundingClientRect) return false;
+      var r = e.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) {
+        return false;
+      }
+      var s = getComputedStyle(e);
+      return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
     }
-    var s = getComputedStyle(e);
-    return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
-  }
 
-  function label(e) {
-    var t = (e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || '');
-    return t.replace(/\s+/g, ' ').trim();
-  }
+    function label(e) {
+      if (!e) return '';
+      var t = (e.innerText || e.textContent || '') + ' ' + (e.getAttribute && e.getAttribute('aria-label') || '');
+      return t.replace(/\s+/g, ' ').trim();
+    }
 
-  function find(re) {
-    var list = document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
-    for (var i = 0; i < list.length; i++) {
-      if (vis(list[i]) && re.test(label(list[i]))) {
-        return list[i];
+    function find(re) {
+      var list = document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
+      for (var i = 0; i < list.length; i++) {
+        if (vis(list[i]) && re.test(label(list[i]))) {
+          return list[i];
+        }
+      }
+      return null;
+    }
+
+    function scrollAndClick(el) {
+      if (!el) return false;
+      try {
+        el.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'center' });
+      } catch (e) {}
+      var r = el.getBoundingClientRect();
+      var cx = r.left + r.width / 2;
+      var cy = r.top + r.height / 2;
+      var opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy };
+      try {
+        if (typeof PointerEvent === 'function') {
+          el.dispatchEvent(new PointerEvent('pointerdown', opts));
+          el.dispatchEvent(new PointerEvent('pointerup', opts));
+        }
+      } catch (e1) {}
+      try {
+        el.dispatchEvent(new MouseEvent('mousedown', opts));
+        el.dispatchEvent(new MouseEvent('mouseup', opts));
+      } catch (e2) {}
+      if (typeof el.click === 'function') {
+        el.click();
+        return true;
+      }
+      try {
+        el.dispatchEvent(new MouseEvent('click', opts));
+        return true;
+      } catch (e3) {
+        return false;
       }
     }
-    return null;
-  }
 
-  function panelText() {
-    var close = find(/^Fermer/i);
-    var root = close;
-    for (var k = 0; k < 10 && root; k++) {
-      var t = (root.innerText || '').replace(/\s+/g, ' ').trim();
-      if (/R[ÉE]COMPENSE/i.test(t) && /Instagram/i.test(t)) {
-        return t;
+    function panelContainer(anchor) {
+      var dialog = document.querySelector('[role="dialog"], .modal.show, .modal');
+      if (dialog && vis(dialog)) {
+        return dialog;
       }
-      root = root.parentElement;
+      var root = anchor;
+      for (var k = 0; k < 10 && root; k++) {
+        var t = (root.innerText || '').replace(/\s+/g, ' ').trim();
+        if (/(?:R[ÉE]COMPENSE|REWARD)/i.test(t) && /Instagram|TikTok|YouTube|Facebook|Twitter|Telegram|Threads/i.test(t)) {
+          return root;
+        }
+        root = root.parentElement;
+      }
+      return null;
     }
-    return (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
-  }
 
-  function scrollAndClick(el) {
-    if (!el) return;
-    try {
-      el.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'center' });
-    } catch (e) {}
-    el.click();
-  }
+    var start = find(/(?:^|\s)(?:Commencer|D[ée]marrer|Start task)\b/i);
+    var check = find(/V[ée]rifier mon abonnement|Verify (?:my )?follow/i)
+      || find(/V[ée]rifier mon j['’]aime|Verify (?:my )?like/i)
+      || find(/Valider la t[âa]che|Validate task|Complete task/i)
+      || find(/(?:^|\s)V[ée]rifier\b/i);
+    var close = find(/^(?:Fermer|Close)$/i);
+    var nextTask = find(/T[âa]che suivante|Next task/i);
+    var container = panelContainer(start || check || nextTask || close);
+    var text = container
+      ? (container.innerText || '').replace(/\s+/g, ' ').trim()
+      : (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
 
-  var start = find(/^Commencer/i);
-  var check = find(/V[ée]rifier mon abonnement/i)
-    || find(/V[ée]rifier mon j['’]aime/i)
-    || find(/Valider la t[âa]che/i)
-    || find(/^V[ée]rifier/i);
-  var close = find(/^Fermer/i);
-  var nextTask = find(/T[âa]che suivante/i);
-  var text = panelText();
-
-  var confirmCancel = find(/^Oui, l['’]annuler/i);
-  if (confirmCancel) {
-    scrollAndClick(confirmCancel);
-    return JSON.stringify({ r: window.__pbForceCancel ? 'cancelled' : 'skipped' });
-  }
-
-  if (window.__pbForceCancel) {
-    var cancelForce = find(/Annuler la t[âa]che/i);
-    if (cancelForce) {
-      scrollAndClick(cancelForce);
-      return JSON.stringify({ r: 'confirming' });
+    var confirmCancel = find(/^Oui, l['’]annuler|^Yes, cancel/i);
+    if (confirmCancel) {
+      scrollAndClick(confirmCancel);
+      return JSON.stringify({ r: window.__pbForceCancel ? 'cancelled' : 'skipped' });
     }
-    var contForce = find(/Continuer/i);
-    if (contForce) {
-      scrollAndClick(contForce);
-      return JSON.stringify({ r: 'opening' });
+
+    if (window.__pbForceCancel) {
+      var cancelForce = find(/Annuler la t[âa]che|Cancel task/i);
+      if (cancelForce) {
+        scrollAndClick(cancelForce);
+        return JSON.stringify({ r: 'confirming' });
+      }
+      var contForce = find(/\bContinuer\b/i);
+      if (contForce) {
+        scrollAndClick(contForce);
+        return JSON.stringify({ r: 'opening' });
+      }
+      if (nextTask) {
+        scrollAndClick(nextTask);
+        return JSON.stringify({ r: 'next_task' });
+      }
+      if (close) {
+        scrollAndClick(close);
+        return JSON.stringify({ r: 'closed' });
+      }
+      return JSON.stringify({ r: 'none' });
     }
-    if (nextTask) {
+
+    // Scope alert checks to modal/alert first so background list text does not cause false positives
+    var alertEl = document.querySelector('[role="alert"]');
+    var alertText = alertEl && vis(alertEl) ? (alertEl.innerText || '').replace(/\s+/g, ' ').trim() : '';
+    var inProgressRe = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress|cannot start task/i;
+    if (inProgressRe.test(text) || inProgressRe.test(alertText)) {
+      if (nextTask) {
+        scrollAndClick(nextTask);
+        return JSON.stringify({ r: 'next_task', text: text.slice(0, 120) });
+      }
+      var okAlert = find(/^(OK|Compris)$/i) || close;
+      if (okAlert) {
+        scrollAndClick(okAlert);
+      }
+      try { window.scrollTo(0, 0); } catch (e) {}
+      return JSON.stringify({ r: 'inprogress_alert', text: text.slice(0, 120) });
+    }
+
+    // Detect already completed, expired, or unavailable tasks inside panel
+    var isExpiredOrDone = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|d[ée]j[àa]\s+effectu[ée]e|already\s+completed|no\s+longer\s+available/i.test(text);
+    if (isExpiredOrDone) {
+      if (nextTask) {
+        scrollAndClick(nextTask);
+        return JSON.stringify({ r: 'next_task', expired: true });
+      } else if (close) {
+        scrollAndClick(close);
+      }
+      return JSON.stringify({ r: 'skipped', expired: true });
+    }
+
+    var isFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(text);
+    var isLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(text) && !isFollow;
+    var isComment = /(?:Commenter|Comment)\s+(?:sur|on)\s+Instagram/i.test(text);
+    var isOtherNetwork = /(?:sur|on)\s+(TikTok|YouTube|Facebook|Twitter|Threads|Telegram)/i.test(text) && !/Instagram/i.test(text);
+    var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !window.__pbAllowLike;
+    var allowLike = !!window.__pbAllowLike;
+
+    // Never start unwanted tasks (comment, other network, or disabled mode)
+    var unwanted = isComment || isOtherNetwork || (text.length > 35 && container && !isFollow && !isLike)
+      || (isLike && !allowLike) || (isFollow && !allowFollow);
+    if (unwanted) {
+      if (nextTask) {
+        scrollAndClick(nextTask);
+        return JSON.stringify({ r: 'next_task', text: text.slice(0, 120) });
+      }
+      var cancel = find(/Annuler la t[âa]che|Cancel task/i);
+      if (cancel) {
+        scrollAndClick(cancel);
+        return JSON.stringify({ r: 'skipped', text: text.slice(0, 120) });
+      }
+      if (close) {
+        scrollAndClick(close);
+      }
+      return JSON.stringify({ r: 'skipped', text: text.slice(0, 120) });
+    }
+
+    if (!start && !check && nextTask) {
       scrollAndClick(nextTask);
       return JSON.stringify({ r: 'next_task' });
     }
-    if (close) {
-      scrollAndClick(close);
-      return JSON.stringify({ r: 'closed' });
-    }
-    return JSON.stringify({ r: 'none' });
+
+    var r = start ? 'start' : (check ? 'inprogress' : (close ? 'waiting' : 'next'));
+
+    return JSON.stringify({
+      r: r,
+      k: isLike ? 'like' : 'follow',
+      start: !!start,
+      check: !!check,
+      text: text.slice(0, 160)
+    });
+  } catch (err) {
+    return JSON.stringify({ r: 'error', msg: String(err) });
   }
-
-  // Detect "Vous avez déjà une tâche en cours" / double-opened task -> press Tâche suivante instead of X
-  var fullBodyText = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
-  var isAlreadyInProgress = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours/i.test(text)
-    || /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours/i.test(fullBodyText);
-  if (isAlreadyInProgress) {
-    if (nextTask) {
-      scrollAndClick(nextTask);
-      return JSON.stringify({ r: 'next_task', text: text.slice(0, 120) });
-    }
-    var okAlert = find(/^(OK|Compris)$/i) || close;
-    if (okAlert) {
-      scrollAndClick(okAlert);
-    }
-    try { window.scrollTo(0, 0); } catch (e) {}
-    return JSON.stringify({ r: 'inprogress_alert', text: text.slice(0, 120) });
-  }
-
-  // Detect already completed, expired, or unavailable tasks inside panel
-  var isExpiredOrDone = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|d[ée]j[àa]\s+effectu[ée]e/i.test(text);
-  if (isExpiredOrDone) {
-    if (nextTask) {
-      scrollAndClick(nextTask);
-      return JSON.stringify({ r: 'next_task', expired: true });
-    } else if (close) {
-      scrollAndClick(close);
-    }
-    return JSON.stringify({ r: 'skipped', expired: true });
-  }
-
-  var isFollow = /Abonnement sur Instagram/i.test(text);
-  var isLike = /(J['’]aime|Like) sur Instagram/i.test(text) && !isFollow;
-  var isComment = /Commenter sur Instagram/i.test(text);
-  var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !window.__pbAllowLike;
-  var allowLike = !!window.__pbAllowLike;
-
-  // Une tache qu'on ne veut pas (commentaire, autre reseau, ou type desactive par le mode)
-  // ne doit JAMAIS etre demarree : passer a Tâche suivante si possible, sinon annuler/fermer.
-  if (isComment || (!isFollow && !isLike) || (isLike && !allowLike) || (isFollow && !allowFollow)) {
-    if (nextTask) {
-      scrollAndClick(nextTask);
-      return JSON.stringify({ r: 'next_task', text: text.slice(0, 120) });
-    }
-    var cancel = find(/Annuler la t[âa]che/i);
-    if (cancel) {
-      scrollAndClick(cancel);
-      return JSON.stringify({ r: 'skipped', text: text.slice(0, 120) });
-    }
-    if (close) {
-      scrollAndClick(close);
-    }
-    return JSON.stringify({ r: 'skipped', text: text.slice(0, 120) });
-  }
-
-  if (!start && !check && nextTask) {
-    scrollAndClick(nextTask);
-    return JSON.stringify({ r: 'next_task' });
-  }
-
-  var r = start ? 'start' : (check ? 'inprogress' : (close ? 'waiting' : 'next'));
-
-  return JSON.stringify({
-    r: r,
-    k: isLike ? 'like' : 'follow',
-    start: !!start,
-    check: !!check,
-    text: text.slice(0, 160)
-  });
 })()

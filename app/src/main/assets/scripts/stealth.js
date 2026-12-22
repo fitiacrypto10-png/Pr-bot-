@@ -1,4 +1,9 @@
 (function () {
+  if (window.__pbStealthApplied) {
+    return;
+  }
+  window.__pbStealthApplied = true;
+
   try {
     if (!window.chrome) {
       window.chrome = {};
@@ -19,9 +24,7 @@
     if (!window.chrome.loadTimes) {
       window.chrome.loadTimes = function () { return {}; };
     }
-  } catch (e) {
-    // rien
-  }
+  } catch (e) {}
 
   try {
     var real = navigator.plugins;
@@ -47,23 +50,24 @@
       fake.refresh = function () {};
       try {
         Object.setPrototypeOf(fake, Object.getPrototypeOf(real));
-      } catch (e) {
-        // rien
-      }
+      } catch (e) {}
       try {
-        Object.defineProperty(fake, Symbol.toStringTag, { value: 'PluginArray' });
-      } catch (e) {
-        // rien
-      }
-      Object.defineProperty(navigator, 'plugins', { get: function () { return fake; } });
+        Object.defineProperty(fake, Symbol.toStringTag, { value: 'PluginArray', configurable: true });
+      } catch (e) {}
+      Object.defineProperty(navigator, 'plugins', {
+        get: function () { return fake; },
+        configurable: true
+      });
     }
-  } catch (e) {
-    // rien
-  }
+  } catch (e) {}
 
   try {
+    // Per W3C Notifications spec, Notification.permission is 'default' (never 'prompt')
     if (window.Notification) {
-      Object.defineProperty(Notification, 'permission', { get: function () { return 'prompt'; } });
+      Object.defineProperty(Notification, 'permission', {
+        get: function () { return 'default'; },
+        configurable: true
+      });
     }
     if (navigator.permissions && navigator.permissions.query) {
       var realQuery = navigator.permissions.query.bind(navigator.permissions);
@@ -74,7 +78,5 @@
         return realQuery(p);
       };
     }
-  } catch (e) {
-    // rien
-  }
+  } catch (e) {}
 })()

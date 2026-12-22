@@ -50,19 +50,29 @@ object ScriptExecutor {
                   }
                 } catch (_) {}
               };
-              const __origLog = console.log;
-              const __origWarn = console.warn;
-              const __origError = console.error;
-              const __origInfo = console.info;
-              console.log = function() { __emit('LOG', arguments); __origLog && __origLog.apply(console, arguments); };
-              console.info = function() { __emit('INFO', arguments); __origInfo && __origInfo.apply(console, arguments); };
-              console.warn = function() { __emit('WARN', arguments); __origWarn && __origWarn.apply(console, arguments); };
-              console.error = function() { __emit('ERROR', arguments); __origError && __origError.apply(console, arguments); };
+              if (!window.__pbConsoleDepth) {
+                window.__pbConsoleDepth = 0;
+                window.__pbOrigConsole = {
+                  log: console.log,
+                  warn: console.warn,
+                  error: console.error,
+                  info: console.info
+                };
+              }
+              window.__pbConsoleDepth++;
+              const __orig = window.__pbOrigConsole;
+              console.log = function() { __emit('LOG', arguments); __orig.log && __orig.log.apply(console, arguments); };
+              console.info = function() { __emit('INFO', arguments); __orig.info && __orig.info.apply(console, arguments); };
+              console.warn = function() { __emit('WARN', arguments); __orig.warn && __orig.warn.apply(console, arguments); };
+              console.error = function() { __emit('ERROR', arguments); __orig.error && __orig.error.apply(console, arguments); };
               const __restore = function() {
-                console.log = __origLog;
-                console.warn = __origWarn;
-                console.error = __origError;
-                console.info = __origInfo;
+                window.__pbConsoleDepth = Math.max(0, (window.__pbConsoleDepth || 1) - 1);
+                if (window.__pbConsoleDepth === 0 && window.__pbOrigConsole) {
+                  console.log = window.__pbOrigConsole.log;
+                  console.warn = window.__pbOrigConsole.warn;
+                  console.error = window.__pbOrigConsole.error;
+                  console.info = window.__pbOrigConsole.info;
+                }
               };
               Promise.resolve().then(async function() {
                 $rawCode

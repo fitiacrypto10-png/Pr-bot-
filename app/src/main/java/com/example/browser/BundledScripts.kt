@@ -37,7 +37,7 @@ object BundledScripts {
 
     suspend fun syncMissingBundledScripts(context: Context, dao: AppDao) {
         val prefs = context.getSharedPreferences("pr_sry_bundled_sync", Context.MODE_PRIVATE)
-        val needsFullSyncAndEnable = !prefs.getBoolean("synced_all_active_v3", false)
+        val needsFullSyncAndEnable = !prefs.getBoolean("synced_all_active_v4", false)
         val existingByName = dao.getAllScripts().associateBy { it.name }
 
         for (meta in all) {
@@ -69,7 +69,7 @@ object BundledScripts {
             }
         }
         if (needsFullSyncAndEnable) {
-            prefs.edit().putBoolean("synced_all_active_v3", true).apply()
+            prefs.edit().putBoolean("synced_all_active_v4", true).apply()
         }
     }
 }

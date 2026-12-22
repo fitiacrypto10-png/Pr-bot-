@@ -439,8 +439,8 @@ class AutoTaskEngine(
                 }
                 updatePhase(RunnerPhase.SELECTING_TASK, searchLabel)
                 acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                val triedKeysJs = triedTaskKeys.joinToString(",") { "'${it.replace("'", "\\'")}' : 1" }
-                evalRaw(prView, "window.__pbTried = window.__pbTried || {}; window.__pbTried = Object.assign(window.__pbTried, { $triedKeysJs });")
+                val triedKeysJson = JSONObject(triedTaskKeys.associateWith { 1 }).toString()
+                evalRaw(prView, "window.__pbTried = window.__pbTried || {}; window.__pbTried = Object.assign(window.__pbTried, $triedKeysJson);")
                 val selectRes = evalScriptJson(prView, "auto_select.js")
                 val selectCode = selectRes?.optString("r", "none") ?: "none"
 
@@ -518,6 +518,15 @@ class AutoTaskEngine(
                         val key = selectRes?.optString("key", "") ?: ""
                         if (key.isNotEmpty()) {
                             triedTaskKeys.add(key)
+                            while (triedTaskKeys.size > 200) {
+                                val it = triedTaskKeys.iterator()
+                                if (it.hasNext()) {
+                                    it.next()
+                                    it.remove()
+                                } else {
+                                    break
+                                }
+                            }
                             lastSelectedKey = key
                         } else {
                             lastSelectedKey = null
@@ -744,8 +753,21 @@ class AutoTaskEngine(
     private suspend fun clearLastSelectedKey(prView: WebView, key: String?) {
         if (key.isNullOrEmpty()) return
         triedTaskKeys.remove(key)
-        val escaped = key.replace("\\", "\\\\").replace("'", "\\'")
-        evalRaw(prView, "if (window.__pbTried) { delete window.__pbTried['$escaped']; }")
+        val quoted = JSONObject.quote(key)
+        evalRaw(prView, "if (window.__pbTried) { delete window.__pbTried[$quoted]; }")
+    }
+
+    private fun normalizeIgUrlKey(url: String): String {
+        return url
+            .trim()
+            .substringBefore('#')
+            .substringBefore('?')
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .removePrefix("www.")
+            .removePrefix("m.")
+            .trimEnd('/')
+            .lowercase()
     }
 
     private suspend fun performInstagramTaskAction(
@@ -756,8 +778,9 @@ class AutoTaskEngine(
         taskKind: String,
         forceReload: Boolean,
     ): IgExecutionOutcome {
-        val currentUrl = lastLoadedIgUrl
-        val needLoad = forceReload || !currentUrl.contains(igUrl.removePrefix("https://www.").removePrefix("https://"), ignoreCase = true)
+        val currentKey = normalizeIgUrlKey(lastLoadedIgUrl)
+        val targetKey = normalizeIgUrlKey(igUrl)
+        val needLoad = forceReload || currentKey.isEmpty() || targetKey.isEmpty() || currentKey != targetKey
 
         updatePhase(RunnerPhase.LOADING_INSTAGRAM, "Chargement : ${igUrl.removePrefix("https://www.")}")
         _state.update { it.copy(currentTargetUrl = igUrl) }

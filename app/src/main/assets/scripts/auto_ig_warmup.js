@@ -49,7 +49,7 @@
     for (var d = 0; d < dismissBtns.length && d < 25; d++) {
       var btn = dismissBtns[d];
       var txt = (btn.innerText || btn.textContent || '').trim();
-      if (/^(Plus tard|Not Now|Cancel|Annuler|Ignorer)$/i.test(txt) && vis(btn)) {
+      if (/^(Plus tard|Not Now|Cancel|Annuler|Ignorer|Autoriser tous les cookies|Allow all cookies|Refuser les cookies optionnels|Decline optional cookies)$/i.test(txt) && vis(btn)) {
         safeClick(btn);
         break;
       }
@@ -60,18 +60,18 @@
 
     if (allowLike) {
       var reLike = /^(Like|J['’]aime|Aimer|J['’]aime cette publication|Like this post)$/i;
-      var reUnlike = /^(Unlike|Je n['’]aime plus|Ne plus aimer|J['’]aime plus|Supprimer le j['’]aime)$/i;
+      var reUnlike = /^(Unlike|Je n['’]aime plus|Ne plus aimer|J['’]aime plus|Supprimer le j['’]aime|Remove like)$/i;
       var vh = window.innerHeight || 800;
       var candidates = document.querySelectorAll('[aria-label], svg');
       for (var i = 0; i < candidates.length; i++) {
         var el = candidates[i];
         if (!vis(el)) continue;
         var r = el.getBoundingClientRect();
-        // Post heart must be well inside viewport
+        // Post heart must be well inside viewport and large enough (not a comment heart)
         if (r.top < 70 || r.bottom > vh - 70) continue;
-        if (r.width < 14 || r.height < 14) continue;
-        // Skip header, bottom nav, and comment heart icons
-        if (el.closest && el.closest('header, nav, ul ul, [role="dialog"] ul')) continue;
+        if (r.width < 18 || r.height < 18) continue;
+        // Skip header, bottom nav, footer, aside, and comment heart icons
+        if (el.closest && el.closest('header, nav, footer, aside, ul ul, [role="dialog"] ul')) continue;
 
         var label = el.getAttribute ? (el.getAttribute('aria-label') || '') : '';
         if (!label && el.querySelector) {
