@@ -112,25 +112,24 @@ private const val FRAGMENT_SHADER_GLSL = """
         vec3 lightDir2 = normalize(vec3(-uLightDir.x * 0.9, -uLightDir.y * 0.85, 0.48));
         float caustic = pow(max(dot(normal, normalize(lightDir2 + viewDir)), 0.0001), 6.0);
 
-        // Frosted translucent obsidian glass body
-        vec3 baseDark = vec3(0.055, 0.078, 0.125);
-        vec3 bodyGrad = mix(baseDark, uAccentColor.rgb * 0.45, 0.24 + 0.26 * rimBand + 0.18 * uActive);
+        // Crystal-clear translucent Liquid Glass body (matches iOS / Android 13+ clarity)
+        vec3 baseTint = mix(vec3(0.74, 0.88, 1.0), uAccentColor.rgb, 0.34 + 0.20 * uActive);
         float internalDepth = smoothstep(0.95, 0.05, npLen);
-        vec3 glassCol = mix(bodyGrad, baseDark * 0.85, internalDepth * 0.42);
+        vec3 glassCol = mix(baseTint * 0.42, vec3(0.08, 0.14, 0.24), internalDepth * 0.58);
 
-        glassCol += chromaticRim * 0.58;
-        glassCol += uAccentColor.rgb * caustic * (0.40 + 0.25 * uPulse);
-        glassCol += vec3(1.0, 1.0, 1.0) * (specSharp * 0.96 + specSoft);
-        glassCol += vec3(0.90, 0.96, 1.0) * fresnel * 0.62;
+        glassCol += chromaticRim * 0.72;
+        glassCol += uAccentColor.rgb * caustic * (0.48 + 0.26 * uPulse);
+        glassCol += vec3(1.0, 1.0, 1.0) * (specSharp * 0.98 + specSoft * 1.15);
+        glassCol += vec3(0.92, 0.97, 1.0) * fresnel * 0.78;
 
         // Crisp specular hairline edge right inside boundary
-        float edgeHairline = smoothstep(0.915, 0.975, npLen) * (1.0 - smoothstep(0.975, 1.0, npLen));
-        glassCol += vec3(1.0, 1.0, 1.0) * edgeHairline * 0.55;
+        float edgeHairline = smoothstep(0.905, 0.972, npLen) * (1.0 - smoothstep(0.972, 1.0, npLen));
+        glassCol += vec3(1.0, 1.0, 1.0) * edgeHairline * 0.72;
 
-        // Anti-aliased outer edge + premultiplied alpha for TextureView compositing
-        float edgeAA = smoothstep(1.0, 0.965, npLen);
-        float alpha = (0.72 + 0.22 * fresnel + 0.20 * specSharp) * edgeAA;
-        gl_FragColor = vec4(clamp(glassCol, 0.0, 1.0) * alpha, clamp(alpha, 0.0, 0.97));
+        // Crystal-clear center (~0.30 alpha) rising cleanly to luminous Fresnel bevel rim (~0.88)
+        float edgeAA = smoothstep(1.0, 0.962, npLen);
+        float alpha = (0.30 + 0.46 * fresnel + 0.24 * specSharp + 0.12 * rimBand) * edgeAA;
+        gl_FragColor = vec4(clamp(glassCol, 0.0, 1.0) * alpha, clamp(alpha, 0.0, 0.94));
     }
 """
 
@@ -354,7 +353,7 @@ private class LiquidGlassTextureView(context: Context) : TextureView(context),
                     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                     EGL14.eglSwapBuffers(eglDisplay, eglSurface)
 
-                    sleep(16L) // ~60 FPS smooth GPU shader
+                    sleep(if (activeFlag > 0.5f) 16L else 33L)
                 }
             } catch (_: Exception) {
                 // Fail gracefully without crashing UI

@@ -146,7 +146,7 @@ object BubbleCapabilities {
         isAndroid10OrAbove && !forceClassic
 
     fun effectiveBackdropBlur(forceClassic: Boolean): Boolean =
-        isAndroid10OrAbove && !forceClassic
+        isAndroid12OrAbove && !forceClassic
 
     fun rendererBadgeLabel(forceClassic: Boolean): String = when {
         !isAndroid10OrAbove -> "Classique (Android < 10)"

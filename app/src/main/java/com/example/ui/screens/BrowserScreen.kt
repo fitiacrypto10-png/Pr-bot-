@@ -632,8 +632,7 @@ fun BrowserWorkspace(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .graphicsLayer { alpha = if (isVisible) 1f else 0f },
+                .fillMaxWidth(),
         ) {
             val prIsActive = isVisible && activeSite == SiteTarget.PR_SOCIAL
             val igIsActive = isVisible && activeSite == SiteTarget.INSTAGRAM
@@ -642,8 +641,7 @@ fun BrowserWorkspace(
                 AndroidView(
                     modifier = Modifier
                         .fillMaxSize()
-                        .zIndex(if (prIsActive) 1f else 0f)
-                        .graphicsLayer { alpha = if (prIsActive) 1f else 0f },
+                        .zIndex(if (prIsActive) 1f else 0f),
                     factory = { ctx ->
                         RestrictedWebViewFactory.create(
                             context = ctx,
@@ -653,6 +651,7 @@ fun BrowserWorkspace(
                             callbacks = callbacks,
                         ).also {
                             webViewHolder.prWebView = it
+                            it.visibility = if (prIsActive) View.VISIBLE else View.INVISIBLE
                             it.onResume()
                             it.resumeTimers()
                             it.loadUrl(prPendingUrl)
@@ -660,6 +659,10 @@ fun BrowserWorkspace(
                     },
                     update = { view ->
                         val wasActive = view.tag as? Boolean == true
+                        val targetVisibility = if (prIsActive) View.VISIBLE else View.INVISIBLE
+                        if (view.visibility != targetVisibility) {
+                            view.visibility = targetVisibility
+                        }
                         view.isFocusable = prIsActive
                         view.isFocusableInTouchMode = prIsActive
                         view.importantForAccessibility = if (prIsActive) {
@@ -670,8 +673,6 @@ fun BrowserWorkspace(
                         if (prIsActive && !wasActive) {
                             view.onResume()
                             view.resumeTimers()
-                            view.bringToFront()
-                            view.requestLayout()
                             view.invalidate()
                         }
                         view.tag = prIsActive
@@ -683,8 +684,7 @@ fun BrowserWorkspace(
                 AndroidView(
                     modifier = Modifier
                         .fillMaxSize()
-                        .zIndex(if (igIsActive) 1f else 0f)
-                        .graphicsLayer { alpha = if (igIsActive) 1f else 0f },
+                        .zIndex(if (igIsActive) 1f else 0f),
                     factory = { ctx ->
                         RestrictedWebViewFactory.create(
                             context = ctx,
@@ -694,6 +694,7 @@ fun BrowserWorkspace(
                             callbacks = callbacks,
                         ).also {
                             webViewHolder.igWebView = it
+                            it.visibility = if (igIsActive) View.VISIBLE else View.INVISIBLE
                             if (activeSite == SiteTarget.INSTAGRAM || igPendingUrl != SiteTarget.INSTAGRAM.homeUrl) {
                                 it.onResume()
                                 it.resumeTimers()
@@ -703,6 +704,10 @@ fun BrowserWorkspace(
                     },
                     update = { view ->
                         val wasActive = view.tag as? Boolean == true
+                        val targetVisibility = if (igIsActive) View.VISIBLE else View.INVISIBLE
+                        if (view.visibility != targetVisibility) {
+                            view.visibility = targetVisibility
+                        }
                         view.isFocusable = igIsActive
                         view.isFocusableInTouchMode = igIsActive
                         view.importantForAccessibility = if (igIsActive) {
@@ -717,8 +722,6 @@ fun BrowserWorkspace(
                             if (!wasActive) {
                                 view.onResume()
                                 view.resumeTimers()
-                                view.bringToFront()
-                                view.requestLayout()
                                 view.invalidate()
                             }
                         }

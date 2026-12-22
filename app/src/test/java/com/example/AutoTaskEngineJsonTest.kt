@@ -97,6 +97,26 @@ class AutoTaskEngineJsonTest {
     fun batchLimitAndCooldownConstantsMatchSpecification() {
         assertEquals(50, AutoTaskEngine.BATCH_TASK_LIMIT)
         assertEquals(900, AutoTaskEngine.BATCH_COOLDOWN_SECONDS)
+        assertEquals(300, AutoTaskEngine.WARMUP_DURATION_SECONDS)
+        assertEquals(600, AutoTaskEngine.IDLE_REST_DURATION_SECONDS)
+        assertEquals(900, AutoTaskEngine.WARMUP_DURATION_SECONDS + AutoTaskEngine.IDLE_REST_DURATION_SECONDS)
+    }
+
+    @Test
+    fun calculateFirstCycleTargetAdaptsToTodayPreExistingTasks() {
+        // User example: 30 tasks already done today -> 20 remaining to reach 50
+        assertEquals(20, AutoTaskEngine.calculateFirstCycleTarget(30))
+        // 0 tasks done today -> 50
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(0))
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(-5))
+        // 48 tasks done today -> 2 remaining to reach 50
+        assertEquals(2, AutoTaskEngine.calculateFirstCycleTarget(48))
+        // Exactly 50 tasks done today -> start next fresh cycle of 50
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(50))
+        // 85 tasks done today -> 15 remaining to reach 100
+        assertEquals(15, AutoTaskEngine.calculateFirstCycleTarget(85))
+        // 100 tasks done today -> start next fresh cycle of 50
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(100))
     }
 
     @Test

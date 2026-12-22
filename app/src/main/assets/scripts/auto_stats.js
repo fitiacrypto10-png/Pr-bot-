@@ -71,15 +71,15 @@
     if (out.validated === undefined && cVal > 0) out.validated = cVal;
   }
 
-  // 6. "AUJOURD'HUI $X.XX Y" — require whitespace/separator between gain and task count
-  var tFull = text.match(/AUJOURD.{0,3}HUI\s*\$\s*(\d+(?:[.,]\d+)?)(?:\s+|[^\d.,$]+\s*)(\d{1,6})(?=[^\d.,]|$)/i);
+  // 6. "AUJOURD'HUI $X.XX Y" / "TODAY $X.XX Y" — require whitespace/separator between gain and task count
+  var tFull = text.match(/(?:AUJOURD.{0,3}HUI|TODAY)\s*\$\s*(\d+(?:[.,]\d+)?)(?:\s+|[^\d.,$]+\s*)(\d{1,6})(?=[^\d.,]|$)/i);
   if (tFull) {
     var gFull = parseFloat(String(tFull[1]).replace(',', '.'));
     var cFull = parseInt(tFull[2], 10);
     if (isFinite(gFull)) out.gain = gFull;
     if (isFinite(cFull)) out.count = cFull;
   } else {
-    var tGainOnly = text.match(/AUJOURD.{0,3}HUI\s*\$\s*(\d+(?:[.,]\d+)?)/i);
+    var tGainOnly = text.match(/(?:AUJOURD.{0,3}HUI|TODAY)\s*\$\s*(\d+(?:[.,]\d+)?)/i);
     if (tGainOnly) {
       var gOnly = parseFloat(String(tGainOnly[1]).replace(',', '.'));
       if (isFinite(gOnly)) out.gain = gOnly;

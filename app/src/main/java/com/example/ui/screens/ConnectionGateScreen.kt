@@ -90,8 +90,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -141,8 +142,10 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.highlight.HighlightStyle
 import com.kyant.backdrop.shadow.Shadow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.sin
 
 private val ChristmasRed = Color(0xFFDC2626)
@@ -200,28 +203,27 @@ fun ConnectionGateScreen(
                 .fillMaxSize()
                 .then(if (screenBackdrop != null) Modifier.layerBackdrop(screenBackdrop) else Modifier)
                 .background(ObsidianBg)
-                .drawBehind {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(ChristmasRed.copy(alpha = 0.22f), Color.Transparent),
-                            center = Offset(size.width * 0.14f, size.height * 0.16f),
-                            radius = size.width * 0.72f,
-                        )
+                .drawWithCache {
+                    val redBrush = Brush.radialGradient(
+                        colors = listOf(ChristmasRed.copy(alpha = 0.22f), Color.Transparent),
+                        center = Offset(size.width * 0.14f, size.height * 0.16f),
+                        radius = size.width * 0.72f,
                     )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(ChristmasGold.copy(alpha = 0.15f), Color.Transparent),
-                            center = Offset(size.width * 0.86f, size.height * 0.24f),
-                            radius = size.width * 0.65f,
-                        )
+                    val goldBrush = Brush.radialGradient(
+                        colors = listOf(ChristmasGold.copy(alpha = 0.15f), Color.Transparent),
+                        center = Offset(size.width * 0.86f, size.height * 0.24f),
+                        radius = size.width * 0.65f,
                     )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(EmeraldPrimary.copy(alpha = 0.18f), Color.Transparent),
-                            center = Offset(size.width * 0.50f, size.height * 0.88f),
-                            radius = size.width * 0.70f,
-                        )
+                    val emeraldBrush = Brush.radialGradient(
+                        colors = listOf(EmeraldPrimary.copy(alpha = 0.18f), Color.Transparent),
+                        center = Offset(size.width * 0.50f, size.height * 0.88f),
+                        radius = size.width * 0.70f,
                     )
+                    onDrawBehind {
+                        drawCircle(brush = redBrush)
+                        drawCircle(brush = goldBrush)
+                        drawCircle(brush = emeraldBrush)
+                    }
                 },
         )
 
@@ -713,6 +715,13 @@ fun ConnectionGateScreen(
 
 @Composable
 private fun FestiveSnowfallOverlay(modifier: Modifier = Modifier) {
+    var startSnow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(250)
+        startSnow = true
+    }
+    if (!startSnow) return
+
     val flakes = remember {
         listOf(
             SnowFlakeSpec(0.08f, 0.12f, 2.2f, 0.85f, 0.50f, 0.2f),
@@ -1585,35 +1594,55 @@ fun AnimatedWebpView(
     val context = LocalContext.current
     var currentDrawable by remember(resId) { mutableStateOf<Drawable?>(null) }
 
-    DisposableEffect(resId) {
-        val animDrawable: AnimatedImageDrawable? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                val source = ImageDecoder.createSource(context.resources, resId)
-                val d = ImageDecoder.decodeDrawable(source)
-                if (d is AnimatedImageDrawable) {
-                    d.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
-                    d.start()
-                    d
-                } else null
-            } catch (_: Throwable) {
+    LaunchedEffect(resId) {
+        val decoded = withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    val source = ImageDecoder.createSource(context.resources, resId)
+                    ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
+                        val w = info.size.width
+                        val h = info.size.height
+                        if (w > 320 || h > 444) {
+                            val ratio = minOf(320f / w.coerceAtLeast(1), 444f / h.coerceAtLeast(1))
+                            decoder.setTargetSize(
+                                (w * ratio).toInt().coerceAtLeast(1),
+                                (h * ratio).toInt().coerceAtLeast(1),
+                            )
+                        }
+                    }
+                } catch (_: Throwable) {
+                    null
+                }
+            } else {
                 null
-            }
-        } else {
-            null
+            } ?: ContextCompat.getDrawable(context, resId)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && decoded is AnimatedImageDrawable) {
+            decoded.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+            decoded.start()
+        }
+        currentDrawable = decoded
+    }
 
-        currentDrawable = animDrawable ?: ContextCompat.getDrawable(context, resId)
-
+    DisposableEffect(currentDrawable) {
+        val d = currentDrawable
         onDispose {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                (currentDrawable as? AnimatedImageDrawable)?.stop()
+                (d as? AnimatedImageDrawable)?.stop()
             }
         }
     }
 
+    val fadeAlpha by animateFloatAsState(
+        targetValue = if (currentDrawable != null) 1f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "webp_fade_in",
+    )
+
     AndroidView(
         factory = { ctx ->
             ImageView(ctx).apply {
+                setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
                 this.scaleType = scaleType
                 if (contentDescription != null) {
                     this.contentDescription = contentDescription
@@ -1622,9 +1651,12 @@ fun AnimatedWebpView(
             }
         },
         update = { imageView ->
-            currentDrawable?.let { imageView.setImageDrawable(it) }
+            val d = currentDrawable
+            if (d != null && imageView.drawable !== d) {
+                imageView.setImageDrawable(d)
+            }
         },
-        modifier = modifier,
+        modifier = modifier.alpha(fadeAlpha),
     )
 }
 

@@ -235,9 +235,11 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     }
 
     val noModalOpen = uiState.activeLoginSheet == null && !uiState.isEditorOpen && !uiState.showBlockedSheet
+    val isBrowserTabActive = uiState.isBrowserUnlocked && uiState.activeMainTab == MainTab.BROWSER
     val supportsAppBackdrop = BubbleCapabilities.effectiveBackdropBlur(uiState.bubbleForceClassic) &&
         uiState.bubbleEnabled &&
-        noModalOpen
+        noModalOpen &&
+        !isBrowserTabActive
     val appBackdrop = if (supportsAppBackdrop) rememberLayerBackdrop() else null
 
     Box(modifier = Modifier.fillMaxSize()) {

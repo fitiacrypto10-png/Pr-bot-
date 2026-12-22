@@ -26,6 +26,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.util.Locale
 import kotlin.coroutines.resume
+import kotlin.random.Random
 
 enum class TaskMode(val label: String) {
     FOLLOW_ONLY("Abonnements"),
@@ -124,6 +125,7 @@ class AutoTaskEngine(
 
     private val scriptCache = mutableMapOf<String, String>()
     private val triedTaskKeys = mutableSetOf<String>()
+    private var tasksSinceMyTasksSync = 0
 
     fun attachAccessor(webViewAccessor: WebViewAccessor) {
         accessor = webViewAccessor
@@ -311,7 +313,7 @@ class AutoTaskEngine(
     private suspend fun runLoop(acc: WebViewAccessor) {
         val initialMode = _state.value.mode
         var skipContinue = false
-        var tasksSinceMyTasksSync = 0
+        tasksSinceMyTasksSync = 0
         var emptyReloadCount = 0
 
         _state.update {
@@ -325,11 +327,40 @@ class AutoTaskEngine(
         }
         log("INFO", "PR SRY", "Système", "Démarré (mode : ${initialMode.label}, limite ${BATCH_TASK_LIMIT} tâches puis pause 15 min).")
 
-        // First peek Instagram username & snapshot baseline from https://pr.social/my-tasks before starting tasks
+        // First peek Instagram username & snapshot baseline from https://pr.social/my-tasks and today's count
         refreshIgUsername()
         val prViewInit = acc.getWebView(SiteTarget.PR_SOCIAL)
         if (prViewInit != null) {
             syncStatsFromMyTasks(acc, prViewInit, setAsBaseline = true)
+        }
+
+        // Calculate first cycle target taking into account tasks already done today (strictly todayCount, not all-time validated)
+        val todayDone = _state.value.stats.todayCount ?: 0
+        val firstCycleTarget = calculateFirstCycleTarget(todayDone, BATCH_TASK_LIMIT)
+        _state.update {
+            it.copy(
+                maxTasksPerSession = firstCycleTarget,
+                lastDetail = if (todayDone > 0 && firstCycleTarget < BATCH_TASK_LIMIT) {
+                    "Cycle #1 (0/$firstCycleTarget) · $todayDone faites aujourd'hui"
+                } else {
+                    "Cycle #1 (0/$BATCH_TASK_LIMIT) · Prêt"
+                },
+            )
+        }
+        if (todayDone > 0 && firstCycleTarget < BATCH_TASK_LIMIT) {
+            log(
+                "INFO",
+                "PR SRY",
+                "Système",
+                "$todayDone tâches déjà faites aujourd'hui. Objectif du 1er cycle : $firstCycleTarget tâches (pour atteindre 50 avant la pause de 15 min).",
+            )
+        } else {
+            log(
+                "INFO",
+                "PR SRY",
+                "Système",
+                "Objectif de cycle standard : $firstCycleTarget tâches avant la pause de 15 min.",
+            )
         }
 
         while (currentCoroutineContext().isActive) {
@@ -340,45 +371,26 @@ class AutoTaskEngine(
                 val allowLike = activeMode != TaskMode.FOLLOW_ONLY
 
                 if (current.completedInSession >= current.maxTasksPerSession) {
-                    val cooldownPrView = acc.getWebView(SiteTarget.PR_SOCIAL)
-                    if (cooldownPrView != null && tasksSinceMyTasksSync > 0) {
-                        syncStatsFromMyTasks(acc, cooldownPrView, setAsBaseline = false)
-                        tasksSinceMyTasksSync = 0
-                    }
-                    // Mandatory 15-minute cooldown after 50 tasks before resuming the next cycle
-                    log(
-                        "INFO",
-                        "PR SRY",
-                        "Système",
-                        "Limite de ${current.maxTasksPerSession} tâches atteinte — pause de 15 minutes avant reprise.",
-                    )
-                    onToast("50 tâches atteintes : pause de 15 min")
-                    for (sec in BATCH_COOLDOWN_SECONDS downTo 1) {
-                        _state.update {
-                            it.copy(
-                                phase = RunnerPhase.BATCH_COOLDOWN,
-                                batchRestRemainingSeconds = sec,
-                                lastDetail = "Reprise auto dans ${formatCountdownMmSs(sec)}",
-                                currentTargetUrl = "",
-                            )
-                        }
-                        delay(1000)
+                    executeBatchCooldownWithWarmup(acc, current.maxTasksPerSession)
+                    if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+                        break
                     }
                     val nextCycle = _state.value.cycleNumber + 1
                     _state.update {
                         it.copy(
                             completedInSession = 0,
+                            maxTasksPerSession = BATCH_TASK_LIMIT,
                             cycleNumber = nextCycle,
                             batchRestRemainingSeconds = 0,
                             phase = RunnerPhase.SELECTING_TASK,
-                            lastDetail = "Reprise cycle #$nextCycle (0/${it.maxTasksPerSession})",
+                            lastDetail = "Reprise cycle #$nextCycle (0/$BATCH_TASK_LIMIT)",
                         )
                     }
                     val resetPrView = acc.getWebView(SiteTarget.PR_SOCIAL)
                     if (resetPrView != null) {
                         evalRaw(resetPrView, "window.__pbScroll = 0; window.__pbWaitInProgress = 0;")
                     }
-                    log("INFO", "PR SRY", "Système", "Pause de 15 min terminée — lancement du cycle #$nextCycle.")
+                    log("INFO", "PR SRY", "Système", "Pause de 15 min terminée — lancement du cycle #$nextCycle ($BATCH_TASK_LIMIT tâches).")
                     continue
                 }
 
@@ -867,6 +879,119 @@ class AutoTaskEngine(
         } ?: false
     }
 
+    private suspend fun executeBatchCooldownWithWarmup(acc: WebViewAccessor, cycleLimit: Int) {
+        val cooldownPrView = acc.getWebView(SiteTarget.PR_SOCIAL)
+        if (cooldownPrView != null && tasksSinceMyTasksSync > 0) {
+            syncStatsFromMyTasks(acc, cooldownPrView, setAsBaseline = false)
+            tasksSinceMyTasksSync = 0
+        }
+
+        log(
+            "INFO",
+            "PR SRY",
+            "Système",
+            "Limite de $cycleLimit tâches atteinte — pause de 15 minutes (5 min défilement Instagram anti-ban + 10 min repos).",
+        )
+        onToast("50 tâches atteintes : pause de 15 min")
+
+        // 1. First 5 minutes: Instagram casual feed browsing & gentle human likes (minimum 2-3 likes max)
+        val igView = acc.getWebView(SiteTarget.INSTAGRAM)
+        if (igView != null) {
+            acc.switchVisibleSite(SiteTarget.INSTAGRAM)
+            val tokenBeforeWarmup = igPageLoadToken
+            acc.loadUrl(SiteTarget.INSTAGRAM, "https://www.instagram.com/")
+            var waitedIg = 0
+            while (igPageLoadToken == tokenBeforeWarmup && waitedIg < 8_000) {
+                delay(350)
+                waitedIg += 350
+            }
+            delay(1800)
+            log("INFO", "anti_ban", "Instagram", "Pause 15 min : Défilement humain anti-blocage (5 minutes)...")
+        }
+
+        var warmupLikesDone = 0
+        val maxWarmupLikes = Random.nextInt(2, MAX_WARMUP_LIKES + 1) // 2 to 3 likes total across the 5 minutes
+        var nextLikeEligibleSecond = BATCH_COOLDOWN_SECONDS - 45
+        var secondsUntilNextWarmupStep = 0
+        var warmupBlocked = false
+
+        var remaining = BATCH_COOLDOWN_SECONDS
+        while (remaining > IDLE_REST_DURATION_SECONDS && currentCoroutineContext().isActive && _state.value.isRunning) {
+            val warmupRemaining = remaining - IDLE_REST_DURATION_SECONDS
+            val activeIg = acc.getWebView(SiteTarget.INSTAGRAM)
+
+            if (!warmupBlocked && secondsUntilNextWarmupStep <= 0 && activeIg != null) {
+                val allowLike = warmupLikesDone < maxWarmupLikes &&
+                    remaining <= nextLikeEligibleSecond &&
+                    (Random.nextFloat() < 0.40f)
+
+                evalRaw(activeIg, "window.__pbWarmupAllowLike = ${if (allowLike) 1 else 0};")
+                val warmupRes = evalScriptJson(activeIg, "auto_ig_warmup.js")
+                val warmupCode = warmupRes?.optString("r", "") ?: ""
+                if (warmupRes?.optBoolean("rate", false) == true || warmupCode == "rate") {
+                    warmupBlocked = true
+                    log("WARN", "anti_ban", "Instagram", "Avertissement Instagram détecté pendant le défilement — arrêt des interactions et passage en repos.")
+                } else if (warmupCode == "liked") {
+                    warmupLikesDone++
+                    nextLikeEligibleSecond = remaining - Random.nextInt(60, 100)
+                    log("INFO", "anti_ban", "Instagram", "Photo likée sur le fil ($warmupLikesDone/$maxWarmupLikes).")
+                }
+                secondsUntilNextWarmupStep = Random.nextInt(4, 8)
+            }
+
+            val likeSummary = if (warmupLikesDone > 0) " · $warmupLikesDone like(s)" else ""
+            val detail = if (warmupBlocked) {
+                "Anti-ban Instagram · Repos anticipé (${formatCountdownMmSs(warmupRemaining)})"
+            } else {
+                "Anti-ban Instagram · Défilement (${formatCountdownMmSs(warmupRemaining)})$likeSummary"
+            }
+            _state.update {
+                it.copy(
+                    phase = RunnerPhase.BATCH_COOLDOWN,
+                    batchRestRemainingSeconds = remaining,
+                    lastDetail = detail,
+                    currentTargetUrl = "",
+                )
+            }
+
+            delay(1000)
+            remaining--
+            secondsUntilNextWarmupStep--
+        }
+
+        // 2. Remaining 10 minutes: Deep idle rest (switch back to PR.SOCIAL, zero Instagram interactions)
+        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+        acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
+        if (warmupLikesDone > 0) {
+            log(
+                "INFO",
+                "anti_ban",
+                "Instagram",
+                "Défilement anti-blocage terminé ($warmupLikesDone photos likées) — pause repos totale de 10 min.",
+            )
+        } else {
+            log(
+                "INFO",
+                "anti_ban",
+                "Instagram",
+                "Défilement anti-blocage terminé — pause repos totale de 10 min.",
+            )
+        }
+
+        while (remaining > 0 && currentCoroutineContext().isActive && _state.value.isRunning) {
+            _state.update {
+                it.copy(
+                    phase = RunnerPhase.BATCH_COOLDOWN,
+                    batchRestRemainingSeconds = remaining,
+                    lastDetail = "Pause repos 10 min · Reprise auto dans ${formatCountdownMmSs(remaining)}",
+                    currentTargetUrl = "",
+                )
+            }
+            delay(1000)
+            remaining--
+        }
+    }
+
     private suspend fun syncStatsFromMyTasks(
         acc: WebViewAccessor,
         prView: WebView,
@@ -928,7 +1053,7 @@ class AutoTaskEngine(
             }
         }
 
-        // Return immediately to PR.SOCIAL tasks list so automation starts/continues
+        // Return immediately to PR.SOCIAL tasks list and read today's count ("AUJOURD'HUI")
         val tokenBeforeTasks = prPageLoadToken
         acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
         var waitedBack = 0
@@ -936,7 +1061,12 @@ class AutoTaskEngine(
             delay(350)
             waitedBack += 350
         }
-        delay(900)
+        delay(1200)
+        evalScriptJson(prView, "auto_stats.js")?.let { homeStats ->
+            if (homeStats.optString("r") == "ok") {
+                applyStatsJson(homeStats, setAsBaseline = false)
+            }
+        }
         evalRaw(prView, "window.__pbSorted = 0; window.__pbScroll = 0; window.__pbWaitInProgress = 0;")
     }
 
@@ -978,7 +1108,16 @@ class AutoTaskEngine(
         const val MY_TASKS_SYNC_INTERVAL = 3
         const val BATCH_TASK_LIMIT = 50
         const val BATCH_COOLDOWN_SECONDS = 15 * 60 // 15 minutes
+        const val WARMUP_DURATION_SECONDS = 5 * 60 // 5 minutes Instagram anti-ban feed scroll & likes
+        const val IDLE_REST_DURATION_SECONDS = 10 * 60 // 10 minutes pure rest
+        const val MAX_WARMUP_LIKES = 3 // Max 2-3 likes spaced out during warmup
         const val RATE_LIMIT_COOLDOWN_SECONDS = 5 * 60 // 5 minutes safety cooldown
+
+        fun calculateFirstCycleTarget(todayTasksDone: Int, batchLimit: Int = BATCH_TASK_LIMIT): Int {
+            if (todayTasksDone <= 0) return batchLimit
+            val remainder = todayTasksDone % batchLimit
+            return if (remainder == 0) batchLimit else (batchLimit - remainder)
+        }
 
         fun formatCountdownMmSs(totalSeconds: Int): String {
             val safe = totalSeconds.coerceAtLeast(0)
