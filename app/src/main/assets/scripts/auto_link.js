@@ -18,7 +18,28 @@
     } catch (e) {
       u = raw;
     }
-    var m = u.match(/(?:https?:\/\/)?(?:www\.)?instagram\.com\/[A-Za-z0-9_.\-\/?=&%#]+/);
+    // Check S.browser_fallback_url inside Android intent:// links first
+    var fb = u.match(/browser_fallback_url=([^;\s]+)/);
+    if (fb && fb[1]) {
+      var fbUrl = fb[1];
+      try { fbUrl = decodeURIComponent(fbUrl); } catch (e2) {}
+      if (/instagram\.com/i.test(fbUrl)) {
+        u = fbUrl;
+      }
+    }
+    // Strip #Intent;...;end suffix if present
+    u = u.replace(/#Intent;[\s\S]*$/i, '');
+
+    // Convert instagram://user?username=foo deep links to https://www.instagram.com/foo/
+    var igDeepUser = u.match(/instagram:\/\/user\?[^#\s]*?username=([A-Za-z0-9_.]+)/i);
+    if (igDeepUser && igDeepUser[1]) {
+      return 'https://www.instagram.com/' + igDeepUser[1] + '/';
+    }
+
+    // Normalize instagr.am short domain to www.instagram.com
+    u = u.replace(/(?:https?:\/\/)?(?:www\.)?instagr\.am\//i, 'https://www.instagram.com/');
+
+    var m = u.match(/(?:https?:\/\/)?(?:[a-z0-9-]+\.)?instagram\.com\/[A-Za-z0-9_.\-\/?=&%#]+/i);
     if (!m) {
       return null;
     }
@@ -26,6 +47,7 @@
     if (link.indexOf('http') !== 0) {
       link = 'https://' + link;
     }
+    link = link.replace(/^(https?:\/\/(?:[a-z0-9-]+\.)?instagram\.com)\/_u\/([A-Za-z0-9_.]+)\/?/i, '$1/$2/');
     return link;
   }
 

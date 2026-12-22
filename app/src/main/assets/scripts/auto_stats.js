@@ -71,7 +71,7 @@
     if (out.validated === undefined && cVal > 0) out.validated = cVal;
   }
 
-  // 6. "AUJOURD'HUI $X.XX Y" / "TODAY $X.XX Y" — require whitespace/separator between gain and task count
+  // 6. "AUJOURD'HUI $X.XX Y" / "TODAY $X.XX Y" — handle same-line, reversed, or multi-node cards
   var tFull = text.match(/(?:AUJOURD.{0,3}HUI|TODAY)\s*\$\s*(\d+(?:[.,]\d+)?)(?:\s+|[^\d.,$]+\s*)(\d{1,6})(?=[^\d.,]|$)/i);
   if (tFull) {
     var gFull = parseFloat(String(tFull[1]).replace(',', '.'));
@@ -79,10 +79,36 @@
     if (isFinite(gFull)) out.gain = gFull;
     if (isFinite(cFull)) out.count = cFull;
   } else {
-    var tGainOnly = text.match(/(?:AUJOURD.{0,3}HUI|TODAY)\s*\$\s*(\d+(?:[.,]\d+)?)/i);
-    if (tGainOnly) {
-      var gOnly = parseFloat(String(tGainOnly[1]).replace(',', '.'));
-      if (isFinite(gOnly)) out.gain = gOnly;
+    var tRev = text.match(/(?:AUJOURD.{0,3}HUI|TODAY)\s*(\d{1,6})\s*(?:t[âa]ches?|tasks?)?\s*\$\s*(\d+(?:[.,]\d+)?)/i);
+    if (tRev) {
+      var cRev = parseInt(tRev[1], 10);
+      var gRev = parseFloat(String(tRev[2]).replace(',', '.'));
+      if (isFinite(cRev)) out.count = cRev;
+      if (isFinite(gRev)) out.gain = gRev;
+    } else {
+      var tGainOnly = text.match(/(?:AUJOURD.{0,3}HUI|TODAY)\s*\$\s*(\d+(?:[.,]\d+)?)/i);
+      if (tGainOnly) {
+        var gOnly = parseFloat(String(tGainOnly[1]).replace(',', '.'));
+        if (isFinite(gOnly)) out.gain = gOnly;
+      }
+    }
+  }
+  if (out.count === undefined) {
+    var allNodes = document.querySelectorAll('div, section, article, li, span, p');
+    for (var ti = 0; ti < allNodes.length && ti < 500; ti++) {
+      var nd = allNodes[ti];
+      var nt = (nd.innerText || '').replace(/\s+/g, ' ').trim();
+      if (nt.length > 0 && nt.length <= 70 && /^(?:AUJOURD.{0,3}HUI|TODAY)\b/i.test(nt)) {
+        var stripped = nt.replace(/\$\s*\d+(?:[.,]\d+)?/g, ' ');
+        var cm = stripped.match(/(?:^|[^\d.,])(\d{1,5})(?=[^\d.,]|$)/);
+        if (cm) {
+          var cDom = parseInt(cm[1], 10);
+          if (isFinite(cDom)) {
+            out.count = cDom;
+            break;
+          }
+        }
+      }
     }
   }
 

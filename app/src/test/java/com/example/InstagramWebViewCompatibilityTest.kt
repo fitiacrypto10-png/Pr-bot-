@@ -91,7 +91,15 @@ class InstagramWebViewCompatibilityTest {
     fun ignoresNativeAppDeepLinksSilently() {
         val deepLinks = listOf(
             "intent://instagram.com/_u/test/#Intent;package=com.instagram.android;scheme=https;end",
+            "intent://t.me/channel/#Intent;package=org.telegram.messenger;scheme=https;end",
             "instagram://login",
+            "instagram://user?username=testuser",
+            "tg://resolve?domain=testchannel",
+            "telegram://resolve?domain=testchannel",
+            "fb://profile/123",
+            "whatsapp://send?text=hi",
+            "mailto:test@example.com",
+            "tel:+33600000000",
             "market://details?id=com.instagram.android",
             "",
             "   ",
@@ -99,11 +107,50 @@ class InstagramWebViewCompatibilityTest {
         )
         deepLinks.forEach { url ->
             assertEquals(
-                "Expected deep-link/empty URL to be ignored silently: $url",
+                "Expected deep-link/empty URL to be ignored silently (main frame): $url",
                 NavigationDecision.IGNORE_SILENTLY,
                 RestrictedWebViewFactory.decideNavigation(url, isMainFrame = true),
             )
+            assertEquals(
+                "Expected deep-link/empty URL to be ignored silently (subframe): $url",
+                NavigationDecision.IGNORE_SILENTLY,
+                RestrictedWebViewFactory.decideNavigation(url, isMainFrame = false),
+            )
         }
+        assertEquals(
+            NavigationDecision.BLOCK_EXTERNAL,
+            RestrictedWebViewFactory.decideNavigation("https://t.me/somechannel", isMainFrame = true),
+        )
+    }
+
+    @Test
+    fun resolvesInAppInstagramUrlsFromDeepLinksWithoutLeavingApp() {
+        assertEquals(
+            "https://www.instagram.com/alice_1/",
+            RestrictedWebViewFactory.resolveInAppUrlFromDeepLink(
+                "intent://instagram.com/_u/alice_1/#Intent;package=com.instagram.android;scheme=https;end",
+            ),
+        )
+        assertEquals(
+            "https://www.instagram.com/p/C12345/",
+            RestrictedWebViewFactory.resolveInAppUrlFromDeepLink(
+                "intent://www.instagram.com/p/C12345/#Intent;package=com.instagram.android;S.browser_fallback_url=https%3A%2F%2Fwww.instagram.com%2Fp%2FC12345%2F;end",
+            ),
+        )
+        assertEquals(
+            "https://www.instagram.com/bob_99/",
+            RestrictedWebViewFactory.resolveInAppUrlFromDeepLink("instagram://user?username=bob_99"),
+        )
+        assertEquals(
+            null,
+            RestrictedWebViewFactory.resolveInAppUrlFromDeepLink("tg://resolve?domain=channel"),
+        )
+        assertEquals(
+            null,
+            RestrictedWebViewFactory.resolveInAppUrlFromDeepLink(
+                "intent://t.me/channel#Intent;package=org.telegram.messenger;scheme=https;end",
+            ),
+        )
     }
 
     @Test

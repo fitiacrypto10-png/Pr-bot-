@@ -86,11 +86,13 @@ import java.util.Locale
 fun ConsoleAndAccountsScreen(
     uiState: MainUiState,
     logs: List<ExecutionLogEntity>,
+    isIgnoringBatteryOptimizations: Boolean = true,
     onFilterChange: (LogFilter) -> Unit,
     onClearLogs: () -> Unit,
     onReconnectSite: (SiteTarget) -> Unit,
     onToggleBubbleEnabled: (Boolean) -> Unit,
     onToggleBubbleForceClassic: (Boolean) -> Unit,
+    onOpenBatterySettings: () -> Unit = {},
     onRequestDisconnectAll: () -> Unit,
     onDismissDisconnectDialog: () -> Unit,
     onConfirmDisconnectAll: () -> Unit,
@@ -374,6 +376,30 @@ fun ConsoleAndAccountsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                         )
+                        if (!isIgnoringBatteryOptimizations) {
+                            Spacer(Modifier.height(4.dp))
+                            OutlinedButton(
+                                onClick = onOpenBatterySettings,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, WarnAmber.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("console_battery_opt_button"),
+                            ) {
+                                Text(
+                                    text = "Autoriser en mode veille (Batterie sans restriction)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = WarnAmber,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = stringResource(R.string.gate_battery_opt_ok),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldText,
+                            )
+                        }
                         Text(
                             text = "Limite matérielle : si le téléphone est complètement éteint (hors tension), Android ne peut exécuter aucune application.",
                             style = MaterialTheme.typography.labelSmall,

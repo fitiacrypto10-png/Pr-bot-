@@ -2,12 +2,14 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -113,12 +115,15 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val autoRunnerState by viewModel.autoRunnerState.collectAsStateWithLifecycle()
     val scripts by viewModel.scripts.collectAsStateWithLifecycle()
-    val logs by viewModel.logs.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val webViewHolder = remember { DualWebViewHolder() }
     val context = LocalContext.current
 
     var pendingLaunchFromGate by remember { mutableStateOf(false) }
+    var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var isIgnoringBatteryOptimizations by remember {
+        mutableStateOf(checkIgnoringBatteryOptimizations(context))
+    }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -134,7 +139,8 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     val overlayPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { _ ->
-        if (Settings.canDrawOverlays(context)) {
+        canDrawOverlays = Settings.canDrawOverlays(context)
+        if (canDrawOverlays) {
             viewModel.setBubbleEnabled(true)
             viewModel.syncExternalOverlay()
             viewModel.showToast("Bulle flottante externe activée")
@@ -149,6 +155,31 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             Uri.parse("package:${context.packageName}"),
         )
         overlayPermissionLauncher.launch(intent)
+    }
+
+    val openBatterySettings: () -> Unit = {
+        try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            } else {
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${context.packageName}"),
+                )
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${context.packageName}"),
+                    )
+                )
+            } catch (_: Exception) {
+                // Safe no-op
+            }
+        }
     }
 
     val startRunnerWithNotificationCheck: () -> Unit = {
@@ -223,7 +254,12 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> viewModel.setAppInForeground(true)
+                Lifecycle.Event.ON_RESUME -> {
+                    canDrawOverlays = Settings.canDrawOverlays(context)
+                    isIgnoringBatteryOptimizations = checkIgnoringBatteryOptimizations(context)
+                    viewModel.setAppInForeground(true)
+                    viewModel.syncExternalOverlay()
+                }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.setAppInForeground(false)
                 else -> Unit
             }
@@ -398,8 +434,18 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                     ConnectionGateScreen(
                         uiState = uiState,
                         isRunnerRunning = autoRunnerState.isRunning,
+                        canDrawOverlays = canDrawOverlays,
+                        isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                         backdropEffectsEnabled = uiState.activeLoginSheet == null,
                         onConnectClick = viewModel::openLoginSheet,
+                        onToggleBubbleEnabled = { enabled ->
+                            viewModel.setBubbleEnabled(enabled)
+                            if (enabled && !Settings.canDrawOverlays(context)) {
+                                requestOverlayPermission()
+                            }
+                        },
+                        onRequestOverlayPermission = requestOverlayPermission,
+                        onOpenBatterySettings = openBatterySettings,
                         onStartFromGate = startFromGateWithNotificationCheck,
                         onUnlockBrowser = viewModel::unlockBrowser,
                     )
@@ -419,9 +465,11 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                 }
 
                 if (uiState.isBrowserUnlocked && uiState.activeMainTab == MainTab.CONSOLE) {
+                    val logs by viewModel.logs.collectAsStateWithLifecycle()
                     ConsoleAndAccountsScreen(
                         uiState = uiState,
                         logs = logs,
+                        isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                         onFilterChange = viewModel::setLogFilter,
                         onClearLogs = viewModel::clearLogs,
                         onReconnectSite = viewModel::openLoginSheet,
@@ -433,6 +481,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                             }
                         },
                         onToggleBubbleForceClassic = viewModel::setBubbleForceClassic,
+                        onOpenBatterySettings = openBatterySettings,
                         onRequestDisconnectAll = viewModel::openDisconnectDialog,
                         onDismissDisconnectDialog = viewModel::closeDisconnectDialog,
                         onConfirmDisconnectAll = {
@@ -450,12 +499,15 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
         }
 
         if (uiState.bubbleEnabled && noModalOpen) {
+            val quickScriptsForSite = remember(scripts, uiState.activeBrowserSite) {
+                scripts.filter {
+                    it.isEnabled && ScriptTarget.fromKey(it.targetSite).matches(uiState.activeBrowserSite)
+                }
+            }
             FloatingAssistantBubbleOverlay(
                 runner = autoRunnerState,
                 activeSite = uiState.activeBrowserSite,
-                quickScripts = scripts.filter {
-                    it.isEnabled && ScriptTarget.fromKey(it.targetSite).matches(uiState.activeBrowserSite)
-                },
+                quickScripts = quickScriptsForSite,
                 forceClassic = uiState.bubbleForceClassic,
                 hasBlockedAlert = uiState.lastBlockedBannerHost != null,
                 backdrop = appBackdrop,
@@ -551,3 +603,9 @@ private fun navBarItemColors() = NavigationBarItemDefaults.colors(
     unselectedIconColor = TextTertiary,
     unselectedTextColor = TextTertiary,
 )
+
+private fun checkIgnoringBatteryOptimizations(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+    return pm.isIgnoringBatteryOptimizations(context.packageName)
+}

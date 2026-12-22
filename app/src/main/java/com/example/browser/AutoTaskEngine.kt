@@ -277,6 +277,12 @@ class AutoTaskEngine(
                         )
                     } else it
                 }
+            } finally {
+                keepWebViewsAwake(
+                    acc.getWebView(SiteTarget.PR_SOCIAL),
+                    acc.getWebView(SiteTarget.INSTAGRAM),
+                    awake = false,
+                )
             }
         }
     }
@@ -284,6 +290,11 @@ class AutoTaskEngine(
     fun stop(reason: String = "PR SRY arrêté") {
         runnerJob?.cancel()
         runnerJob = null
+        keepWebViewsAwake(
+            accessor?.getWebView(SiteTarget.PR_SOCIAL),
+            accessor?.getWebView(SiteTarget.INSTAGRAM),
+            awake = false,
+        )
         _state.update {
             it.copy(
                 isRunning = false,
@@ -409,6 +420,7 @@ class AutoTaskEngine(
                     delay(1500)
                     continue
                 }
+                keepWebViewsAwake(prView, igView, awake = true)
 
                 // Sync live mode flags into PR.SOCIAL page context
                 evalRaw(
@@ -730,11 +742,15 @@ class AutoTaskEngine(
             acc.loadUrl(SiteTarget.INSTAGRAM, igUrl)
             var waited = 0
             while (igPageLoadToken == tokenBeforeLoad && waited < 12_000) {
+                if (waited > 0 && waited % 2_000 == 0) {
+                    keepWebViewsAwake(prView, igView, awake = true)
+                }
                 delay(400)
                 waited += 400
             }
             delay(2800)
         } else {
+            keepWebViewsAwake(prView, igView, awake = true)
             delay(1000)
         }
 
@@ -1147,6 +1163,9 @@ class AutoTaskEngine(
         while (remaining > IDLE_REST_DURATION_SECONDS && currentCoroutineContext().isActive && _state.value.isRunning) {
             val warmupRemaining = remaining - IDLE_REST_DURATION_SECONDS
             val activeIg = acc.getWebView(SiteTarget.INSTAGRAM)
+            if (remaining % 5 == 0) {
+                keepWebViewsAwake(acc.getWebView(SiteTarget.PR_SOCIAL), activeIg, awake = true)
+            }
 
             if (!warmupBlocked && secondsUntilNextWarmupStep <= 0 && activeIg != null) {
                 val allowLike = warmupLikesDone < maxWarmupLikes &&
@@ -1207,6 +1226,9 @@ class AutoTaskEngine(
         }
 
         while (remaining > 0 && currentCoroutineContext().isActive && _state.value.isRunning) {
+            if (remaining % 8 == 0) {
+                keepWebViewsAwake(acc.getWebView(SiteTarget.PR_SOCIAL), acc.getWebView(SiteTarget.INSTAGRAM), awake = true)
+            }
             _state.update {
                 it.copy(
                     phase = RunnerPhase.BATCH_COOLDOWN,
@@ -1311,6 +1333,22 @@ class AutoTaskEngine(
             }
         } finally {
             evalRaw(prView, "window.__pbForceCancel = 0; window.__pbWaitInProgress = 0;")
+        }
+    }
+
+    private fun keepWebViewsAwake(prView: WebView?, igView: WebView?, awake: Boolean) {
+        mainHandler.post {
+            listOfNotNull(prView, igView).forEach { wv ->
+                (wv as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground = awake
+                if (awake) {
+                    try {
+                        wv.onResume()
+                        wv.resumeTimers()
+                    } catch (_: Exception) {
+                        // Safe no-op if WebView is tearing down
+                    }
+                }
+            }
         }
     }
 

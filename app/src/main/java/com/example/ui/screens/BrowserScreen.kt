@@ -305,6 +305,25 @@ fun BrowserWorkspace(
                     }
                 }
             },
+            onRouteToSite = { targetSite, url ->
+                if (targetSite == SiteTarget.PR_SOCIAL) prErrorMessage = null
+                else igErrorMessage = null
+                val targetView = webViewHolder.get(targetSite)
+                if (targetSite == SiteTarget.INSTAGRAM) {
+                    igPendingUrl = url
+                } else {
+                    prPendingUrl = url
+                }
+                onSelectSite(targetSite)
+                if (targetView != null) {
+                    targetView.post {
+                        targetView.onResume()
+                        targetView.resumeTimers()
+                        targetView.loadUrl(url)
+                    }
+                }
+                true
+            },
         )
     }
 
@@ -384,27 +403,44 @@ fun BrowserWorkspace(
         }
     }
 
+    LaunchedEffect(autoRunnerState.isRunning) {
+        (webViewHolder.prWebView as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground =
+            autoRunnerState.isRunning
+        (webViewHolder.igWebView as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground =
+            autoRunnerState.isRunning
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, webViewHolder, autoRunnerState.isRunning) {
+        val wakeRunnables = mutableListOf<Runnable>()
         val observer = LifecycleEventObserver { _, event ->
             if (autoRunnerState.isRunning &&
                 (event == Lifecycle.Event.ON_PAUSE ||
                     event == Lifecycle.Event.ON_STOP ||
                     event == Lifecycle.Event.ON_RESUME)
             ) {
-                webViewHolder.prWebView?.apply {
-                    onResume()
-                    resumeTimers()
+                val wakeNow = {
+                    listOfNotNull(webViewHolder.prWebView, webViewHolder.igWebView).forEach { wv ->
+                        (wv as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground = true
+                        wv.onResume()
+                        wv.resumeTimers()
+                    }
                 }
-                webViewHolder.igWebView?.apply {
-                    onResume()
-                    resumeTimers()
+                wakeNow()
+                if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                    val r1 = Runnable { wakeNow() }
+                    val r2 = Runnable { wakeNow() }
+                    wakeRunnables.add(r1)
+                    wakeRunnables.add(r2)
+                    webViewHolder.prWebView?.postDelayed(r1, 160L)
+                    webViewHolder.prWebView?.postDelayed(r2, 620L)
                 }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            wakeRunnables.forEach { webViewHolder.prWebView?.removeCallbacks(it) }
         }
     }
 
@@ -648,6 +684,7 @@ fun BrowserWorkspace(
                             useSoftwareRendering = uiState.webViewSoftwareMode,
                             callbacks = callbacks,
                         ).also {
+                            it.keepAwakeInBackground = autoRunnerState.isRunning
                             webViewHolder.prWebView = it
                             it.visibility = if (prIsActive) View.VISIBLE else View.INVISIBLE
                             it.onResume()
@@ -656,24 +693,24 @@ fun BrowserWorkspace(
                         }
                     },
                     update = { view ->
-                        val wasActive = view.tag as? Boolean == true
-                        val targetVisibility = if (prIsActive) View.VISIBLE else View.INVISIBLE
-                        if (view.visibility != targetVisibility) {
-                            view.visibility = targetVisibility
+                        val prevActive = view.tag as? Boolean
+                        if (prevActive != prIsActive) {
+                            view.visibility = if (prIsActive) View.VISIBLE else View.INVISIBLE
+                            view.isFocusable = prIsActive
+                            view.isFocusableInTouchMode = prIsActive
+                            view.importantForAccessibility = if (prIsActive) {
+                                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                            } else {
+                                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                            }
+                            if (prIsActive) {
+                                view.onResume()
+                                view.resumeTimers()
+                            }
+                            view.tag = prIsActive
                         }
-                        view.isFocusable = prIsActive
-                        view.isFocusableInTouchMode = prIsActive
-                        view.importantForAccessibility = if (prIsActive) {
-                            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                        } else {
-                            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                        }
-                        if (prIsActive && !wasActive) {
-                            view.onResume()
-                            view.resumeTimers()
-                            view.invalidate()
-                        }
-                        view.tag = prIsActive
+                        (view as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground =
+                            autoRunnerState.isRunning
                     },
                 )
             }
@@ -689,6 +726,7 @@ fun BrowserWorkspace(
                             useSoftwareRendering = uiState.webViewSoftwareMode,
                             callbacks = callbacks,
                         ).also {
+                            it.keepAwakeInBackground = autoRunnerState.isRunning
                             webViewHolder.igWebView = it
                             it.visibility = if (igIsActive) View.VISIBLE else View.INVISIBLE
                             if (activeSite == SiteTarget.INSTAGRAM || igPendingUrl != SiteTarget.INSTAGRAM.homeUrl) {
@@ -699,29 +737,27 @@ fun BrowserWorkspace(
                         }
                     },
                     update = { view ->
-                        val wasActive = view.tag as? Boolean == true
-                        val targetVisibility = if (igIsActive) View.VISIBLE else View.INVISIBLE
-                        if (view.visibility != targetVisibility) {
-                            view.visibility = targetVisibility
-                        }
-                        view.isFocusable = igIsActive
-                        view.isFocusableInTouchMode = igIsActive
-                        view.importantForAccessibility = if (igIsActive) {
-                            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                        } else {
-                            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                        }
-                        if (igIsActive) {
-                            if (!autoRunnerState.isRunning && view.url.isNullOrBlank()) {
-                                view.loadUrl(igPendingUrl)
+                        val prevActive = view.tag as? Boolean
+                        if (prevActive != igIsActive) {
+                            view.visibility = if (igIsActive) View.VISIBLE else View.INVISIBLE
+                            view.isFocusable = igIsActive
+                            view.isFocusableInTouchMode = igIsActive
+                            view.importantForAccessibility = if (igIsActive) {
+                                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                            } else {
+                                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                             }
-                            if (!wasActive) {
+                            if (igIsActive) {
+                                if (!autoRunnerState.isRunning && view.url.isNullOrBlank()) {
+                                    view.loadUrl(igPendingUrl)
+                                }
                                 view.onResume()
                                 view.resumeTimers()
-                                view.invalidate()
                             }
+                            view.tag = igIsActive
                         }
-                        view.tag = igIsActive
+                        (view as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground =
+                            autoRunnerState.isRunning
                     },
                 )
             }
@@ -829,9 +865,25 @@ fun BrowserWorkspace(
                                             activeSite,
                                             tabState.currentUrl,
                                         )
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(externalUrl))
-                                        )
+                                        // Resolve strictly a web browser package (never Instagram/Telegram App Links)
+                                        val pm = context.packageManager
+                                        val probeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+                                        val resolvedBrowsers = pm.queryIntentActivities(probeIntent, 0)
+                                            .mapNotNull { it.activityInfo?.packageName }
+                                            .filter { pkg ->
+                                                pkg != context.packageName &&
+                                                    !pkg.contains("instagram", ignoreCase = true) &&
+                                                    !pkg.contains("telegram", ignoreCase = true)
+                                            }
+                                        val browserPkg = resolvedBrowsers.firstOrNull { it == "com.android.chrome" }
+                                            ?: resolvedBrowsers.firstOrNull()
+                                        if (browserPkg != null) {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(externalUrl)).apply {
+                                                    setPackage(browserPkg)
+                                                }
+                                            )
+                                        }
                                     } catch (_: Exception) {
                                         // No external browser available
                                     }

@@ -151,24 +151,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Keep Foreground Service, WakeLock, and External Overlay Bubble synchronized with PR SRY state
         viewModelScope.launch {
             var wasRunning = false
+            var lastPhase: com.example.browser.RunnerPhase? = null
+            var lastCompleted = -1
+            var lastShowOverlay = _uiState.value.bubbleEnabled
+            var lastServiceDispatchMs = 0L
             autoRunnerState.collect { runner ->
                 val state = _uiState.value
                 publishOverlaySnapshot(runner)
                 if (runner.isRunning) {
-                    wasRunning = true
-                    val title = if (runner.batchRestRemainingSeconds > 0) {
-                        "PR SRY · Pause ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
-                    } else {
-                        "PR SRY · Cycle #${runner.cycleNumber} (${runner.completedInSession}/${runner.maxTasksPerSession})"
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val criticalChange = !wasRunning ||
+                        runner.phase != lastPhase ||
+                        runner.completedInSession != lastCompleted ||
+                        state.bubbleEnabled != lastShowOverlay
+                    if (criticalChange || (now - lastServiceDispatchMs) >= 5_000L) {
+                        lastServiceDispatchMs = now
+                        lastPhase = runner.phase
+                        lastCompleted = runner.completedInSession
+                        lastShowOverlay = state.bubbleEnabled
+                        val title = if (runner.batchRestRemainingSeconds > 0) {
+                            "PR SRY · Pause ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
+                        } else {
+                            "PR SRY · Cycle #${runner.cycleNumber} (${runner.completedInSession}/${runner.maxTasksPerSession})"
+                        }
+                        AutoRunnerForegroundService.startOrUpdate(
+                            context = application,
+                            title = title,
+                            content = "${runner.phase.label} — ${runner.lastDetail}",
+                            showOverlay = state.bubbleEnabled,
+                        )
                     }
-                    AutoRunnerForegroundService.startOrUpdate(
-                        context = application,
-                        title = title,
-                        content = "${runner.phase.label} — ${runner.lastDetail}",
-                        showOverlay = state.bubbleEnabled,
-                    )
+                    wasRunning = true
                 } else if (wasRunning) {
                     wasRunning = false
+                    lastPhase = null
+                    lastCompleted = -1
                     AutoRunnerForegroundService.stopRunnerKeepOverlayIfNeeded(application)
                 }
             }

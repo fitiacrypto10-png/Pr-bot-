@@ -840,17 +840,19 @@ class SystemOverlayBubbleController(
             else -> Color.parseColor("#60A5FA")
         }
 
-        val badgeText = when {
-            isResting -> AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)
-            runner.isRunning -> "${runner.completedInSession}"
-            runner.stats.todayCount != null -> "${runner.stats.todayCount}"
-            else -> "PR"
+        val (badgeText, subBadgeText) = when {
+            isResting -> AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds) to "pause"
+            runner.isRunning || runner.completedInSession > 0 ->
+                "${runner.completedInSession}" to "/${runner.maxTasksPerSession}"
+            runner.stats.todayCount != null -> "${runner.stats.todayCount}" to "auj."
+            else -> "${runner.completedTotal}" to "/${runner.maxTasksPerSession}"
         }
 
         bubbleView?.let { bv ->
             bv.setLiquidGlassEnabled(nextLiquid)
             bv.accentColor = accentColor
             bv.badgeText = badgeText
+            bv.subBadgeText = subBadgeText
             bv.isRunning = runner.isRunning
             bv.invalidate()
         }
@@ -944,7 +946,8 @@ class SystemOverlayBubbleController(
         private var currentShape: BubbleDockShape = BubbleDockShape.ORB
         private var liquidGlassEnabled: Boolean = true
         var accentColor: Int = Color.parseColor("#10E89F")
-        var badgeText: String = "PR"
+        var badgeText: String = "0"
+        var subBadgeText: String = "/50"
         var isRunning: Boolean = false
         var hasLiveWindowBlur: Boolean = false
 
@@ -972,11 +975,19 @@ class SystemOverlayBubbleController(
         private val hairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val specArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(136, 9, 13, 22)
+        }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setShadowLayer(dp(4f), 0f, dp(1f), 0xB8000000.toInt())
+            setShadowLayer(dp(4f), 0f, dp(1f), 0xCC000000.toInt())
+        }
+        private val subTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(230, 226, 232, 240)
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         }
 
         private val glassPath = Path()
@@ -1060,10 +1071,10 @@ class SystemOverlayBubbleController(
                 repeatCount = ValueAnimator.INFINITE
                 interpolator = LinearInterpolator()
                 addUpdateListener { anim ->
-                    val now = android.os.SystemClock.uptimeMillis()
                     val activeMotion = isRunning || touchFactor > 0.02f || morphAnimator?.isRunning == true
-                    val minInterval = if (activeMotion) 32L else 120L
-                    if (now - lastShimmerFrameMs >= minInterval) {
+                    if (!activeMotion) return@addUpdateListener
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastShimmerFrameMs >= 42L) {
                         lastShimmerFrameMs = now
                         shimmerPhase = anim.animatedValue as Float
                         invalidate()
@@ -1200,14 +1211,11 @@ class SystemOverlayBubbleController(
                 hairlinePaint.color = accentColor
                 canvas.drawPath(glassPath, hairlinePaint)
 
-                val dotRadius = dp(2.9f)
+                val dotRadius = dp(2.7f)
                 dotPaint.color = accentColor
-                canvas.drawCircle(cx, rect.top + dp(10.5f), dotRadius, dotPaint)
+                canvas.drawCircle(cx, rect.top + dp(9.5f), dotRadius, dotPaint)
 
-                textPaint.textSize = if (badgeText.length >= 4) dp(9.0f) else dp(11.8f)
-                val fm = textPaint.fontMetrics
-                val textY = rect.top + innerH * 0.62f - (fm.ascent + fm.descent) / 2f
-                canvas.drawText(badgeText, cx, textY, textPaint)
+                drawCounterBadge(canvas, cx, cy, innerW)
                 return
             }
 
@@ -1358,15 +1366,27 @@ class SystemOverlayBubbleController(
                 specArcPaint,
             )
 
-            // 7. Compact status dot & razor-sharp label
-            val dotRadius = dp(2.9f)
+            // 7. Compact status dot & razor-sharp dual-line counter badge
+            val dotRadius = dp(2.7f)
             dotPaint.color = accentColor
-            canvas.drawCircle(cx, rect.top + dp(10.5f), dotRadius, dotPaint)
+            canvas.drawCircle(cx, rect.top + dp(9.5f), dotRadius, dotPaint)
 
-            textPaint.textSize = if (badgeText.length >= 4) dp(9.0f) else dp(11.8f)
+            drawCounterBadge(canvas, cx, cy, innerW)
+        }
+
+        private fun drawCounterBadge(canvas: Canvas, cx: Float, cy: Float, innerW: Float) {
+            canvas.drawCircle(cx, cy + dp(2f), innerW * 0.34f, scrimPaint)
+            textPaint.textSize = if (badgeText.length >= 4) dp(9.5f) else dp(13.0f)
             val fm = textPaint.fontMetrics
-            val textY = rect.top + innerH * 0.62f - (fm.ascent + fm.descent) / 2f
-            canvas.drawText(badgeText, cx, textY, textPaint)
+            val mainY = cy - dp(1f) - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(badgeText, cx, mainY, textPaint)
+
+            if (subBadgeText.isNotEmpty()) {
+                subTextPaint.textSize = dp(7.8f)
+                val sfm = subTextPaint.fontMetrics
+                val subY = cy + dp(10.5f) - (sfm.ascent + sfm.descent) / 2f
+                canvas.drawText(subBadgeText, cx, subY, subTextPaint)
+            }
         }
     }
 }

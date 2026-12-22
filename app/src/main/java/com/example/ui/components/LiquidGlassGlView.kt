@@ -197,6 +197,8 @@ private class LiquidGlassTextureView(context: Context) : TextureView(context),
     @Volatile private var activeFlag = 0f
 
     private var renderThread: RenderThread? = null
+    private val renderLock = Object()
+    @Volatile private var needsFrame = true
 
     init {
         isOpaque = false
@@ -212,22 +214,36 @@ private class LiquidGlassTextureView(context: Context) : TextureView(context),
         lightY: Float,
         active: Boolean,
     ) {
+        val nextActive = if (active) 1f else 0f
+        val changed = accentR != r || accentG != g || accentB != b || accentA != a ||
+            this.lightX != lightX || this.lightY != lightY || activeFlag != nextActive
+        if (!changed) return
         accentR = r
         accentG = g
         accentB = b
         accentA = a
         this.lightX = lightX
         this.lightY = lightY
-        activeFlag = if (active) 1f else 0f
+        activeFlag = nextActive
+        requestFrame()
+    }
+
+    private fun requestFrame() {
+        synchronized(renderLock) {
+            needsFrame = true
+            renderLock.notifyAll()
+        }
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         stopRenderer()
+        needsFrame = true
         renderThread = RenderThread(surface, width, height).also { it.start() }
     }
 
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
         renderThread?.updateSize(width, height)
+        requestFrame()
     }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
@@ -258,6 +274,9 @@ private class LiquidGlassTextureView(context: Context) : TextureView(context),
 
         fun shutdown() {
             running.set(false)
+            synchronized(renderLock) {
+                renderLock.notifyAll()
+            }
             try {
                 join(300)
             } catch (_: InterruptedException) {
@@ -328,12 +347,25 @@ private class LiquidGlassTextureView(context: Context) : TextureView(context),
                 val startNs = System.nanoTime()
 
                 while (running.get()) {
+                    val isCurrentlyActive = activeFlag > 0.5f
+                    if (!isCurrentlyActive) {
+                        synchronized(renderLock) {
+                            while (running.get() && activeFlag <= 0.5f && !needsFrame) {
+                                renderLock.wait(1000L)
+                            }
+                            needsFrame = false
+                        }
+                        if (!running.get()) break
+                    } else {
+                        needsFrame = false
+                    }
+
                     val w = viewportWidth.coerceAtLeast(1)
                     val h = viewportHeight.coerceAtLeast(1)
                     val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).toFloat()
                     val cycleTime = (elapsedSec % 18f)
-                    val pulseSpeed = if (activeFlag > 0.5f) 2.4f else 1.15f
-                    val pulse = 0.5f + 0.5f * kotlin.math.sin(elapsedSec * pulseSpeed)
+                    val pulseSpeed = if (activeFlag > 0.5f) 2.2f else 0f
+                    val pulse = if (activeFlag > 0.5f) 0.5f + 0.5f * kotlin.math.sin(elapsedSec * pulseSpeed) else 0.35f
 
                     GLES20.glViewport(0, 0, w, h)
                     GLES20.glClearColor(0f, 0f, 0f, 0f)
@@ -353,7 +385,9 @@ private class LiquidGlassTextureView(context: Context) : TextureView(context),
                     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                     EGL14.eglSwapBuffers(eglDisplay, eglSurface)
 
-                    sleep(if (activeFlag > 0.5f) 16L else 33L)
+                    if (activeFlag > 0.5f) {
+                        sleep(42L)
+                    }
                 }
             } catch (_: Exception) {
                 // Fail gracefully without crashing UI

@@ -622,76 +622,104 @@ fun FloatingAssistantBubbleOverlay(
                 )
             }
 
-            // Crisp Foreground Icon / Live Task Counter
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (isExpanded) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Fermer le menu",
-                        tint = TextPrimary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                } else if (isAlert) {
-                    Icon(
-                        imageVector = Icons.Filled.Warning,
-                        contentDescription = "Alerte active",
-                        tint = BlockedRose,
-                        modifier = Modifier.size(20.dp),
-                    )
-                } else if (isBatchRest) {
-                    Text(
-                        text = AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = WarnAmber,
-                    )
-                    Text(
-                        text = "pause",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 8.sp,
-                        color = TextPrimary.copy(alpha = 0.85f),
-                    )
-                } else if (runner.isRunning) {
-                    Text(
-                        text = labelText,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = EmeraldText,
-                    )
-                    Text(
-                        text = "/${runner.maxTasksPerSession}",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 8.5.sp,
-                        color = TextPrimary.copy(alpha = 0.85f),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.Bolt,
-                        contentDescription = "Contrôles rapides",
-                        tint = TextPrimary,
-                        modifier = Modifier.size(21.dp),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (activeSite == SiteTarget.PR_SOCIAL) PrSocialBlue
-                                    else PrSocialBlue.copy(alpha = 0.45f)
-                                ),
+            // Crisp Foreground Icon / Live Task Counter with high-contrast scrim
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        ObsidianBg.copy(
+                            alpha = if (useLiquidGlass) 0.54f else 0.72f
                         )
-                        Box(
-                            modifier = Modifier
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (activeSite == SiteTarget.INSTAGRAM) InstagramMagenta
-                                    else InstagramMagenta.copy(alpha = 0.45f)
-                                ),
-                        )
+                    )
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    when {
+                        isExpanded -> {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Fermer le menu",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        isAlert -> {
+                            Icon(
+                                imageVector = Icons.Filled.Warning,
+                                contentDescription = "Alerte active",
+                                tint = BlockedRose,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        isBatchRest -> {
+                            Text(
+                                text = AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = WarnAmber,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "pause",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 8.sp,
+                                color = TextPrimary,
+                                maxLines = 1,
+                            )
+                        }
+                        runner.isRunning || runner.completedInSession > 0 -> {
+                            Text(
+                                text = "${runner.completedInSession}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (runner.isRunning) EmeraldText else TextPrimary,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "/${runner.maxTasksPerSession}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 8.5.sp,
+                                color = TextPrimary.copy(alpha = 0.88f),
+                                maxLines = 1,
+                            )
+                        }
+                        runner.stats.todayCount != null -> {
+                            Text(
+                                text = "${runner.stats.todayCount}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "auj.",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 8.sp,
+                                color = EmeraldText,
+                                maxLines = 1,
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = "${runner.completedTotal}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "/${runner.maxTasksPerSession}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 8.sp,
+                                color = TextPrimary.copy(alpha = 0.82f),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -708,30 +736,39 @@ private fun LiquidGlassBubbleVisual(
     isDragging: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "liquid_glass_anim")
-    val time by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 18f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "glass_time",
-    )
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isActive) 1300 else 2800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "glass_pulse",
-    )
+    val shouldAnimate = isActive || isDragging
+    val time: Float
+    val pulse: Float
+    if (shouldAnimate) {
+        val infiniteTransition = rememberInfiniteTransition(label = "liquid_glass_anim")
+        time = infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 18f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 12000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "glass_time",
+        ).value
+        pulse = infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "glass_pulse",
+        ).value
+    } else {
+        // Static crystal state when idle so the WebView receives full GPU/frame headroom
+        time = 2.4f
+        pulse = 0.35f
+    }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         AgslLiquidGlassSphere(
             accentColor = accentColor,
-            isActive = isActive || isDragging,
+            isActive = shouldAnimate,
             lightOffsetX = lightOffsetX,
             lightOffsetY = lightOffsetY,
             time = time,
@@ -741,7 +778,7 @@ private fun LiquidGlassBubbleVisual(
     } else {
         OpenGlLiquidGlassSphere(
             accentColor = accentColor,
-            isActive = isActive || isDragging,
+            isActive = shouldAnimate,
             lightOffsetX = lightOffsetX,
             lightOffsetY = lightOffsetY,
             modifier = modifier,
@@ -972,13 +1009,38 @@ private fun BubbleQuickControlPanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = runner.phase.label,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = runner.phase.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Surface(
+                            color = accentColor.copy(alpha = 0.22f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
+                        ) {
+                            val badgeCounter = if (runner.phase == RunnerPhase.BATCH_COOLDOWN && runner.batchRestRemainingSeconds > 0) {
+                                AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)
+                            } else {
+                                "${runner.completedInSession}/${runner.maxTasksPerSession}"
+                            }
+                            Text(
+                                text = badgeCounter,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                     val userSuffix = runner.igUsername?.let { " · @$it" } ?: ""
                     val balSuffix = (runner.stats.balance ?: runner.stats.paidTotal)?.let {
                         String.format(Locale.US, " · $%.2f", it)

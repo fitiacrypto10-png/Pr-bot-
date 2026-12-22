@@ -52,8 +52,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
@@ -72,6 +74,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -133,6 +137,8 @@ import com.example.ui.theme.RoyaleGoldContainer
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.WarnAmber
+import com.example.ui.theme.WarnAmberContainer
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -150,8 +156,13 @@ import kotlinx.coroutines.launch
 fun ConnectionGateScreen(
     uiState: MainUiState,
     isRunnerRunning: Boolean = false,
+    canDrawOverlays: Boolean = false,
+    isIgnoringBatteryOptimizations: Boolean = true,
     backdropEffectsEnabled: Boolean = true,
     onConnectClick: (SiteTarget) -> Unit,
+    onToggleBubbleEnabled: (Boolean) -> Unit = {},
+    onRequestOverlayPermission: () -> Unit = {},
+    onOpenBatterySettings: () -> Unit = {},
     onStartFromGate: () -> Unit,
     onUnlockBrowser: () -> Unit,
 ) {
@@ -392,12 +403,167 @@ fun ConnectionGateScreen(
                     onClick = { onConnectClick(SiteTarget.INSTAGRAM) },
                 )
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
+
+                // Visible Floating Bubble Activation Card right from first launch (never buried in 3-dot menu)
+                Surface(
+                    color = ObsidianSurface,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.bubbleEnabled) EmeraldPrimary.copy(alpha = 0.45f) else ObsidianBorder,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .staggeredEntrance(index = 6, animateMotion = animateMotion),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(if (uiState.bubbleEnabled) EmeraldContainer else ObsidianSurfaceElevated),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Layers,
+                                    contentDescription = null,
+                                    tint = if (uiState.bubbleEnabled) EmeraldPrimary else TextTertiary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.gate_bubble_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                )
+                                Text(
+                                    text = when {
+                                        !uiState.bubbleEnabled -> stringResource(R.string.gate_bubble_disabled)
+                                        canDrawOverlays -> stringResource(R.string.gate_bubble_active_everywhere)
+                                        else -> stringResource(R.string.gate_bubble_needs_overlay)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = when {
+                                        !uiState.bubbleEnabled -> TextTertiary
+                                        canDrawOverlays -> EmeraldText
+                                        else -> WarnAmber
+                                    },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = uiState.bubbleEnabled,
+                                onCheckedChange = onToggleBubbleEnabled,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = EmeraldOnPrimary,
+                                    checkedTrackColor = EmeraldPrimary,
+                                ),
+                                modifier = Modifier.testTag("gate_bubble_switch"),
+                            )
+                        }
+
+                        if (uiState.bubbleEnabled && !canDrawOverlays) {
+                            Button(
+                                onClick = onRequestOverlayPermission,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldContainer,
+                                    contentColor = EmeraldText,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("gate_overlay_permission_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Layers,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.gate_bubble_authorize),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!isIgnoringBatteryOptimizations) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        color = WarnAmberContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, WarnAmber.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BatteryChargingFull,
+                                contentDescription = null,
+                                tint = WarnAmber,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.gate_battery_opt_title),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextPrimary,
+                                )
+                                Text(
+                                    text = stringResource(R.string.gate_battery_opt_needed),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = onOpenBatterySettings,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, WarnAmber.copy(alpha = 0.65f)),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("gate_battery_opt_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.gate_battery_opt_action),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = WarnAmber,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
 
                 // Security Note (blur only on Android 12+ and not normal mode)
                 Box(
                     modifier = Modifier
-                        .staggeredEntrance(index = 6, animateMotion = animateMotion)
+                        .staggeredEntrance(index = 7, animateMotion = animateMotion)
                         .then(
                             if (screenBackdrop != null) {
                                 Modifier

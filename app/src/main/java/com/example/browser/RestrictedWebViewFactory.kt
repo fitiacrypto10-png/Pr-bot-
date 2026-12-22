@@ -34,6 +34,7 @@ data class WebViewCallbacks(
     val onPageCommitVisible: (SiteTarget, String) -> Unit = { _, _ -> },
     val onPageError: (SiteTarget, String) -> Unit = { _, _ -> },
     val onRendererGone: (SiteTarget, Boolean) -> Unit = { _, _ -> },
+    val onRouteToSite: ((SiteTarget, String) -> Boolean)? = null,
 )
 
 internal enum class NavigationDecision {
@@ -74,21 +75,67 @@ object RestrictedWebViewFactory {
     }
 
     /**
-     * Mirrors Chrome behavior for subframes/internal schemes so Instagram's cross-site auth/storage
-     * iframes (e.g. facebook.com/ig_xsite_user_info/, fbsbx.com, about:blank, data:, blob:) work
-     * cleanly, while keeping top-level navigation strictly locked to pr.social and instagram.com.
+     * Resolves an in-app HTTPS URL (pr.social or instagram.com) from an intent:// or
+     * instagram:// deep-link or l.instagram.com redirect wrapper, returning null if it points
+     * anywhere external (such as Telegram or Play Store) so native apps are never launched.
+     */
+    internal fun resolveInAppUrlFromDeepLink(rawUrl: String?): String? {
+        if (rawUrl.isNullOrBlank()) return null
+        val trimmed = rawUrl.trim()
+        val lower = trimmed.lowercase()
+
+        if (lower.startsWith("intent://")) {
+            // 1. Check S.browser_fallback_url=... inside #Intent;...;end
+            val fallbackMatch = Regex("""(?:^|[;?])S\.browser_fallback_url=([^;]+)""").find(trimmed)
+            if (fallbackMatch != null) {
+                val decoded = try {
+                    java.net.URLDecoder.decode(fallbackMatch.groupValues[1], "UTF-8")
+                } catch (_: Exception) {
+                    fallbackMatch.groupValues[1]
+                }
+                if (DomainWhitelist.validateUrl(decoded).isAllowed) {
+                    return decoded
+                }
+            }
+            // 2. Otherwise convert intent://<host>/<path>#Intent;... to https://<host>/<path>
+            val withoutPrefix = trimmed.substring("intent://".length)
+            val beforeIntent = withoutPrefix.substringBefore("#Intent").trimEnd('#')
+            if (beforeIntent.isNotBlank()) {
+                val normalizedPath = beforeIntent.replace(
+                    Regex("""^(?:www\.)?instagram\.com/_u/([A-Za-z0-9_.]+)/?"""),
+                    "www.instagram.com/$1/",
+                )
+                val candidate = "https://$normalizedPath"
+                if (DomainWhitelist.validateUrl(candidate).isAllowed) {
+                    return candidate
+                }
+            }
+            return null
+        }
+
+        if (lower.startsWith("instagram://")) {
+            val userMatch = Regex("""[?&]username=([A-Za-z0-9_.]+)""").find(trimmed)
+            if (userMatch != null) {
+                return "https://www.instagram.com/${userMatch.groupValues[1]}/"
+            }
+            return null
+        }
+
+        return null
+    }
+
+    /**
+     * Mirrors Chrome behavior for HTTPS subframes/internal schemes so Instagram's cross-site
+     * auth/storage iframes (e.g. facebook.com/ig_xsite_user_info/, fbsbx.com, about:blank,
+     * data:, blob:) work cleanly, while blocking ALL native app deep-link schemes
+     * (intent://, instagram://, tg://, telegram://, market://, fb://, whatsapp://, etc.)
+     * in both main frames and subframes and keeping top-level navigation strictly locked to
+     * pr.social and instagram.com.
      */
     internal fun decideNavigation(rawUrl: String?, isMainFrame: Boolean): NavigationDecision {
         if (rawUrl.isNullOrBlank()) return NavigationDecision.IGNORE_SILENTLY
-        val lower = rawUrl.trim().lowercase()
-
-        // Never leave the browser for native app deep-links (intent://, instagram://, market://)
-        if (lower.startsWith("intent://") ||
-            lower.startsWith("instagram://") ||
-            lower.startsWith("market://")
-        ) {
-            return NavigationDecision.IGNORE_SILENTLY
-        }
+        val trimmed = rawUrl.trim()
+        val lower = trimmed.lowercase()
 
         // Always allow internal browser/WebView virtual schemes
         if (lower.startsWith("about:") ||
@@ -99,13 +146,28 @@ object RestrictedWebViewFactory {
             return NavigationDecision.ALLOW
         }
 
-        // Allow embedded subframes required by Instagram/Meta (just like Chrome)
+        // Extract explicit scheme (e.g. "https", "http", "intent", "instagram", "tg", "market")
+        val colonIdx = lower.indexOf(':')
+        val slashIdx = lower.indexOf('/')
+        val scheme = if (colonIdx > 0 && (slashIdx < 0 || colonIdx < slashIdx)) {
+            lower.substring(0, colonIdx)
+        } else {
+            ""
+        }
+
+        // Never leave the browser for ANY native app deep-link or custom URI scheme
+        // (both main frame and embedded subframes)
+        if (scheme != "https" && scheme != "http") {
+            return NavigationDecision.IGNORE_SILENTLY
+        }
+
+        // Allow embedded HTTPS subframes required by Instagram/Meta (just like Chrome)
         if (!isMainFrame) {
             return NavigationDecision.ALLOW
         }
 
         // Strict top-level guard: ONLY pr.social and instagram.com (HTTPS)
-        val verdict = DomainWhitelist.validateUrl(rawUrl)
+        val verdict = DomainWhitelist.validateUrl(trimmed)
         return if (verdict.isAllowed) {
             NavigationDecision.ALLOW
         } else {
@@ -129,17 +191,34 @@ object RestrictedWebViewFactory {
         }
     }
 
+    /**
+     * WebView subclass that keeps Chromium's compositor & JS timers active while PR SRY
+     * runs in the background or when the phone screen is locked/off.
+     */
+    class KeepAliveWebView(context: Context) : WebView(context) {
+        @Volatile
+        var keepAwakeInBackground: Boolean = false
+
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            if (keepAwakeInBackground && visibility != View.VISIBLE) {
+                super.onWindowVisibilityChanged(View.VISIBLE)
+            } else {
+                super.onWindowVisibilityChanged(visibility)
+            }
+        }
+    }
+
     fun create(
         context: Context,
         site: SiteTarget,
         attachScriptBridge: Boolean,
         useSoftwareRendering: Boolean = false,
         callbacks: WebViewCallbacks,
-    ): WebView {
+    ): KeepAliveWebView {
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
 
-        return WebView(context).apply {
+        return KeepAliveWebView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -226,20 +305,48 @@ object RestrictedWebViewFactory {
             }
 
             webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
+                private fun handleUrlOverride(
                     view: WebView?,
-                    request: WebResourceRequest?,
+                    targetUrl: String?,
+                    isMainFrame: Boolean,
+                    hasGesture: Boolean,
                 ): Boolean {
-                    val targetUrl = request?.url?.toString()
-                    val isMainFrame = request?.isForMainFrame == true
                     return when (decideNavigation(targetUrl, isMainFrame)) {
-                        NavigationDecision.ALLOW -> false
+                        NavigationDecision.ALLOW -> {
+                            if (isMainFrame && targetUrl != null) {
+                                val matched = DomainWhitelist.validateUrl(targetUrl).matchedSite
+                                if (matched != null && matched != site &&
+                                    callbacks.onRouteToSite?.invoke(matched, targetUrl) == true
+                                ) {
+                                    return true
+                                }
+                            }
+                            false
+                        }
                         NavigationDecision.IGNORE_SILENTLY -> {
+                            // If user explicitly tapped an intent:// or instagram:// link (or clicked on PR.SOCIAL),
+                            // convert it to an in-app HTTPS URL if allowed instead of leaving a dead tap.
+                            // Never auto-redirect non-gesture probes on Instagram to avoid reload loops.
+                            val resolved = if (hasGesture || site == SiteTarget.PR_SOCIAL) {
+                                resolveInAppUrlFromDeepLink(targetUrl)
+                            } else null
+
+                            if (resolved != null) {
+                                val matched = DomainWhitelist.validateUrl(resolved).matchedSite
+                                if (matched != null && matched != site &&
+                                    callbacks.onRouteToSite?.invoke(matched, resolved) == true
+                                ) {
+                                    return true
+                                }
+                                view?.loadUrl(resolved)
+                                return true
+                            }
+
                             callbacks.onConsoleLog(
                                 "INFO",
                                 "WebView",
                                 site,
-                                "Redirection vers application native ignorée.",
+                                "Redirection vers application native bloquée (reste dans le navigateur).",
                             )
                             true
                         }
@@ -250,6 +357,22 @@ object RestrictedWebViewFactory {
                         }
                     }
                 }
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): Boolean {
+                    val targetUrl = request?.url?.toString()
+                    val isMainFrame = request?.isForMainFrame == true
+                    val hasGesture = request?.hasGesture() == true
+                    return handleUrlOverride(view, targetUrl, isMainFrame, hasGesture)
+                }
+
+                @Deprecated("Fallback for older WebView overrides")
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    url: String?,
+                ): Boolean = handleUrlOverride(view, url, isMainFrame = true, hasGesture = true)
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)

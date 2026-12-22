@@ -46,6 +46,7 @@ class AutoRunnerForegroundService : Service() {
     private var stateCollectJob: Job? = null
     private var runnerActive = false
     private var overlayRequested = false
+    private var isForegrounded = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -109,6 +110,7 @@ class AutoRunnerForegroundService : Service() {
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "PR SRY · Bulle active"
                 val content = intent.getStringExtra(EXTRA_CONTENT) ?: "Appuyez pour ouvrir le tableau de bord"
                 startForegroundCompat(buildNotification(title, content))
+                isForegrounded = true
                 val inFg = BubbleOverlayStateHub.state.value.isAppInForeground
                 if (!inFg && Settings.canDrawOverlays(this)) {
                     overlayController?.show()
@@ -132,6 +134,7 @@ class AutoRunnerForegroundService : Service() {
                 val inFg = BubbleOverlayStateHub.state.value.isAppInForeground
                 if (overlayRequested && Settings.canDrawOverlays(this)) {
                     startForegroundCompat(buildNotification("PR SRY · Bulle active", "En veille"))
+                    isForegrounded = true
                     if (!inFg) {
                         overlayController?.show()
                     } else {
@@ -151,14 +154,21 @@ class AutoRunnerForegroundService : Service() {
                 val title = intent?.getStringExtra(EXTRA_TITLE) ?: "PR SRY"
                 val content = intent?.getStringExtra(EXTRA_CONTENT) ?: "Exécution active en arrière-plan"
                 acquireWakeLockIfNeeded()
-                startForegroundCompat(buildNotification(title, content))
+                val notif = buildNotification(title, content)
+                if (!isForegrounded) {
+                    startForegroundCompat(notif)
+                    isForegrounded = true
+                } else {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    nm?.notify(NOTIFICATION_ID, notif)
+                }
                 val inFg = BubbleOverlayStateHub.state.value.isAppInForeground
                 if (!inFg && overlayRequested && Settings.canDrawOverlays(this)) {
                     overlayController?.show()
                 } else {
                     overlayController?.hide()
                 }
-                return START_NOT_STICKY
+                return START_REDELIVER_INTENT
             }
         }
     }
@@ -185,6 +195,7 @@ class AutoRunnerForegroundService : Service() {
     }
 
     private fun stopForegroundCompat() {
+        isForegrounded = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
@@ -201,7 +212,7 @@ class AutoRunnerForegroundService : Service() {
                 "PRSRY::RunnerWakeLock",
             )?.apply {
                 setReferenceCounted(false)
-                acquire(6 * 60 * 60 * 1000L)
+                acquire(12 * 60 * 60 * 1000L)
             }
         }
         try {

@@ -18,6 +18,15 @@
     <string name="creator_support_notif_title">Tâches arrêtées · Soutenez le créateur</string>
     <string name="creator_support_notif_body">Suivez Hikary FPS sur Facebook pour soutenir le créateur.</string>
     <string name="creator_support_action">Suivre</string>
+    <string name="gate_bubble_title">Bulle flottante PR SRY</string>
+    <string name="gate_bubble_active_everywhere">Activée · Visible dans l\'app et hors de l\'app</string>
+    <string name="gate_bubble_needs_overlay">Activée dans l\'app · Autorisez l\'affichage hors app</string>
+    <string name="gate_bubble_disabled">Désactivée (appuyez pour réactiver)</string>
+    <string name="gate_bubble_authorize">Autoriser hors app</string>
+    <string name="gate_battery_opt_title">Mode veille (écran éteint)</string>
+    <string name="gate_battery_opt_needed">Réglez la batterie sur « Sans restriction » pour continuer écran éteint</string>
+    <string name="gate_battery_opt_ok">Arrière-plan autorisé sans restriction</string>
+    <string name="gate_battery_opt_action">Régler</string>
     <string name="gate_step_pr">01</string>
     <string name="gate_step_ig">02</string>
     <string name="gate_pr_name">PR.SOCIAL</string>
