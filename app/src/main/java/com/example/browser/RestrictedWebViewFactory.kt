@@ -217,6 +217,9 @@ object RestrictedWebViewFactory {
         @Volatile
         var keepAwakeInBackground: Boolean = false
 
+        @Volatile
+        var lastPageUrl: String = ""
+
         override fun onWindowVisibilityChanged(visibility: Int) {
             if (keepAwakeInBackground && visibility != View.VISIBLE) {
                 super.onWindowVisibilityChanged(View.VISIBLE)
@@ -238,6 +241,7 @@ object RestrictedWebViewFactory {
         site: SiteTarget,
         attachScriptBridge: Boolean,
         useSoftwareRendering: Boolean = false,
+        disableDataSaver: Boolean = false,
         callbacks: WebViewCallbacks,
     ): KeepAliveWebView {
         val cookieManager = CookieManager.getInstance()
@@ -413,6 +417,26 @@ object RestrictedWebViewFactory {
                     url: String?,
                 ): Boolean = handleUrlOverride(view, url, isMainFrame = true, hasGesture = true)
 
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): WebResourceResponse? {
+                    if (request == null || disableDataSaver || !DataSaverPolicy.enabled) {
+                        return super.shouldInterceptRequest(view, request)
+                    }
+                    val reqUrl = request.url?.toString()
+                    val acceptHeader = request.requestHeaders?.get("Accept")
+                        ?: request.requestHeaders?.get("accept")
+                    val currentPageUrl = (view as? KeepAliveWebView)?.lastPageUrl
+                    return DataSaverPolicy.intercept(
+                        url = reqUrl,
+                        isMainFrame = request.isForMainFrame,
+                        pageUrl = currentPageUrl,
+                        acceptHeader = acceptHeader,
+                        disableForWebView = disableDataSaver,
+                    ) ?: super.shouldInterceptRequest(view, request)
+                }
+
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
                     view?.onResume()
@@ -432,6 +456,7 @@ object RestrictedWebViewFactory {
                             view?.loadUrl(site.homeUrl)
                             return
                         }
+                        (view as? KeepAliveWebView)?.lastPageUrl = url
                         callbacks.onUrlChanged(site, url)
                         callbacks.onPageStarted(site, url)
                     }
@@ -443,6 +468,10 @@ object RestrictedWebViewFactory {
                 override fun onPageCommitVisible(view: WebView?, url: String?) {
                     super.onPageCommitVisible(view, url)
                     if (!url.isNullOrBlank() && !url.startsWith("about:")) {
+                        (view as? KeepAliveWebView)?.lastPageUrl = url
+                        if (!disableDataSaver && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
+                            view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)
+                        }
                         callbacks.onPageCommitVisible(site, url)
                     }
                 }
@@ -451,6 +480,10 @@ object RestrictedWebViewFactory {
                     super.onPageFinished(view, url)
                     flushCookiesAsync()
                     if (!url.isNullOrBlank() && !url.startsWith("about:")) {
+                        (view as? KeepAliveWebView)?.lastPageUrl = url
+                        if (!disableDataSaver && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
+                            view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)
+                        }
                         callbacks.onUrlChanged(site, url)
                         callbacks.onPageFinished(site, url)
                     }

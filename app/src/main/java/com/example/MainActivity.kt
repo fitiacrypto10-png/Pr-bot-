@@ -451,6 +451,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                                 }
                             },
                             onVibrationChange = viewModel::setVibrationEnabled,
+                            onToggleDataSaver = viewModel::setDataSaverEnabled,
                             onToggleWebViewSoftwareMode = viewModel::setWebViewSoftwareMode,
                             onReturnToGate = viewModel::returnToGate,
                             onOpenScriptsTab = { viewModel.selectMainTab(MainTab.SCRIPTS) },

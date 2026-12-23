@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.DataSaverOn
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -184,6 +185,7 @@ fun BrowserWorkspace(
     onRunScript: (ScriptEntity, SiteTarget) -> Unit,
     onToggleBubbleEnabled: (Boolean) -> Unit,
     onVibrationChange: (Boolean) -> Unit,
+    onToggleDataSaver: (Boolean) -> Unit,
     onToggleWebViewSoftwareMode: (Boolean) -> Unit,
     onReturnToGate: () -> Unit,
     onOpenScriptsTab: () -> Unit,
@@ -1257,6 +1259,63 @@ fun BrowserWorkspace(
                                 Text("Autoriser", style = MaterialTheme.typography.labelMedium)
                             }
                         }
+                    }
+                }
+
+                // Eco Data Mode switch (blocks HD videos/reels, CDN photos, fonts & telemetry -> 1 GB lasts 5–6h+)
+                Surface(
+                    color = ObsidianSurfaceElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.dataSaverEnabled) EmeraldPrimary.copy(alpha = 0.55f) else ObsidianBorder,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DataSaverOn,
+                            contentDescription = null,
+                            tint = if (uiState.dataSaverEnabled) EmeraldPrimary else TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Éco Data (1 Go → 5–6h)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = if (uiState.dataSaverEnabled) {
+                                    if (uiState.dataSaverBlockedCount > 0L) {
+                                        "Actif · ${uiState.dataSaverBlockedCount} médias bloqués"
+                                    } else {
+                                        "Vidéos, reels, photos CDN & suivi bloqués"
+                                    }
+                                } else {
+                                    "Désactivé (images & vidéos complètes)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (uiState.dataSaverEnabled) EmeraldText else TextSecondary,
+                            )
+                        }
+                        Switch(
+                            checked = uiState.dataSaverEnabled,
+                            onCheckedChange = { enabled ->
+                                onToggleDataSaver(enabled)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = EmeraldOnPrimary,
+                                checkedTrackColor = EmeraldPrimary,
+                            ),
+                            modifier = Modifier.testTag("menu_data_saver_switch"),
+                        )
                     }
                 }
 

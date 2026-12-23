@@ -1302,6 +1302,7 @@ fun AccountLoginModal(
                             site = site,
                             attachScriptBridge = false,
                             useSoftwareRendering = useSoftwareRendering,
+                            disableDataSaver = true,
                             callbacks = callbacks,
                         ).also {
                             webViewRef = it

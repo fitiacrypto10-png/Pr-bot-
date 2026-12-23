@@ -527,11 +527,23 @@ class AutoTaskEngine(
                     }
                     "none" -> {
                         emptyReloadCount++
-                        if (tasksSinceMyTasksSync > 0 || emptyReloadCount % 4 == 1) {
+                        if (tasksSinceMyTasksSync > 0 || emptyReloadCount % 12 == 1) {
                             syncStatsFromMyTasks(acc, prView, setAsBaseline = false)
                             tasksSinceMyTasksSync = 0
                             continue
                         }
+                        val backoffSec = when {
+                            emptyReloadCount <= 1 -> 4
+                            emptyReloadCount == 2 -> 8
+                            emptyReloadCount == 3 -> 12
+                            else -> 15
+                        }
+                        for (sec in backoffSec downTo 1) {
+                            if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
+                            updatePhase(RunnerPhase.NO_TASKS, "Aucune tâche · nouvelle vérif. dans ${sec}s")
+                            delay(1000)
+                        }
+                        if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
                         evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbWaitInProgress = 0;")
                         updatePhase(RunnerPhase.NO_TASKS, "Aucune tâche · actualisation en cours...")
                         val prTokenBeforeReload = prPageLoadToken
@@ -1339,7 +1351,11 @@ class AutoTaskEngine(
                     nextLikeEligibleSecond = remaining - Random.nextInt(60, 100)
                     log("INFO", "anti_ban", "Instagram", "Photo likée sur le fil ($warmupLikesDone/$maxWarmupLikes).")
                 }
-                secondsUntilNextWarmupStep = Random.nextInt(4, 8)
+                secondsUntilNextWarmupStep = if (DataSaverPolicy.enabled) {
+                    Random.nextInt(8, 14)
+                } else {
+                    Random.nextInt(4, 8)
+                }
             }
 
             val likeSummary = if (warmupLikesDone > 0) " · $warmupLikesDone like(s)" else ""

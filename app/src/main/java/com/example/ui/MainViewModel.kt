@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
+import com.example.browser.DataSaverPolicy
 import com.example.browser.TaskMode
 import com.example.browser.WebViewAccessor
 import com.example.data.AppDatabase
@@ -88,6 +89,8 @@ data class MainUiState(
     val bubbleEnabled: Boolean = true,
     val bubbleForceClassic: Boolean = false,
     val webViewSoftwareMode: Boolean = false,
+    val dataSaverEnabled: Boolean = true,
+    val dataSaverBlockedCount: Long = 0L,
     val showCreatorSupportBanner: Boolean = false,
 ) {
     val connectedCount: Int
@@ -146,6 +149,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             initialValue = emptyList(),
         )
 
+        DataSaverPolicy.enabled = sessionPrefs.dataSaverEnabled
         refreshDetectedSessions()
 
         // Keep Foreground Service, WakeLock, and External Overlay Bubble synchronized with PR SRY state
@@ -353,6 +357,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun setDataSaverEnabled(enabled: Boolean) {
+        sessionPrefs.dataSaverEnabled = enabled
+        DataSaverPolicy.enabled = enabled
+        _uiState.update {
+            it.copy(
+                dataSaverEnabled = enabled,
+                dataSaverBlockedCount = DataSaverPolicy.blockedRequestsCount.get(),
+                statusToast = if (enabled) {
+                    "Éco Data activé (vidéos & photos bloquées)"
+                } else {
+                    "Éco Data désactivé (images & vidéos actives)"
+                },
+            )
+        }
+        logEvent(
+            level = "INFO",
+            source = "DataSaver",
+            site = "Système",
+            message = if (enabled) {
+                "Mode Éco Data activé : vidéos, reels, photos CDN, polices et télémétrie bloqués."
+            } else {
+                "Mode Éco Data désactivé : chargement complet des médias autorisé."
+            },
+        )
+    }
+
     fun refreshDetectedSessions() {
         val cm = try {
             CookieManager.getInstance()
@@ -372,6 +402,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 bubbleEnabled = sessionPrefs.bubbleEnabled,
                 bubbleForceClassic = sessionPrefs.bubbleForceClassic,
                 webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
+                dataSaverEnabled = sessionPrefs.dataSaverEnabled,
+                dataSaverBlockedCount = DataSaverPolicy.blockedRequestsCount.get(),
             )
         }
         publishOverlaySnapshot()
@@ -634,6 +666,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     bubbleEnabled = sessionPrefs.bubbleEnabled,
                     bubbleForceClassic = sessionPrefs.bubbleForceClassic,
                     webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
+                    dataSaverEnabled = sessionPrefs.dataSaverEnabled,
+                    dataSaverBlockedCount = DataSaverPolicy.blockedRequestsCount.get(),
                     statusToast = "Sessions déconnectées et cookies effacés",
                 )
             }
@@ -652,6 +686,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onPageFinishedInBrowser(site: SiteTarget, url: String) {
         autoTaskEngine.onPageFinished(site, url)
+        val blocked = DataSaverPolicy.blockedRequestsCount.get()
+        if (blocked != _uiState.value.dataSaverBlockedCount) {
+            _uiState.update { it.copy(dataSaverBlockedCount = blocked) }
+        }
         if (pendingAutoStart && site == SiteTarget.PR_SOCIAL) {
             viewModelScope.launch {
                 delay(550L)

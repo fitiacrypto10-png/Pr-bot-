@@ -46,16 +46,22 @@ class SessionPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_BATTERY_PROMPT_SHOWN, false)
         set(value) = prefs.edit().putBoolean(KEY_BATTERY_PROMPT_SHOWN, value).apply()
 
+    var dataSaverEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DATA_SAVER_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_DATA_SAVER_ENABLED, value).apply()
+
     fun clearAll() {
         val keepBubble = bubbleEnabled
         val keepClassic = bubbleForceClassic
         val keepSoftwareMode = webViewSoftwareMode
         val keepBatteryPrompt = batteryPromptShown
+        val keepDataSaver = dataSaverEnabled
         prefs.edit().clear().apply()
         bubbleEnabled = keepBubble
         bubbleForceClassic = keepClassic
         webViewSoftwareMode = keepSoftwareMode
         batteryPromptShown = keepBatteryPrompt
+        dataSaverEnabled = keepDataSaver
     }
 
     companion object {
@@ -66,5 +72,6 @@ class SessionPreferences(context: Context) {
         private const val KEY_WEBVIEW_SOFTWARE_MODE = "webview_software_mode"
         private const val KEY_SOFTWARE_MODE_RESET_V1 = "webview_software_mode_reset_v1"
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
+        private const val KEY_DATA_SAVER_ENABLED = "data_saver_enabled"
     }
 }
