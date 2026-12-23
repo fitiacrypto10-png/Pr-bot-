@@ -1,0 +1,14 @@
+{
+  "versionCode": 2,
+  "versionName": "1.1",
+  "title": "Nouvelle mise à jour PR SRY disponible",
+  "message": "Téléchargez la dernière version depuis MediaFire pour profiter des améliorations.",
+  "changelog": [
+    "Protection anti-ban et pauses améliorées",
+    "Mode Éco Data optimisé",
+    "Corrections et stabilité générale"
+  ],
+  "downloadUrl": "https://www.mediafire.com/file/REMPLACER_PAR_VOTRE_LIEN/PR-SRY.apk/file",
+  "mandatory": false,
+  "publishedAt": "2026-12-23"
+}

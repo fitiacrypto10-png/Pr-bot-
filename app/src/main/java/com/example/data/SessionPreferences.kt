@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.browser.UpdateChecker
+
 import android.content.Context
 import android.content.SharedPreferences
 
@@ -50,18 +52,38 @@ class SessionPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_DATA_SAVER_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_DATA_SAVER_ENABLED, value).apply()
 
+    var updateFeedUrl: String
+        get() = prefs.getString(KEY_UPDATE_FEED_URL, UpdateChecker.DEFAULT_FEED_URL)
+            ?.trim()
+            .orEmpty()
+        set(value) = prefs.edit().putString(KEY_UPDATE_FEED_URL, value.trim()).apply()
+
+    var dismissedUpdateKey: String
+        get() = prefs.getString(KEY_DISMISSED_UPDATE_KEY, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_DISMISSED_UPDATE_KEY, value).apply()
+
+    var lastSeenUpdateUrl: String
+        get() = prefs.getString(KEY_LAST_SEEN_UPDATE_URL, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_LAST_SEEN_UPDATE_URL, value).apply()
+
     fun clearAll() {
         val keepBubble = bubbleEnabled
         val keepClassic = bubbleForceClassic
         val keepSoftwareMode = webViewSoftwareMode
         val keepBatteryPrompt = batteryPromptShown
         val keepDataSaver = dataSaverEnabled
+        val keepUpdateFeed = updateFeedUrl
+        val keepDismissedUpdate = dismissedUpdateKey
+        val keepLastSeenUpdate = lastSeenUpdateUrl
         prefs.edit().clear().apply()
         bubbleEnabled = keepBubble
         bubbleForceClassic = keepClassic
         webViewSoftwareMode = keepSoftwareMode
         batteryPromptShown = keepBatteryPrompt
         dataSaverEnabled = keepDataSaver
+        updateFeedUrl = keepUpdateFeed
+        dismissedUpdateKey = keepDismissedUpdate
+        lastSeenUpdateUrl = keepLastSeenUpdate
     }
 
     companion object {
@@ -73,5 +95,8 @@ class SessionPreferences(context: Context) {
         private const val KEY_SOFTWARE_MODE_RESET_V1 = "webview_software_mode_reset_v1"
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
         private const val KEY_DATA_SAVER_ENABLED = "data_saver_enabled"
+        private const val KEY_UPDATE_FEED_URL = "update_feed_url"
+        private const val KEY_DISMISSED_UPDATE_KEY = "dismissed_update_key"
+        private const val KEY_LAST_SEEN_UPDATE_URL = "last_seen_update_url"
     }
 }

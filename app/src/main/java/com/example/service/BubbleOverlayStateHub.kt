@@ -24,7 +24,10 @@ sealed interface BubbleOverlayCommand {
 }
 
 object CreatorLinks {
-    const val FACEBOOK_URL = "https://www.facebook.com/hikaryfps"
+    const val FACEBOOK_URL = "https://www.facebook.com/profile.php?id=61597578556501"
+    const val COPYRIGHT_NOTICE =
+        "Cette application est protégée par les droits de son créateur (Hikary FPS). " +
+            "Pour en savoir plus, veuillez le contacter sur Facebook."
 }
 
 /**

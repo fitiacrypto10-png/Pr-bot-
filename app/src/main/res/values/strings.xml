@@ -88,6 +88,16 @@
     <string name="scripts_new">Nouveau script</string>
     <string name="scripts_import_file">Importer .js</string>
     <string name="scripts_paste_clipboard">Coller</string>
+    <string name="scripts_admin_lock_title">Espace Scripts protégé</string>
+    <string name="scripts_admin_lock_subtitle">Entrez le code administrateur pour consulter, modifier ou copier les scripts.</string>
+    <string name="scripts_admin_password_label">Code administrateur</string>
+    <string name="scripts_admin_unlock">Déverrouiller</string>
+    <string name="scripts_admin_lock_action">Verrouiller</string>
+    <string name="scripts_admin_wrong_password">Code administrateur incorrect.</string>
+    <string name="scripts_admin_locked_out">Trop d\'essais. Patientez %1$d s.</string>
+    <string name="creator_rights_title">Protégé par droits de créateur</string>
+    <string name="creator_rights_body">Cette application est la propriété exclusive de son créateur. Toute copie ou extraction des scripts est interdite. Contactez le créateur pour en savoir plus.</string>
+    <string name="creator_rights_contact">Contacter le créateur</string>
     <string name="scripts_empty_title">Aucun script enregistré</string>
     <string name="scripts_empty_body">Créez un nouveau script, collez du JavaScript ou importez un fichier .js pour l\'exécuter sur PR.SOCIAL ou Instagram.</string>
     <string name="script_editor_new_title">Nouveau script</string>

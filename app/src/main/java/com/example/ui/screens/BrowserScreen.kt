@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.DataSaverOn
+import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -192,6 +194,7 @@ fun BrowserWorkspace(
     onOpenConsoleTab: () -> Unit,
     onDismissBlockedBanner: () -> Unit,
     onOpenBlockedSheet: () -> Unit,
+    onCheckUpdates: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onSendCommand: (BrowserCommand) -> Unit,
 ) {
@@ -1373,6 +1376,46 @@ fun BrowserWorkspace(
                     }
                 }
 
+                // Check for updates (GitHub -> MediaFire announcement)
+                OutlinedButton(
+                    onClick = {
+                        showMenuSheet = false
+                        onCheckUpdates()
+                    },
+                    enabled = !uiState.isCheckingUpdate,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("menu_check_updates_button"),
+                ) {
+                    if (uiState.isCheckingUpdate) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = EmeraldPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.SystemUpdateAlt,
+                            contentDescription = null,
+                            tint = EmeraldPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (uiState.isCheckingUpdate) {
+                            "Vérification..."
+                        } else {
+                            "Vérifier les mises à jour"
+                        },
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+
                 // Quick Navigation Actions Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1398,8 +1441,9 @@ fun BrowserWorkspace(
                         },
                     )
                     MenuTileButton(
-                        icon = Icons.Filled.Code,
+                        icon = if (uiState.isAdminUnlocked) Icons.Filled.Code else Icons.Filled.Lock,
                         label = "Scripts",
+                        tint = if (uiState.isAdminUnlocked) TextPrimary else Color(0xFFFBBF24),
                         modifier = Modifier.weight(1f),
                         onClick = {
                             showMenuSheet = false
@@ -1427,8 +1471,8 @@ fun BrowserWorkspace(
                     )
                 }
 
-                // Quick Scripts Strip (only shown inside menu so the browser stays clutter-free!)
-                if (matchingQuickScripts.isNotEmpty()) {
+                // Quick Scripts Strip (only visible when Admin Scripts space is unlocked)
+                if (uiState.isAdminUnlocked && matchingQuickScripts.isNotEmpty()) {
                     Text(
                         text = "Scripts rapides (${activeSite.displayName})",
                         style = MaterialTheme.typography.labelMedium,

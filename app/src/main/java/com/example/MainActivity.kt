@@ -74,6 +74,7 @@ import com.example.ui.MainTab
 import com.example.ui.MainViewModel
 import com.example.ui.components.BubbleCapabilities
 import com.example.ui.components.FloatingAssistantBubbleOverlay
+import com.example.ui.components.UpdateAnnouncementDialog
 import com.example.ui.screens.AccountLoginModal
 import com.example.ui.screens.BlockedDomainsSheet
 import com.example.ui.screens.BrowserWorkspace
@@ -458,6 +459,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                             onOpenConsoleTab = { viewModel.selectMainTab(MainTab.CONSOLE) },
                             onDismissBlockedBanner = viewModel::dismissBlockedBanner,
                             onOpenBlockedSheet = viewModel::openBlockedSheet,
+                            onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
                             onRequestOverlayPermission = requestOverlayPermission,
                             onSendCommand = viewModel::sendBrowserCommand,
                         )
@@ -488,6 +490,11 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                 if (uiState.isBrowserUnlocked && uiState.activeMainTab == MainTab.SCRIPTS) {
                     ScriptsScreen(
                         scripts = scripts,
+                        isAdminUnlocked = uiState.isAdminUnlocked,
+                        updateFeedUrl = uiState.updateFeedUrl,
+                        onUnlockAdmin = viewModel::unlockAdmin,
+                        onLockAdmin = viewModel::lockAdmin,
+                        onSaveUpdateFeedUrl = viewModel::setUpdateFeedUrl,
                         onCreateNew = viewModel::openNewScriptEditor,
                         onEdit = viewModel::openEditScriptEditor,
                         onRun = { script -> viewModel.runScript(script) },
@@ -533,9 +540,13 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
         }
 
         if (uiState.bubbleEnabled && noModalOpen) {
-            val quickScriptsForSite = remember(scripts, uiState.activeBrowserSite) {
-                scripts.filter {
-                    it.isEnabled && ScriptTarget.fromKey(it.targetSite).matches(uiState.activeBrowserSite)
+            val quickScriptsForSite = remember(scripts, uiState.activeBrowserSite, uiState.isAdminUnlocked) {
+                if (!uiState.isAdminUnlocked) {
+                    emptyList()
+                } else {
+                    scripts.filter {
+                        it.isEnabled && ScriptTarget.fromKey(it.targetSite).matches(uiState.activeBrowserSite)
+                    }
                 }
             }
             FloatingAssistantBubbleOverlay(
@@ -603,9 +614,9 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             }
         }
 
-        // Full-Screen Script Editor Overlay
+        // Full-Screen Script Editor Overlay (only accessible when Admin unlocked)
         AnimatedVisibility(
-            visible = uiState.isEditorOpen && uiState.editingScript != null,
+            visible = uiState.isAdminUnlocked && uiState.isEditorOpen && uiState.editingScript != null,
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
@@ -624,6 +635,28 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             BlockedDomainsSheet(
                 attempts = uiState.blockedAttempts,
                 onDismiss = viewModel::closeBlockedSheet,
+            )
+        }
+
+        // In-App Update Announcement Dialog (opens MediaFire link in external browser)
+        uiState.availableUpdate?.let { update ->
+            UpdateAnnouncementDialog(
+                announcement = update,
+                onDownload = {
+                    try {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
+                    } catch (_: Exception) {
+                        viewModel.showToast("Impossible d'ouvrir le lien de téléchargement")
+                    }
+                    if (!update.mandatory) {
+                        viewModel.dismissAvailableUpdate()
+                    }
+                },
+                onDismiss = viewModel::dismissAvailableUpdate,
             )
         }
     }

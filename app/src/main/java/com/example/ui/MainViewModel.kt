@@ -4,10 +4,14 @@ import android.app.Application
 import android.webkit.CookieManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
+import com.example.browser.AdminSecurity
 import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
 import com.example.browser.DataSaverPolicy
 import com.example.browser.TaskMode
+import com.example.browser.UpdateAnnouncement
+import com.example.browser.UpdateChecker
 import com.example.browser.WebViewAccessor
 import com.example.data.AppDatabase
 import com.example.data.ExecutionLogEntity
@@ -91,7 +95,11 @@ data class MainUiState(
     val webViewSoftwareMode: Boolean = false,
     val dataSaverEnabled: Boolean = true,
     val dataSaverBlockedCount: Long = 0L,
+    val isAdminUnlocked: Boolean = false,
     val showCreatorSupportBanner: Boolean = false,
+    val availableUpdate: UpdateAnnouncement? = null,
+    val isCheckingUpdate: Boolean = false,
+    val updateFeedUrl: String = UpdateChecker.DEFAULT_FEED_URL,
 ) {
     val connectedCount: Int
         get() = (if (isPrSocialConnected) 1 else 0) + (if (isInstagramConnected) 1 else 0)
@@ -151,6 +159,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         DataSaverPolicy.enabled = sessionPrefs.dataSaverEnabled
         refreshDetectedSessions()
+
+        // Silently scan the configured GitHub update.json feed on launch (never blocks UI or offline use)
+        if (sessionPrefs.updateFeedUrl.isNotBlank()) {
+            checkForUpdates(manual = false)
+        }
 
         // Keep Foreground Service, WakeLock, and External Overlay Bubble synchronized with PR SRY state
         viewModelScope.launch {
@@ -383,6 +396,118 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun unlockAdmin(password: String): Boolean {
+        val ok = AdminSecurity.verifyPassword(password)
+        if (ok) {
+            _uiState.update {
+                it.copy(
+                    isAdminUnlocked = true,
+                    statusToast = "Espace admin déverrouillé",
+                )
+            }
+            logEvent("INFO", "Admin", "Système", "Accès administrateur aux scripts déverrouillé.")
+        } else {
+            logEvent("WARN", "Admin", "Système", "Tentative d'accès admin refusée (code invalide).")
+        }
+        return ok
+    }
+
+    fun lockAdmin() {
+        _uiState.update {
+            it.copy(
+                isAdminUnlocked = false,
+                isEditorOpen = false,
+                editingScript = null,
+                statusToast = "Espace scripts verrouillé",
+            )
+        }
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        val feedUrl = _uiState.value.updateFeedUrl.ifBlank { sessionPrefs.updateFeedUrl }
+        if (feedUrl.isBlank()) {
+            if (manual) {
+                showToast("Lien GitHub de mise à jour non configuré")
+            }
+            return
+        }
+        if (_uiState.value.isCheckingUpdate) return
+        _uiState.update { it.copy(isCheckingUpdate = true) }
+        viewModelScope.launch {
+            val result = UpdateChecker.fetchAnnouncement(feedUrl)
+            result.onSuccess { announcement ->
+                val lastSeen = sessionPrefs.lastSeenUpdateUrl
+                val dismissed = if (manual) "" else sessionPrefs.dismissedUpdateKey
+                val shouldShow = UpdateChecker.isUpdateAvailable(
+                    announcement = announcement,
+                    currentVersionCode = BuildConfig.VERSION_CODE,
+                    dismissedKey = dismissed,
+                    lastSeenUrl = lastSeen,
+                )
+                sessionPrefs.lastSeenUpdateUrl = announcement.downloadUrl
+                if (shouldShow) {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            availableUpdate = announcement,
+                        )
+                    }
+                    logEvent(
+                        "INFO",
+                        "Updates",
+                        "Système",
+                        "Mise à jour détectée : ${announcement.versionName} (${announcement.title}).",
+                    )
+                } else {
+                    _uiState.update { it.copy(isCheckingUpdate = false) }
+                    if (manual) {
+                        showToast("Vous utilisez déjà la dernière version")
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isCheckingUpdate = false) }
+                if (manual) {
+                    showToast("Vérification impossible : ${err.message ?: "erreur réseau"}")
+                }
+            }
+        }
+    }
+
+    fun dismissAvailableUpdate() {
+        val ann = _uiState.value.availableUpdate ?: return
+        sessionPrefs.dismissedUpdateKey = ann.key
+        _uiState.update { it.copy(availableUpdate = null) }
+    }
+
+    fun setUpdateFeedUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) {
+            sessionPrefs.updateFeedUrl = ""
+            _uiState.update {
+                it.copy(
+                    updateFeedUrl = "",
+                    statusToast = "Source de mise à jour effacée",
+                )
+            }
+            return true
+        }
+        val normalized = UpdateChecker.normalizeGithubFeedUrl(trimmed)
+        if (normalized.isEmpty()) {
+            showToast("Utilisez un lien GitHub HTTPS valide")
+            return false
+        }
+        sessionPrefs.updateFeedUrl = normalized
+        sessionPrefs.dismissedUpdateKey = ""
+        _uiState.update {
+            it.copy(
+                updateFeedUrl = normalized,
+                statusToast = "Lien GitHub enregistré — vérification...",
+            )
+        }
+        checkForUpdates(manual = true)
+        return true
+    }
+
     fun refreshDetectedSessions() {
         val cm = try {
             CookieManager.getInstance()
@@ -404,6 +529,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
                 dataSaverEnabled = sessionPrefs.dataSaverEnabled,
                 dataSaverBlockedCount = DataSaverPolicy.blockedRequestsCount.get(),
+                updateFeedUrl = sessionPrefs.updateFeedUrl,
             )
         }
         publishOverlaySnapshot()
@@ -668,6 +794,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
                     dataSaverEnabled = sessionPrefs.dataSaverEnabled,
                     dataSaverBlockedCount = DataSaverPolicy.blockedRequestsCount.get(),
+                    updateFeedUrl = sessionPrefs.updateFeedUrl,
                     statusToast = "Sessions déconnectées et cookies effacés",
                 )
             }
@@ -771,6 +898,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openNewScriptEditor(prefillCode: String = "") {
+        if (!_uiState.value.isAdminUnlocked) {
+            showToast("Code administrateur requis")
+            return
+        }
         _uiState.update {
             it.copy(
                 isEditorOpen = true,
@@ -786,6 +917,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openEditScriptEditor(script: ScriptEntity) {
+        if (!_uiState.value.isAdminUnlocked) {
+            showToast("Code administrateur requis")
+            return
+        }
         _uiState.update {
             it.copy(isEditorOpen = true, editingScript = script)
         }
@@ -796,6 +931,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveScript(script: ScriptEntity, runAfterSave: Boolean = false) {
+        if (!_uiState.value.isAdminUnlocked) {
+            showToast("Code administrateur requis")
+            return
+        }
         viewModelScope.launch {
             val savedId = repository.saveScript(script)
             _uiState.update {
@@ -818,12 +957,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleScriptEnabled(script: ScriptEntity) {
+        if (!_uiState.value.isAdminUnlocked) {
+            showToast("Code administrateur requis")
+            return
+        }
         viewModelScope.launch {
             repository.saveScript(script.copy(isEnabled = !script.isEnabled))
         }
     }
 
     fun duplicateScript(script: ScriptEntity) {
+        if (!_uiState.value.isAdminUnlocked) {
+            showToast("Code administrateur requis")
+            return
+        }
         viewModelScope.launch {
             repository.saveScript(
                 script.copy(
@@ -839,6 +986,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteScript(script: ScriptEntity) {
+        if (!_uiState.value.isAdminUnlocked) {
+            showToast("Code administrateur requis")
+            return
+        }
         viewModelScope.launch {
             repository.deleteScript(script.id)
             _uiState.update { it.copy(statusToast = "Script supprimé") }

@@ -1,0 +1,25 @@
+================================================================================
+                    DROITS D'AUTEUR / CREATOR COPYRIGHT NOTICE
+================================================================================
+
+Application : PR SRY (com.aistudio.prscriptbrowser.vqktnm)
+Créateur    : Hikary FPS
+Contact     : https://www.facebook.com/profile.php?id=61597578556501
+
+AVIS DE PROPRIÉTÉ (FR) :
+Cette application, son architecture, ses scripts d'automatisation, son design
+et son code source sont protégés par les droits du créateur. Toute copie,
+extraction, rétro-ingénierie, redistribution ou reproduction sans autorisation
+écrite préalable est strictement interdite.
+Pour toute question sur son fonctionnement ou sa création, veuillez contacter
+directement le créateur : https://www.facebook.com/profile.php?id=61597578556501
+
+OWNERSHIP NOTICE (EN) :
+This application, its architecture, automation scripts, visual design, and
+source code are proprietary and protected by creator copyright. Unauthorized
+copying, script extraction, reverse engineering, cloning, or redistribution is
+prohibited without prior written consent from the creator.
+For inquiries or more information, please contact the creator directly:
+https://www.facebook.com/profile.php?id=61597578556501
+
+================================================================================

@@ -11,7 +11,10 @@ class GateFlowTest {
 
     @Test
     fun creatorFacebookUrlMatchesRequestedProfile() {
-        assertEquals("https://www.facebook.com/hikaryfps", CreatorLinks.FACEBOOK_URL)
+        assertEquals(
+            "https://www.facebook.com/profile.php?id=61597578556501",
+            CreatorLinks.FACEBOOK_URL,
+        )
     }
 
     @Test

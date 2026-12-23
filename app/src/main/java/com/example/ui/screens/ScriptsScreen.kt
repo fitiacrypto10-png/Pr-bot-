@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +34,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -42,8 +46,15 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,7 +70,11 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -72,14 +87,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.browser.AdminSecurity
 import com.example.data.ScriptEntity
 import com.example.domain.ScriptTarget
+import com.example.service.CreatorLinks
 import com.example.ui.components.PrSryMiniBadge
+import kotlinx.coroutines.delay
 import com.example.ui.theme.BlockedRose
 import com.example.ui.theme.BlockedRoseContainer
 import com.example.ui.theme.EmeraldContainer
@@ -108,6 +131,11 @@ import java.util.Locale
 @Composable
 fun ScriptsScreen(
     scripts: List<ScriptEntity>,
+    isAdminUnlocked: Boolean,
+    updateFeedUrl: String,
+    onUnlockAdmin: (String) -> Boolean,
+    onLockAdmin: () -> Unit,
+    onSaveUpdateFeedUrl: (String) -> Boolean,
     onCreateNew: (prefillCode: String) -> Unit,
     onEdit: (ScriptEntity) -> Unit,
     onRun: (ScriptEntity) -> Unit,
@@ -118,6 +146,38 @@ fun ScriptsScreen(
 ) {
     val context = LocalContext.current
     var pendingDeleteScript by remember { mutableStateOf<ScriptEntity?>(null) }
+    var showUpdateConfigDialog by remember { mutableStateOf(false) }
+
+    // Block screenshots & screen recordings while viewing/editing protected scripts
+    DisposableEffect(isAdminUnlocked, context) {
+        val window = (context as? Activity)?.window
+        if (isAdminUnlocked && window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (isAdminUnlocked && window != null) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
+    if (!isAdminUnlocked) {
+        AdminScriptsLockView(
+            onUnlockAdmin = onUnlockAdmin,
+            onContactCreator = {
+                try {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(CreatorLinks.FACEBOOK_URL)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                } catch (_: Exception) {
+                    onShowMessage("Impossible d'ouvrir le lien du créateur")
+                }
+            },
+        )
+        return
+    }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -157,7 +217,30 @@ fun ScriptsScreen(
                             text = stringResource(R.string.scripts_title),
                             style = MaterialTheme.typography.headlineMedium,
                             color = TextPrimary,
+                            modifier = Modifier.weight(1f),
                         )
+                        IconButton(
+                            onClick = { showUpdateConfigDialog = true },
+                            modifier = Modifier.testTag("admin_update_config_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SystemUpdateAlt,
+                                contentDescription = "Configurer lien GitHub de mise à jour",
+                                tint = EmeraldPrimary,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = onLockAdmin,
+                            modifier = Modifier.testTag("admin_lock_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = stringResource(R.string.scripts_admin_lock_action),
+                                tint = RoyaleGold,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                         PrSryMiniBadge()
                     }
                     Spacer(Modifier.height(4.dp))
@@ -327,6 +410,302 @@ fun ScriptsScreen(
                 }
             },
         )
+    }
+
+    if (showUpdateConfigDialog) {
+        var urlInput by remember(updateFeedUrl) { mutableStateOf(updateFeedUrl) }
+        AlertDialog(
+            onDismissRequest = { showUpdateConfigDialog = false },
+            containerColor = ObsidianSurfaceElevated,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            title = { Text("Source GitHub (Mises à jour)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Collez le lien GitHub de votre fichier update.json (lien blob ou raw.githubusercontent.com). Il doit contenir votre lien MediaFire.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        label = { Text("Lien GitHub update.json") },
+                        placeholder = { Text("https://raw.githubusercontent.com/.../update.json") },
+                        singleLine = true,
+                        colors = editorFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_update_url_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (onSaveUpdateFeedUrl(urlInput)) {
+                            showUpdateConfigDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EmeraldPrimary,
+                        contentColor = EmeraldOnPrimary,
+                    ),
+                    modifier = Modifier.testTag("admin_update_url_save"),
+                ) {
+                    Text("Enregistrer & tester")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUpdateConfigDialog = false }) {
+                    Text(stringResource(R.string.action_cancel), color = TextSecondary)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun AdminScriptsLockView(
+    onUnlockAdmin: (String) -> Boolean,
+    onContactCreator: () -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var failedAttempts by remember { mutableIntStateOf(0) }
+    var lockoutUntilMs by remember { mutableLongStateOf(0L) }
+    var lockoutRemainingSec by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(lockoutUntilMs) {
+        while (lockoutUntilMs > System.currentTimeMillis()) {
+            lockoutRemainingSec = ((lockoutUntilMs - System.currentTimeMillis() + 999L) / 1000L).toInt()
+            delay(500L)
+        }
+        lockoutRemainingSec = 0
+    }
+
+    val wrongPasswordMsg = stringResource(R.string.scripts_admin_wrong_password)
+    val submit: () -> Unit = {
+        if (lockoutRemainingSec <= 0) {
+            if (onUnlockAdmin(password)) {
+                password = ""
+                errorMessage = null
+                failedAttempts = 0
+            } else {
+                failedAttempts++
+                password = ""
+                if (failedAttempts >= AdminSecurity.MAX_ATTEMPTS_BEFORE_LOCK) {
+                    lockoutUntilMs = System.currentTimeMillis() + AdminSecurity.LOCKOUT_DURATION_MS
+                    failedAttempts = 0
+                    errorMessage = null
+                } else {
+                    errorMessage = wrongPasswordMsg
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(ObsidianSurfaceElevated, EmeraldContainer),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Lock,
+                contentDescription = null,
+                tint = RoyaleGold,
+                modifier = Modifier.size(34.dp),
+            )
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        Text(
+            text = stringResource(R.string.scripts_admin_lock_title),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary,
+            textAlign = TextAlign.Center,
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        Text(
+            text = stringResource(R.string.scripts_admin_lock_subtitle),
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+            textAlign = TextAlign.Center,
+        )
+
+        Spacer(Modifier.height(24.dp))
+
+        Surface(
+            color = ObsidianSurface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, ObsidianBorder),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        errorMessage = null
+                    },
+                    label = { Text(stringResource(R.string.scripts_admin_password_label)) },
+                    singleLine = true,
+                    enabled = lockoutRemainingSec <= 0,
+                    visualTransformation = if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            modifier = Modifier.testTag("admin_password_visibility"),
+                        ) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (passwordVisible) "Masquer le code" else "Afficher le code",
+                                tint = TextSecondary,
+                            )
+                        }
+                    },
+                    colors = editorFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_password_input"),
+                )
+
+                if (lockoutRemainingSec > 0) {
+                    Text(
+                        text = stringResource(R.string.scripts_admin_locked_out, lockoutRemainingSec),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WarnAmber,
+                    )
+                } else if (errorMessage != null) {
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BlockedRose,
+                    )
+                }
+
+                Button(
+                    onClick = submit,
+                    enabled = lockoutRemainingSec <= 0 && password.isNotEmpty(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EmeraldPrimary,
+                        contentColor = EmeraldOnPrimary,
+                        disabledContainerColor = ObsidianSurfaceElevated,
+                        disabledContentColor = TextTertiary,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("admin_unlock_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.LockOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.scripts_admin_unlock),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        // Creator Copyright & Ownership Card
+        Surface(
+            color = ObsidianSurface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = null,
+                        tint = RoyaleGold,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.creator_rights_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = RoyaleGold,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.creator_rights_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                )
+                OutlinedButton(
+                    onClick = onContactCreator,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("contact_creator_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.OpenInNew,
+                        contentDescription = null,
+                        tint = RoyaleGold,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.creator_rights_contact),
+                        color = RoyaleGold,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
     }
 }
 
