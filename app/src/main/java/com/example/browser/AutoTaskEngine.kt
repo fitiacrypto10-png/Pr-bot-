@@ -57,17 +57,21 @@ enum class RunnerPhase(val label: String) {
 
 data class PrSocialStats(
     val balance: Double? = null,
+    val inProgress: Int? = null,
     val verifying: Int? = null,
     val rejected: Int? = null,
     val validated: Int? = null,
     val todayGain: Double? = null,
     val todayCount: Int? = null,
     val paidTotal: Double? = null,
+    val lastHourCount: Int? = null,
+    val lastScanPages: Int = 0,
     val baselineValidated: Int? = null,
     val baselineRejected: Int? = null,
     val baselineVerifying: Int? = null,
     val baselineEarned: Double? = null,
     val sessionValidated: Int = 0,
+    val sessionVerifyingDelta: Int = 0,
     val sessionRejected: Int = 0,
     val sessionEarned: Double = 0.0,
     val updatedAt: Long? = null,
@@ -198,6 +202,7 @@ class AutoTaskEngine(
 
     private fun applyStatsJson(json: JSONObject, setAsBaseline: Boolean) {
         val balance = json.optDouble("balance").takeIf { json.has("balance") && !it.isNaN() }
+        val inProgress = if (json.has("in_progress")) json.optInt("in_progress") else null
         val verifying = if (json.has("verifying")) json.optInt("verifying") else null
         val rejected = if (json.has("rejected")) json.optInt("rejected") else null
         val validatedRaw = if (json.has("validated")) json.optInt("validated") else null
@@ -208,12 +213,14 @@ class AutoTaskEngine(
         _state.update { current ->
             val prev = current.stats
             val nextBalance = balance ?: prev.balance
+            val nextInProgress = inProgress ?: prev.inProgress
             val nextVerifying = verifying ?: prev.verifying
             val nextRejected = rejected ?: prev.rejected
             val nextTodayGain = todayGain ?: prev.todayGain
             val nextTodayCount = todayCount ?: prev.todayCount
             val nextPaidTotal = paidTotal ?: prev.paidTotal
-            val nextValidated = validatedRaw ?: nextTodayCount ?: prev.validated
+            // Keep Payée/Validée strictly separate from Aujourd'hui (todayCount)
+            val nextValidated = validatedRaw ?: prev.validated
             val currentEarnedMetric = nextPaidTotal ?: nextBalance ?: nextTodayGain
 
             val baseVal = if (setAsBaseline) (nextValidated ?: 0) else prev.baselineValidated
@@ -224,6 +231,10 @@ class AutoTaskEngine(
             val sesVal = if (setAsBaseline) 0 else if (baseVal != null && nextValidated != null) {
                 (nextValidated - baseVal).coerceAtLeast(0)
             } else prev.sessionValidated
+
+            val sesVerifDelta = if (setAsBaseline) 0 else if (baseVerif != null && nextVerifying != null) {
+                nextVerifying - baseVerif
+            } else prev.sessionVerifyingDelta
 
             val sesRej = if (setAsBaseline) 0 else if (baseRej != null && nextRejected != null) {
                 (nextRejected - baseRej).coerceAtLeast(0)
@@ -236,17 +247,21 @@ class AutoTaskEngine(
             current.copy(
                 stats = PrSocialStats(
                     balance = nextBalance,
+                    inProgress = nextInProgress,
                     verifying = nextVerifying,
                     rejected = nextRejected,
                     validated = nextValidated,
                     todayGain = nextTodayGain,
                     todayCount = nextTodayCount,
                     paidTotal = nextPaidTotal,
+                    lastHourCount = prev.lastHourCount,
+                    lastScanPages = prev.lastScanPages,
                     baselineValidated = baseVal,
                     baselineRejected = baseRej,
                     baselineVerifying = baseVerif,
                     baselineEarned = baseEarn,
                     sessionValidated = sesVal,
+                    sessionVerifyingDelta = sesVerifDelta,
                     sessionRejected = sesRej,
                     sessionEarned = sesEarn,
                     updatedAt = System.currentTimeMillis(),
@@ -346,39 +361,59 @@ class AutoTaskEngine(
         }
         log("INFO", "PR SRY", "Système", "Démarré (mode : ${initialMode.label}, limite ${BATCH_TASK_LIMIT} tâches puis pause 15 min).")
 
-        // First peek Instagram username & snapshot baseline from https://pr.social/my-tasks and today's count
+        // First peek Instagram username & snapshot baseline from /dashboard + /my-tasks (up to 5 pages max)
         refreshIgUsername()
         val prViewInit = acc.getWebView(SiteTarget.PR_SOCIAL)
         if (prViewInit != null) {
-            syncStatsFromMyTasks(acc, prViewInit, setAsBaseline = true)
+            syncStatsFromMyTasks(
+                acc = acc,
+                prView = prViewInit,
+                setAsBaseline = true,
+                maxScanPages = MAX_MY_TASKS_SCAN_PAGES,
+                readDashboard = true,
+            )
         }
 
-        // Calculate first cycle target taking into account tasks already done today (strictly todayCount, not all-time validated)
-        val todayDone = _state.value.stats.todayCount ?: 0
-        val firstCycleTarget = calculateFirstCycleTarget(todayDone, BATCH_TASK_LIMIT)
+        // Calculate first cycle target using rolling last-hour count (scanned across up to 5 pages of /my-tasks)
+        val initStats = _state.value.stats
+        val lastHourDone = initStats.lastHourCount
+        val todayDone = initStats.todayCount ?: 0
+        val firstCycleTarget = if (lastHourDone != null) {
+            calculateFirstCycleTargetFromHour(lastHourDone, BATCH_TASK_LIMIT)
+        } else {
+            BATCH_TASK_LIMIT
+        }
         _state.update {
             it.copy(
                 maxTasksPerSession = firstCycleTarget,
-                lastDetail = if (todayDone > 0 && firstCycleTarget < BATCH_TASK_LIMIT) {
-                    "Cycle #1 (0/$firstCycleTarget) · $todayDone faites aujourd'hui"
-                } else {
-                    "Cycle #1 (0/$BATCH_TASK_LIMIT) · Prêt"
+                lastDetail = when {
+                    lastHourDone != null && lastHourDone in 1 until BATCH_TASK_LIMIT ->
+                        "Cycle #1 (0/$firstCycleTarget) · $lastHourDone/h (scan ${initStats.lastScanPages}p)"
+                    todayDone > 0 ->
+                        "Cycle #1 (0/$firstCycleTarget) · $todayDone auj."
+                    else ->
+                        "Cycle #1 (0/$BATCH_TASK_LIMIT) · Prêt"
                 },
             )
         }
-        if (todayDone > 0 && firstCycleTarget < BATCH_TASK_LIMIT) {
-            log(
+        when {
+            lastHourDone != null && lastHourDone in 1 until BATCH_TASK_LIMIT -> log(
                 "INFO",
                 "PR SRY",
                 "Système",
-                "$todayDone tâches déjà faites aujourd'hui. Objectif du 1er cycle : $firstCycleTarget tâches (pour atteindre 50 avant la pause de 15 min).",
+                "$lastHourDone tâche(s) sur les 60 dernières min (scan ${initStats.lastScanPages}/${MAX_MY_TASKS_SCAN_PAGES} pages). Objectif du 1er cycle : $firstCycleTarget avant pause (pour respecter 50/h PR.SOCIAL).",
             )
-        } else {
-            log(
+            lastHourDone != null && lastHourDone >= BATCH_TASK_LIMIT -> log(
                 "INFO",
                 "PR SRY",
                 "Système",
-                "Objectif de cycle standard : $firstCycleTarget tâches avant la pause de 15 min.",
+                "$lastHourDone+ tâches dans la dernière heure (scan ${initStats.lastScanPages} pages). Objectif du cycle : $firstCycleTarget (PR.SOCIAL gère la pause horaire si besoin).",
+            )
+            else -> log(
+                "INFO",
+                "PR SRY",
+                "Système",
+                "Objectif de cycle standard : $firstCycleTarget tâches avant la pause de 15 min (aujourd'hui : $todayDone).",
             )
         }
 
@@ -495,23 +530,43 @@ class AutoTaskEngine(
                     }
                     "pr_pause" -> {
                         emptyReloadCount = 0
-                        val rawSeconds = selectRes?.optInt("pauseSeconds", 60) ?: 60
+                        val rawSeconds = selectRes?.optInt("pauseSeconds", 120) ?: 120
                         val scope = selectRes?.optString("scope", "all") ?: "all"
+                        val durationSource = selectRes?.optString("durationSource", "fallback") ?: "fallback"
+                        val durationText = selectRes?.optString("durationText", "")?.takeIf { it.isNotBlank() }
+                            ?: formatCountdownMmSs(rawSeconds)
+                        val bannerHint = selectRes?.optString("hint", "")?.trim().orEmpty()
                         val scopeLabel = when (scope) {
                             "follow" -> "Abonnements"
                             "like" -> "J'aime"
                             else -> "Toutes tâches"
                         }
                         val bufferedSeconds = computeAntiBanPauseSeconds(rawSeconds)
+                        val hintSuffix = if (bannerHint.isNotEmpty()) " · \"${bannerHint.take(90)}\"" else ""
                         log(
                             "WARN",
                             "auto_select",
                             "PR.SOCIAL",
-                            "Pause PR.SOCIAL détectée (${formatCountdownMmSs(rawSeconds)} · $scopeLabel) — pause anti-ban majorée à ${formatCountdownMmSs(bufferedSeconds)}.",
+                            "Pause PR.SOCIAL détectée ($durationText [$durationSource] · $scopeLabel$hintSuffix) — pause anti-ban majorée à ${formatCountdownMmSs(bufferedSeconds)}.",
                         )
-                        waitSafetyCooldown(bufferedSeconds, "Pause anti-ban PR.SOCIAL")
+                        waitSafetyCooldown(
+                            bufferedSeconds,
+                            "Pause PR.SOCIAL ($durationText → ${formatCountdownMmSs(bufferedSeconds)})",
+                        )
                         if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
                             break
+                        }
+                        // Reset cycle counter cleanly after honoring a real PR.SOCIAL pause to avoid double-pausing
+                        val nextCycleAfterPause = _state.value.cycleNumber + 1
+                        _state.update {
+                            it.copy(
+                                completedInSession = 0,
+                                maxTasksPerSession = BATCH_TASK_LIMIT,
+                                cycleNumber = nextCycleAfterPause,
+                                batchRestRemainingSeconds = 0,
+                                phase = RunnerPhase.SELECTING_TASK,
+                                lastDetail = "Reprise cycle #$nextCycleAfterPause (0/$BATCH_TASK_LIMIT) après pause PR.SOCIAL",
+                            )
                         }
                         evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbWaitInProgress = 0;")
                         val prTokenAfterPause = prPageLoadToken
@@ -1418,12 +1473,34 @@ class AutoTaskEngine(
         acc: WebViewAccessor,
         prView: WebView,
         setAsBaseline: Boolean,
+        maxScanPages: Int = 1,
+        readDashboard: Boolean = false,
     ) {
         updatePhase(
             RunnerPhase.CHECKING_STATS,
-            if (setAsBaseline) "Bilan initial sur Mes tâches..." else "Vérification validées / rejetées...",
+            if (setAsBaseline) "Bilan initial (/dashboard + /my-tasks)..." else "Vérification Mes tâches...",
         )
         acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+
+        // Optional: read /dashboard first to get the true "Aujourd'hui" counter (e.g. 478 tâches)
+        if (readDashboard) {
+            val tokenBeforeDash = prPageLoadToken
+            acc.loadUrl(SiteTarget.PR_SOCIAL, PR_DASHBOARD_URL)
+            var waitedDash = 0
+            while (prPageLoadToken == tokenBeforeDash && waitedDash < 6_000) {
+                delay(300)
+                waitedDash += 300
+            }
+            delay(500)
+            var dashJson = evalScriptJson(prView, "auto_stats.js")
+            if (dashJson?.optString("r") != "ok") {
+                delay(450)
+                dashJson = evalScriptJson(prView, "auto_stats.js")
+            }
+            if (dashJson != null && dashJson.optString("r") == "ok") {
+                applyStatsJson(dashJson, setAsBaseline = false)
+            }
+        }
 
         val tokenBeforeMyTasks = prPageLoadToken
         acc.loadUrl(SiteTarget.PR_SOCIAL, PR_MY_TASKS_URL)
@@ -1442,20 +1519,95 @@ class AutoTaskEngine(
 
         if (statsJson != null && statsJson.optString("r") == "ok") {
             applyStatsJson(statsJson, setAsBaseline = setAsBaseline)
+
+            // Scan up to maxScanPages (max 5 pages) on /my-tasks to count exact tasks completed in the last 60 min
+            var scannedPages = 0
+            var lastHourTotal = 0
+            var sawTaskAges = false
+            var currentPageJson: JSONObject? = statsJson
+            val limitPages = maxScanPages.coerceIn(1, MAX_MY_TASKS_SCAN_PAGES)
+
+            while (currentPageJson != null && scannedPages < limitPages && currentCoroutineContext().isActive && _state.value.isRunning) {
+                scannedPages++
+                val agesArr = currentPageJson.optJSONArray("task_ages_min")
+                val pageAges = mutableListOf<Int>()
+                if (agesArr != null) {
+                    for (i in 0 until agesArr.length()) {
+                        pageAges.add(agesArr.optInt(i, 9999))
+                    }
+                }
+                if (pageAges.isNotEmpty()) {
+                    sawTaskAges = true
+                    val recentOnPage = countTasksInLastHour(pageAges)
+                    lastHourTotal += recentOnPage
+                    val reachedOlderThanHour = pageAges.any { it >= 60 }
+                    if (reachedOlderThanHour) {
+                        break
+                    }
+                } else if (scannedPages == 1) {
+                    break
+                }
+
+                val hasNext = currentPageJson.optBoolean("has_next", false)
+                if (!hasNext || scannedPages >= limitPages) {
+                    break
+                }
+
+                val prevSig = currentPageJson.optString("page_sig", "")
+                updatePhase(
+                    RunnerPhase.CHECKING_STATS,
+                    "Scan Mes tâches (page ${scannedPages + 1}/$limitPages)...",
+                )
+                evalRaw(prView, "window.__pbMyTasksAction = 'next_page';")
+                val clickRes = evalScriptJson(prView, "auto_stats.js")
+                if (clickRes?.optString("r") != "next_clicked") {
+                    break
+                }
+
+                var waitedPage = 0
+                var nextPageJson: JSONObject? = null
+                while (waitedPage < 2_500) {
+                    delay(350)
+                    waitedPage += 350
+                    val probe = evalScriptJson(prView, "auto_stats.js")
+                    val newSig = probe?.optString("page_sig", "") ?: ""
+                    if (probe?.optString("r") == "ok" && newSig.isNotEmpty() && newSig != prevSig) {
+                        nextPageJson = probe
+                        break
+                    }
+                }
+                currentPageJson = nextPageJson ?: break
+            }
+
+            if (sawTaskAges) {
+                _state.update { current ->
+                    current.copy(
+                        stats = current.stats.copy(
+                            lastHourCount = lastHourTotal,
+                            lastScanPages = scannedPages,
+                        ),
+                    )
+                }
+            }
+
             val s = _state.value.stats
             if (setAsBaseline) {
+                val aujPart = s.todayCount?.let { "$it auj. · " } ?: ""
+                val hourPart = s.lastHourCount?.let { "$it/h (${s.lastScanPages}p) · " } ?: ""
+                val ipPart = s.inProgress?.let { "$it en cours · " } ?: ""
                 log(
                     "INFO",
                     "my_tasks",
                     "PR.SOCIAL",
-                    "Avant activation : ${s.baselineValidated ?: 0} validées · ${s.baselineVerifying ?: 0} en vérif. · ${s.baselineRejected ?: 0} rejetées.",
+                    "Avant activation : $aujPart$hourPart$ipPart${s.baselineVerifying ?: 0} en vérif. · ${s.baselineValidated ?: 0} payées · ${s.baselineRejected ?: 0} rejetées.",
                 )
             } else {
+                val verifSigned = if (s.sessionVerifyingDelta >= 0) "+${s.sessionVerifyingDelta}" else "${s.sessionVerifyingDelta}"
                 log(
                     "INFO",
                     "my_tasks",
                     "PR.SOCIAL",
-                    "Depuis activation : +${s.sessionValidated} validée(s) · +${s.sessionRejected} rejetée(s) · +$${String.format(Locale.US, "%.3f", s.sessionEarned)} gagné(s).",
+                    "Depuis activation : +${s.sessionValidated} payée(s) · $verifSigned en vérif. (${s.verifying ?: 0}) · +${s.sessionRejected} rejetée(s) · +$${String.format(Locale.US, "%.3f", s.sessionEarned)} gagné(s).",
                 )
             }
         } else if (setAsBaseline) {
@@ -1463,11 +1615,12 @@ class AutoTaskEngine(
                 val p = current.stats
                 current.copy(
                     stats = p.copy(
-                        baselineValidated = p.validated ?: p.todayCount ?: 0,
+                        baselineValidated = p.validated ?: 0,
                         baselineRejected = p.rejected ?: 0,
                         baselineVerifying = p.verifying ?: 0,
                         baselineEarned = p.paidTotal ?: p.balance ?: p.todayGain ?: 0.0,
                         sessionValidated = 0,
+                        sessionVerifyingDelta = 0,
                         sessionRejected = 0,
                         sessionEarned = 0.0,
                     ),
@@ -1475,7 +1628,7 @@ class AutoTaskEngine(
             }
         }
 
-        // Return immediately to PR.SOCIAL tasks list and read today's count ("AUJOURD'HUI")
+        // Return immediately to PR.SOCIAL tasks list
         val tokenBeforeTasks = prPageLoadToken
         acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
         var waitedBack = 0
@@ -1542,7 +1695,9 @@ class AutoTaskEngine(
         }
 
     companion object {
+        const val PR_DASHBOARD_URL = "https://pr.social/dashboard"
         const val PR_MY_TASKS_URL = "https://pr.social/my-tasks"
+        const val MAX_MY_TASKS_SCAN_PAGES = 5
         const val MY_TASKS_SYNC_INTERVAL = 10
         const val BATCH_TASK_LIMIT = 50
         const val BATCH_COOLDOWN_SECONDS = 15 * 60 // 15 minutes
@@ -1550,6 +1705,18 @@ class AutoTaskEngine(
         const val IDLE_REST_DURATION_SECONDS = 10 * 60 // 10 minutes pure rest
         const val MAX_WARMUP_LIKES = 3 // Max 2-3 likes spaced out during warmup
         const val RATE_LIMIT_COOLDOWN_SECONDS = 5 * 60 // 5 minutes safety cooldown
+
+        fun countTasksInLastHour(taskAgesMinutes: List<Int>): Int {
+            return taskAgesMinutes.count { it in 0 until 60 }
+        }
+
+        fun calculateFirstCycleTargetFromHour(
+            lastHourTasksDone: Int,
+            batchLimit: Int = BATCH_TASK_LIMIT,
+        ): Int {
+            if (lastHourTasksDone <= 0 || lastHourTasksDone >= batchLimit) return batchLimit
+            return (batchLimit - lastHourTasksDone).coerceIn(1, batchLimit)
+        }
 
         fun calculateFirstCycleTarget(todayTasksDone: Int, batchLimit: Int = BATCH_TASK_LIMIT): Int {
             if (todayTasksDone <= 0) return batchLimit

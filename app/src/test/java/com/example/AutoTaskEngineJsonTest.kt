@@ -207,12 +207,55 @@ class AutoTaskEngineJsonTest {
 
     @Test
     fun decodesPrPausePayload() {
-        val raw = "\"{\\\"r\\\":\\\"pr_pause\\\",\\\"pauseSeconds\\\":120,\\\"scope\\\":\\\"follow\\\",\\\"hint\\\":\\\"Limite horaire atteinte: 50.\\\"}\""
+        val raw = "\"{\\\"r\\\":\\\"pr_pause\\\",\\\"pauseSeconds\\\":120,\\\"scope\\\":\\\"follow\\\",\\\"durationSource\\\":\\\"badge\\\",\\\"durationText\\\":\\\"2 min\\\",\\\"hint\\\":\\\"Limite horaire atteinte: 50.\\\"}\""
         val obj = AutoTaskEngine.decodeJsJsonResult(raw)
         assertNotNull(obj)
         assertEquals("pr_pause", obj?.optString("r"))
         assertEquals(120, obj?.optInt("pauseSeconds"))
         assertEquals("follow", obj?.optString("scope"))
+        assertEquals("badge", obj?.optString("durationSource"))
+        assertEquals("2 min", obj?.optString("durationText"))
+    }
+
+    @Test
+    fun countTasksInLastHourAndCycleTargetMatchRollingHourLimit() {
+        assertEquals(5, AutoTaskEngine.MAX_MY_TASKS_SCAN_PAGES)
+        assertEquals("https://pr.social/dashboard", AutoTaskEngine.PR_DASHBOARD_URL)
+
+        val ages = listOf(0, 6, 6, 12, 25, 45, 59, 60, 75, 120)
+        assertEquals(7, AutoTaskEngine.countTasksInLastHour(ages))
+        assertEquals(0, AutoTaskEngine.countTasksInLastHour(listOf(60, 90, 1440)))
+        assertEquals(0, AutoTaskEngine.countTasksInLastHour(emptyList()))
+
+        // 33 tasks done in the last hour -> 17 remaining before PR.SOCIAL 50/h limit
+        assertEquals(17, AutoTaskEngine.calculateFirstCycleTargetFromHour(33))
+        // 0 tasks in last hour (even if todayCount = 478) -> full 50-task cycle
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTargetFromHour(0))
+        // 50+ tasks saturated at 5-page cap -> full cycle (PR.SOCIAL handles pause banner if active)
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTargetFromHour(50))
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTargetFromHour(55))
+    }
+
+    @Test
+    fun decodesMyTasksPaginationAgesAndDashboardPayload() {
+        val myTasksRaw = "\"{\\\"r\\\":\\\"ok\\\",\\\"source\\\":\\\"my-tasks\\\",\\\"in_progress\\\":0,\\\"verifying\\\":48,\\\"rejected\\\":1,\\\"validated\\\":678,\\\"page_from\\\":1,\\\"page_to\\\":10,\\\"page_total\\\":727,\\\"page_sig\\\":\\\"1-10/727\\\",\\\"has_next\\\":true,\\\"task_ages_min\\\":[6,6,7,7,7,8]}\""
+        val mtObj = AutoTaskEngine.decodeJsJsonResult(myTasksRaw)
+        assertNotNull(mtObj)
+        assertEquals(0, mtObj?.optInt("in_progress"))
+        assertEquals(48, mtObj?.optInt("verifying"))
+        assertEquals(1, mtObj?.optInt("rejected"))
+        assertEquals(678, mtObj?.optInt("validated"))
+        assertEquals("1-10/727", mtObj?.optString("page_sig"))
+        assertTrue(mtObj?.optBoolean("has_next") == true)
+        assertEquals(6, mtObj?.optJSONArray("task_ages_min")?.length())
+
+        val dashRaw = "\"{\\\"r\\\":\\\"ok\\\",\\\"source\\\":\\\"dashboard\\\",\\\"balance\\\":0.3144,\\\"count\\\":478,\\\"gain\\\":0.93,\\\"verifying\\\":48,\\\"paid_total\\\":1.0}\""
+        val dObj = AutoTaskEngine.decodeJsJsonResult(dashRaw)
+        assertNotNull(dObj)
+        assertEquals("dashboard", dObj?.optString("source"))
+        assertEquals(478, dObj?.optInt("count"))
+        assertEquals(48, dObj?.optInt("verifying"))
+        assertFalse("Dashboard payload must not confuse todayCount with Payée validated", dObj?.has("validated") == true)
     }
 }
 

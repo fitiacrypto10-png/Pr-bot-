@@ -257,11 +257,11 @@ fun AutoRunnerBar(
                             modifier = Modifier.weight(1f),
                         )
                         StatChip(
-                            label = "Validées",
+                            label = "Payées",
                             value = if (runner.stats.baselineValidated != null) {
-                                "+${runner.stats.sessionValidated} (${runner.stats.validated ?: runner.stats.todayCount ?: runner.stats.baselineValidated})"
+                                "+${runner.stats.sessionValidated} (${runner.stats.validated ?: runner.stats.baselineValidated})"
                             } else {
-                                "${runner.stats.validated ?: runner.stats.todayCount ?: runner.completedTotal}"
+                                "${runner.stats.validated ?: "—"}"
                             },
                             accent = PrSocialBlue,
                             modifier = Modifier.weight(1.1f),

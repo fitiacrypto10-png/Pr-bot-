@@ -1107,9 +1107,17 @@ private fun BubbleQuickControlPanel(
                 else -> "—"
             }
             val validatedValueText = if (runner.stats.baselineValidated != null) {
-                "+${runner.stats.sessionValidated} (${runner.stats.validated ?: runner.stats.todayCount ?: runner.stats.baselineValidated})"
+                "+${runner.stats.sessionValidated} (${runner.stats.validated ?: runner.stats.baselineValidated})"
             } else {
-                "${runner.stats.validated ?: runner.stats.todayCount ?: runner.completedTotal}"
+                "${runner.stats.validated ?: "—"}"
+            }
+            val verifyingValueText = when {
+                runner.stats.verifying == null -> "—"
+                runner.stats.sessionVerifyingDelta > 0 ->
+                    "+${runner.stats.sessionVerifyingDelta} (${runner.stats.verifying})"
+                runner.stats.sessionVerifyingDelta < 0 ->
+                    "${runner.stats.sessionVerifyingDelta} (${runner.stats.verifying})"
+                else -> runner.stats.verifying.toString()
             }
             val rejectedValueText = if (runner.stats.baselineRejected != null) {
                 "+${runner.stats.sessionRejected} (${runner.stats.rejected ?: runner.stats.baselineRejected})"
@@ -1127,7 +1135,7 @@ private fun BubbleQuickControlPanel(
                     modifier = Modifier.weight(1f),
                 )
                 MiniMetric(
-                    label = "Validées",
+                    label = "Payées",
                     value = validatedValueText,
                     color = PrSocialBlue,
                     modifier = Modifier.weight(1f),
@@ -1139,7 +1147,7 @@ private fun BubbleQuickControlPanel(
             ) {
                 MiniMetric(
                     label = "En vérif.",
-                    value = runner.stats.verifying?.toString() ?: "—",
+                    value = verifyingValueText,
                     color = WarnAmber,
                     modifier = Modifier.weight(1f),
                 )

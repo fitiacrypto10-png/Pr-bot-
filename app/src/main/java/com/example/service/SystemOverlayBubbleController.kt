@@ -874,11 +874,18 @@ class SystemOverlayBubbleController(
                 else -> "—"
             }
             kpiTasksValue?.text = if (runner.stats.baselineValidated != null) {
-                "+${runner.stats.sessionValidated} (${runner.stats.validated ?: runner.stats.todayCount ?: runner.stats.baselineValidated})"
+                "+${runner.stats.sessionValidated} (${runner.stats.validated ?: runner.stats.baselineValidated})"
             } else {
-                "${runner.stats.validated ?: runner.stats.todayCount ?: runner.completedTotal}"
+                "${runner.stats.validated ?: "—"}"
             }
-            kpiVerifValue?.text = runner.stats.verifying?.toString() ?: "—"
+            kpiVerifValue?.text = when {
+                runner.stats.verifying == null -> "—"
+                runner.stats.sessionVerifyingDelta > 0 ->
+                    "+${runner.stats.sessionVerifyingDelta} (${runner.stats.verifying})"
+                runner.stats.sessionVerifyingDelta < 0 ->
+                    "${runner.stats.sessionVerifyingDelta} (${runner.stats.verifying})"
+                else -> runner.stats.verifying.toString()
+            }
             kpiRejValue?.text = if (runner.stats.baselineRejected != null) {
                 "+${runner.stats.sessionRejected} (${runner.stats.rejected ?: runner.stats.baselineRejected})"
             } else {
