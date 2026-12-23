@@ -226,6 +226,26 @@ fun AutoRunnerBar(
                 }
             }
 
+            // Exact explanation of why the bot is paused (25-task cycle, PR.SOCIAL banner, or IG limit)
+            AnimatedVisibility(visible = runner.pauseReason.isNotBlank() && (isBatchRest || isAlertPhase)) {
+                Surface(
+                    color = WarnAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, WarnAmber.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("runner_pause_reason"),
+                ) {
+                    Text(
+                        text = "Pourquoi cette pause ? ${runner.pauseReason}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = WarnAmber,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
+                }
+            }
+
             // Expandable Dashboard with Stats, IG Username, Mode Selector & Cooldown
             AnimatedVisibility(
                 visible = expanded,

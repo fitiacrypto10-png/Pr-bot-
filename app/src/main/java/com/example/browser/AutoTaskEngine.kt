@@ -47,7 +47,7 @@ enum class RunnerPhase(val label: String) {
     CONFIRMING_IG_ACTION("Confirmation IG"),
     VERIFYING_PR("Validation PR.SOCIAL"),
     COOLDOWN("Pause sécurité"),
-    BATCH_COOLDOWN("Pause 15 min"),
+    BATCH_COOLDOWN("Pause 8 min"),
     PAUSED("En pause"),
     RATE_LIMITED("Limite Instagram détectée"),
     NEEDS_LOGIN("Reconnexion requise"),
@@ -91,7 +91,8 @@ data class AutoRunnerState(
     val batchRestRemainingSeconds: Int = 0,
     val igUsername: String? = null,
     val stats: PrSocialStats = PrSocialStats(),
-    val lastDetail: String = "Prêt · 50 tâches / pause 15 min",
+    val lastDetail: String = "Prêt · 25 tâches / pause 8 min",
+    val pauseReason: String = "",
     val cooldownSeconds: Int = 6,
     val maxTasksPerSession: Int = AutoTaskEngine.BATCH_TASK_LIMIT,
     val activeScriptView: Boolean = false,
@@ -288,6 +289,7 @@ class AutoTaskEngine(
                             isRunning = false,
                             phase = RunnerPhase.IDLE,
                             batchRestRemainingSeconds = 0,
+                            pauseReason = "",
                             lastDetail = "Arrêté par l'utilisateur",
                         )
                     } else it
@@ -315,6 +317,7 @@ class AutoTaskEngine(
                 isRunning = false,
                 phase = RunnerPhase.IDLE,
                 batchRestRemainingSeconds = 0,
+                pauseReason = "",
                 lastDetail = reason,
                 currentTargetUrl = "",
             )
@@ -355,13 +358,14 @@ class AutoTaskEngine(
                 isRunning = true,
                 phase = RunnerPhase.CHECKING_STATS,
                 batchRestRemainingSeconds = 0,
-                lastDetail = "Lecture bilan initial (/my-tasks)...",
+                pauseReason = "",
+                lastDetail = "Lecture bilan initial (/dashboard + /my-tasks)...",
                 currentTaskKind = if (initialMode == TaskMode.LIKE_ONLY) "like" else "follow",
             )
         }
-        log("INFO", "PR SRY", "Système", "Démarré (mode : ${initialMode.label}, limite ${BATCH_TASK_LIMIT} tâches puis pause 15 min).")
+        log("INFO", "PR SRY", "Système", "Démarré (mode : ${initialMode.label}, cycles de $BATCH_TASK_LIMIT tâches puis pause 8 min).")
 
-        // First peek Instagram username & snapshot baseline from /dashboard + /my-tasks (up to 5 pages max)
+        // First peek Instagram username & snapshot baseline from /dashboard + /my-tasks (up to 5 pages max) for accurate stats
         refreshIgUsername()
         val prViewInit = acc.getWebView(SiteTarget.PR_SOCIAL)
         if (prViewInit != null) {
@@ -374,48 +378,32 @@ class AutoTaskEngine(
             )
         }
 
-        // Calculate first cycle target using rolling last-hour count (scanned across up to 5 pages of /my-tasks)
+        // Always start on a clean 0/25 cycle so we never trigger a premature pause after 2 tasks.
+        // /dashboard and 5-page /my-tasks scan are displayed for visibility; PR.SOCIAL pause banner is handled with full anti-ban buffer.
         val initStats = _state.value.stats
         val lastHourDone = initStats.lastHourCount
         val todayDone = initStats.todayCount ?: 0
-        val firstCycleTarget = if (lastHourDone != null) {
-            calculateFirstCycleTargetFromHour(lastHourDone, BATCH_TASK_LIMIT)
-        } else {
-            BATCH_TASK_LIMIT
-        }
         _state.update {
             it.copy(
-                maxTasksPerSession = firstCycleTarget,
+                maxTasksPerSession = BATCH_TASK_LIMIT,
+                pauseReason = "",
                 lastDetail = when {
-                    lastHourDone != null && lastHourDone in 1 until BATCH_TASK_LIMIT ->
-                        "Cycle #1 (0/$firstCycleTarget) · $lastHourDone/h (scan ${initStats.lastScanPages}p)"
+                    lastHourDone != null && lastHourDone > 0 ->
+                        "Cycle #1 (0/$BATCH_TASK_LIMIT) · $lastHourDone/h (scan ${initStats.lastScanPages}p)"
                     todayDone > 0 ->
-                        "Cycle #1 (0/$firstCycleTarget) · $todayDone auj."
+                        "Cycle #1 (0/$BATCH_TASK_LIMIT) · $todayDone auj."
                     else ->
                         "Cycle #1 (0/$BATCH_TASK_LIMIT) · Prêt"
                 },
             )
         }
-        when {
-            lastHourDone != null && lastHourDone in 1 until BATCH_TASK_LIMIT -> log(
-                "INFO",
-                "PR SRY",
-                "Système",
-                "$lastHourDone tâche(s) sur les 60 dernières min (scan ${initStats.lastScanPages}/${MAX_MY_TASKS_SCAN_PAGES} pages). Objectif du 1er cycle : $firstCycleTarget avant pause (pour respecter 50/h PR.SOCIAL).",
-            )
-            lastHourDone != null && lastHourDone >= BATCH_TASK_LIMIT -> log(
-                "INFO",
-                "PR SRY",
-                "Système",
-                "$lastHourDone+ tâches dans la dernière heure (scan ${initStats.lastScanPages} pages). Objectif du cycle : $firstCycleTarget (PR.SOCIAL gère la pause horaire si besoin).",
-            )
-            else -> log(
-                "INFO",
-                "PR SRY",
-                "Système",
-                "Objectif de cycle standard : $firstCycleTarget tâches avant la pause de 15 min (aujourd'hui : $todayDone).",
-            )
-        }
+        log(
+            "INFO",
+            "PR SRY",
+            "Système",
+            "Cycle #1 lancé (0/$BATCH_TASK_LIMIT avant pause 8 min) · Aujourd'hui : $todayDone" +
+                (lastHourDone?.let { " · Dernière heure : $it (scan ${initStats.lastScanPages}/${MAX_MY_TASKS_SCAN_PAGES}p)." } ?: "."),
+        )
 
         while (currentCoroutineContext().isActive) {
             try {
@@ -436,6 +424,7 @@ class AutoTaskEngine(
                             maxTasksPerSession = BATCH_TASK_LIMIT,
                             cycleNumber = nextCycle,
                             batchRestRemainingSeconds = 0,
+                            pauseReason = "",
                             phase = RunnerPhase.SELECTING_TASK,
                             lastDetail = "Reprise cycle #$nextCycle (0/$BATCH_TASK_LIMIT)",
                         )
@@ -444,7 +433,7 @@ class AutoTaskEngine(
                     if (resetPrView != null) {
                         evalRaw(resetPrView, "window.__pbScroll = 0; window.__pbWaitInProgress = 0;")
                     }
-                    log("INFO", "PR SRY", "Système", "Pause de 15 min terminée — lancement du cycle #$nextCycle ($BATCH_TASK_LIMIT tâches).")
+                    log("INFO", "PR SRY", "Système", "Pause de 8 min terminée — lancement du cycle #$nextCycle ($BATCH_TASK_LIMIT tâches).")
                     continue
                 }
 
@@ -543,6 +532,11 @@ class AutoTaskEngine(
                         }
                         val bufferedSeconds = computeAntiBanPauseSeconds(rawSeconds)
                         val hintSuffix = if (bannerHint.isNotEmpty()) " · \"${bannerHint.take(90)}\"" else ""
+                        val exactReason = buildString {
+                            append("Pause demandée par PR.SOCIAL ($scopeLabel · $durationText)")
+                            if (bannerHint.isNotEmpty()) append(" : « ${bannerHint.take(95)} »")
+                            append(" → majorée à ${formatCountdownMmSs(bufferedSeconds)} pour protéger votre compte.")
+                        }
                         log(
                             "WARN",
                             "auto_select",
@@ -550,8 +544,9 @@ class AutoTaskEngine(
                             "Pause PR.SOCIAL détectée ($durationText [$durationSource] · $scopeLabel$hintSuffix) — pause anti-ban majorée à ${formatCountdownMmSs(bufferedSeconds)}.",
                         )
                         waitSafetyCooldown(
-                            bufferedSeconds,
-                            "Pause PR.SOCIAL ($durationText → ${formatCountdownMmSs(bufferedSeconds)})",
+                            seconds = bufferedSeconds,
+                            prefix = "Pause PR.SOCIAL ($durationText → ${formatCountdownMmSs(bufferedSeconds)})",
+                            reason = exactReason,
                         )
                         if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
                             break
@@ -564,6 +559,7 @@ class AutoTaskEngine(
                                 maxTasksPerSession = BATCH_TASK_LIMIT,
                                 cycleNumber = nextCycleAfterPause,
                                 batchRestRemainingSeconds = 0,
+                                pauseReason = "",
                                 phase = RunnerPhase.SELECTING_TASK,
                                 lastDetail = "Reprise cycle #$nextCycleAfterPause (0/$BATCH_TASK_LIMIT) après pause PR.SOCIAL",
                             )
@@ -930,7 +926,11 @@ class AutoTaskEngine(
 
         if (rateLimited) {
             log("ERROR", actionScript, "Instagram", "Limite Instagram détectée — pause sécurité 5 min.")
-            waitSafetyCooldown(RATE_LIMIT_COOLDOWN_SECONDS, "Limite IG · pause")
+            waitSafetyCooldown(
+                seconds = RATE_LIMIT_COOLDOWN_SECONDS,
+                prefix = "Limite IG · pause",
+                reason = "Instagram a affiché un avertissement de limite d'actions : pause sécurité de 5 min pour éviter un blocage.",
+            )
             return IgExecutionOutcome.RATE_LIMITED
         }
 
@@ -978,7 +978,11 @@ class AutoTaskEngine(
                 var confirmRes = evalScriptJson(igView, stateScript)
                 if (confirmRes?.optBoolean("rate", false) == true) {
                     log("ERROR", stateScript, "Instagram", "Limite détectée après clic — pause sécurité 5 min.")
-                    waitSafetyCooldown(RATE_LIMIT_COOLDOWN_SECONDS, "Limite IG · pause")
+                    waitSafetyCooldown(
+                        seconds = RATE_LIMIT_COOLDOWN_SECONDS,
+                        prefix = "Limite IG · pause",
+                        reason = "Instagram a affiché une limite juste après l'action : pause sécurité de 5 min pour protéger le compte.",
+                    )
                     return IgExecutionOutcome.RATE_LIMITED
                 }
                 var confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
@@ -1005,7 +1009,11 @@ class AutoTaskEngine(
                             confirmRes = evalScriptJson(igView, stateScript)
                             if (confirmRes?.optBoolean("rate", false) == true) {
                                 log("ERROR", stateScript, "Instagram", "Limite détectée — pause sécurité 5 min.")
-                                waitSafetyCooldown(RATE_LIMIT_COOLDOWN_SECONDS, "Limite IG · pause")
+                                waitSafetyCooldown(
+                                    seconds = RATE_LIMIT_COOLDOWN_SECONDS,
+                                    prefix = "Limite IG · pause",
+                                    reason = "Instagram a affiché une limite lors de la confirmation : pause sécurité de 5 min pour protéger le compte.",
+                                )
                                 return IgExecutionOutcome.RATE_LIMITED
                             }
                             confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
@@ -1261,19 +1269,20 @@ class AutoTaskEngine(
         return false
     }
 
-    private suspend fun waitSafetyCooldown(seconds: Int, prefix: String) {
+    private suspend fun waitSafetyCooldown(seconds: Int, prefix: String, reason: String) {
         for (sec in seconds downTo 1) {
             _state.update {
                 it.copy(
                     phase = RunnerPhase.RATE_LIMITED,
                     batchRestRemainingSeconds = sec,
+                    pauseReason = reason,
                     lastDetail = "$prefix ${formatCountdownMmSs(sec)}",
                     currentTargetUrl = "",
                 )
             }
             delay(1000)
         }
-        _state.update { it.copy(batchRestRemainingSeconds = 0) }
+        _state.update { it.copy(batchRestRemainingSeconds = 0, pauseReason = "") }
     }
 
     private fun updatePhase(phase: RunnerPhase, detail: String) {
@@ -1353,15 +1362,16 @@ class AutoTaskEngine(
             tasksSinceMyTasksSync = 0
         }
 
+        val batchReason = "Cycle de $cycleLimit tâches terminé : pause anti-ban de 8 min (3 min défilement IG + 5 min repos) pour protéger votre compte."
         log(
             "INFO",
             "PR SRY",
             "Système",
-            "Limite de $cycleLimit tâches atteinte — pause de 15 minutes (5 min défilement Instagram anti-ban + 10 min repos).",
+            "Limite de $cycleLimit tâches atteinte — pause de 8 minutes (3 min défilement Instagram anti-ban + 5 min repos).",
         )
-        onToast("50 tâches atteintes : pause de 15 min")
+        onToast("$cycleLimit tâches atteintes : pause de 8 min")
 
-        // 1. First 5 minutes: Instagram casual feed browsing & gentle human likes (minimum 2-3 likes max)
+        // 1. First 3 minutes: Instagram casual feed browsing & gentle human likes (max 1-2 likes)
         val igView = acc.getWebView(SiteTarget.INSTAGRAM)
         if (igView != null) {
             acc.switchVisibleSite(SiteTarget.INSTAGRAM)
@@ -1373,12 +1383,12 @@ class AutoTaskEngine(
                 waitedIg += 350
             }
             delay(1800)
-            log("INFO", "anti_ban", "Instagram", "Pause 15 min : Défilement humain anti-blocage (5 minutes)...")
+            log("INFO", "anti_ban", "Instagram", "Pause 8 min : Défilement humain anti-blocage (3 minutes)...")
         }
 
         var warmupLikesDone = 0
-        val maxWarmupLikes = Random.nextInt(2, MAX_WARMUP_LIKES + 1) // 2 to 3 likes total across the 5 minutes
-        var nextLikeEligibleSecond = BATCH_COOLDOWN_SECONDS - 45
+        val maxWarmupLikes = Random.nextInt(1, MAX_WARMUP_LIKES + 1) // 1 to 2 likes across 3 minutes
+        var nextLikeEligibleSecond = BATCH_COOLDOWN_SECONDS - 35
         var secondsUntilNextWarmupStep = 0
         var warmupBlocked = false
 
@@ -1403,7 +1413,7 @@ class AutoTaskEngine(
                     log("WARN", "anti_ban", "Instagram", "Avertissement Instagram détecté pendant le défilement — arrêt des interactions et passage en repos.")
                 } else if (warmupCode == "liked") {
                     warmupLikesDone++
-                    nextLikeEligibleSecond = remaining - Random.nextInt(60, 100)
+                    nextLikeEligibleSecond = remaining - Random.nextInt(55, 85)
                     log("INFO", "anti_ban", "Instagram", "Photo likée sur le fil ($warmupLikesDone/$maxWarmupLikes).")
                 }
                 secondsUntilNextWarmupStep = if (DataSaverPolicy.enabled) {
@@ -1423,6 +1433,9 @@ class AutoTaskEngine(
                 it.copy(
                     phase = RunnerPhase.BATCH_COOLDOWN,
                     batchRestRemainingSeconds = remaining,
+                    pauseReason = if (warmupBlocked) {
+                        "Cycle de $cycleLimit tâches terminé + avertissement Instagram : passage en repos silencieux pour protéger le compte."
+                    } else batchReason,
                     lastDetail = detail,
                     currentTargetUrl = "",
                 )
@@ -1433,7 +1446,7 @@ class AutoTaskEngine(
             secondsUntilNextWarmupStep--
         }
 
-        // 2. Remaining 10 minutes: Deep idle rest (switch back to PR.SOCIAL, zero Instagram interactions)
+        // 2. Remaining 5 minutes: Deep idle rest (switch back to PR.SOCIAL, zero Instagram interactions)
         acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
         acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
         if (warmupLikesDone > 0) {
@@ -1441,14 +1454,14 @@ class AutoTaskEngine(
                 "INFO",
                 "anti_ban",
                 "Instagram",
-                "Défilement anti-blocage terminé ($warmupLikesDone photos likées) — pause repos totale de 10 min.",
+                "Défilement anti-blocage terminé ($warmupLikesDone photo(s) likée(s)) — pause repos totale de 5 min.",
             )
         } else {
             log(
                 "INFO",
                 "anti_ban",
                 "Instagram",
-                "Défilement anti-blocage terminé — pause repos totale de 10 min.",
+                "Défilement anti-blocage terminé — pause repos totale de 5 min.",
             )
         }
 
@@ -1460,7 +1473,8 @@ class AutoTaskEngine(
                 it.copy(
                     phase = RunnerPhase.BATCH_COOLDOWN,
                     batchRestRemainingSeconds = remaining,
-                    lastDetail = "Pause repos 10 min · Reprise auto dans ${formatCountdownMmSs(remaining)}",
+                    pauseReason = batchReason,
+                    lastDetail = "Pause repos 5 min · Reprise auto dans ${formatCountdownMmSs(remaining)}",
                     currentTargetUrl = "",
                 )
             }
@@ -1699,11 +1713,11 @@ class AutoTaskEngine(
         const val PR_MY_TASKS_URL = "https://pr.social/my-tasks"
         const val MAX_MY_TASKS_SCAN_PAGES = 5
         const val MY_TASKS_SYNC_INTERVAL = 10
-        const val BATCH_TASK_LIMIT = 50
-        const val BATCH_COOLDOWN_SECONDS = 15 * 60 // 15 minutes
-        const val WARMUP_DURATION_SECONDS = 5 * 60 // 5 minutes Instagram anti-ban feed scroll & likes
-        const val IDLE_REST_DURATION_SECONDS = 10 * 60 // 10 minutes pure rest
-        const val MAX_WARMUP_LIKES = 3 // Max 2-3 likes spaced out during warmup
+        const val BATCH_TASK_LIMIT = 25
+        const val BATCH_COOLDOWN_SECONDS = 8 * 60 // 8 minutes
+        const val WARMUP_DURATION_SECONDS = 3 * 60 // 3 minutes Instagram anti-ban feed scroll & likes
+        const val IDLE_REST_DURATION_SECONDS = 5 * 60 // 5 minutes pure rest
+        const val MAX_WARMUP_LIKES = 2 // Max 1-2 likes spaced out during warmup
         const val RATE_LIMIT_COOLDOWN_SECONDS = 5 * 60 // 5 minutes safety cooldown
 
         fun countTasksInLastHour(taskAgesMinutes: List<Int>): Int {

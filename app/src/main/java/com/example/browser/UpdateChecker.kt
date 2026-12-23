@@ -15,7 +15,7 @@ data class UpdateAnnouncement(
     val message: String,
     val changelog: List<String> = emptyList(),
     val downloadUrl: String,
-    val mandatory: Boolean = false,
+    val mandatory: Boolean = true,
     val publishedAt: String = "",
 ) {
     /** Stable key identifying this specific announcement version + download URL. */
@@ -90,7 +90,7 @@ object UpdateChecker {
             val title = obj.optString("title", "Nouvelle mise à jour disponible").trim()
                 .ifBlank { "Nouvelle mise à jour disponible" }
             val message = obj.optString("message", "").trim()
-            val mandatory = obj.optBoolean("mandatory", false)
+            val mandatory = obj.optBoolean("mandatory", true)
             val publishedAt = obj.optString("publishedAt", "").trim()
 
             val changelogList = mutableListOf<String>()
@@ -118,22 +118,18 @@ object UpdateChecker {
     }
 
     /**
-     * Triggers when a higher versionCode is published OR when the MediaFire downloadUrl changes
-     * on GitHub (respecting user dismissal for optional updates).
+     * Triggers strictly when GitHub announces a higher versionCode than the installed app.
+     * Once the user installs the new APK (same or higher versionCode), the popup never shows again —
+     * even when mandatory=true or on a fresh install.
      */
     fun isUpdateAvailable(
         announcement: UpdateAnnouncement,
         currentVersionCode: Int,
         dismissedKey: String,
-        lastSeenUrl: String = "",
+        @Suppress("UNUSED_PARAMETER") lastSeenUrl: String = "",
     ): Boolean {
         if (!isSafeHttpsUrl(announcement.downloadUrl)) return false
-        val isNewerVersion = announcement.versionCode > currentVersionCode
-        val isNewLink = announcement.downloadUrl != lastSeenUrl &&
-            (lastSeenUrl.isNotBlank() || announcement.versionCode >= currentVersionCode)
-        if (!isNewerVersion && !isNewLink && !announcement.mandatory) {
-            return false
-        }
+        if (announcement.versionCode <= currentVersionCode) return false
         return announcement.mandatory || announcement.key != dismissedKey
     }
 

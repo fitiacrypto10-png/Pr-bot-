@@ -1159,6 +1159,24 @@ private fun BubbleQuickControlPanel(
                 )
             }
 
+            if (runner.pauseReason.isNotBlank() && (runner.phase == RunnerPhase.BATCH_COOLDOWN || runner.phase == RunnerPhase.RATE_LIMITED)) {
+                Surface(
+                    color = WarnAmber.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, WarnAmber.copy(alpha = 0.48f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("bubble_pause_reason"),
+                ) {
+                    Text(
+                        text = "Pourquoi ? ${runner.pauseReason}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = WarnAmber,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
             Button(
                 onClick = if (runner.isRunning) onStopRunner else onStartRunner,
                 shape = RoundedCornerShape(12.dp),

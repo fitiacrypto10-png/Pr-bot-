@@ -96,28 +96,25 @@ class AutoTaskEngineJsonTest {
 
     @Test
     fun batchLimitAndCooldownConstantsMatchSpecification() {
-        assertEquals(50, AutoTaskEngine.BATCH_TASK_LIMIT)
-        assertEquals(900, AutoTaskEngine.BATCH_COOLDOWN_SECONDS)
-        assertEquals(300, AutoTaskEngine.WARMUP_DURATION_SECONDS)
-        assertEquals(600, AutoTaskEngine.IDLE_REST_DURATION_SECONDS)
-        assertEquals(900, AutoTaskEngine.WARMUP_DURATION_SECONDS + AutoTaskEngine.IDLE_REST_DURATION_SECONDS)
+        assertEquals(25, AutoTaskEngine.BATCH_TASK_LIMIT)
+        assertEquals(480, AutoTaskEngine.BATCH_COOLDOWN_SECONDS)
+        assertEquals(180, AutoTaskEngine.WARMUP_DURATION_SECONDS)
+        assertEquals(300, AutoTaskEngine.IDLE_REST_DURATION_SECONDS)
+        assertEquals(480, AutoTaskEngine.WARMUP_DURATION_SECONDS + AutoTaskEngine.IDLE_REST_DURATION_SECONDS)
     }
 
     @Test
     fun calculateFirstCycleTargetAdaptsToTodayPreExistingTasks() {
-        // User example: 30 tasks already done today -> 20 remaining to reach 50
-        assertEquals(20, AutoTaskEngine.calculateFirstCycleTarget(30))
-        // 0 tasks done today -> 50
-        assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(0))
-        assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(-5))
-        // 48 tasks done today -> 2 remaining to reach 50
-        assertEquals(2, AutoTaskEngine.calculateFirstCycleTarget(48))
-        // Exactly 50 tasks done today -> start next fresh cycle of 50
-        assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(50))
-        // 85 tasks done today -> 15 remaining to reach 100
-        assertEquals(15, AutoTaskEngine.calculateFirstCycleTarget(85))
-        // 100 tasks done today -> start next fresh cycle of 50
-        assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(100))
+        // Explicit 50-task batch helper checks
+        assertEquals(20, AutoTaskEngine.calculateFirstCycleTarget(30, 50))
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(0, 50))
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(-5, 50))
+        assertEquals(2, AutoTaskEngine.calculateFirstCycleTarget(48, 50))
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(50, 50))
+        assertEquals(15, AutoTaskEngine.calculateFirstCycleTarget(85, 50))
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(100, 50))
+        // Default batchLimit is now 25 tasks
+        assertEquals(25, AutoTaskEngine.calculateFirstCycleTarget(0))
     }
 
     @Test
@@ -228,12 +225,12 @@ class AutoTaskEngineJsonTest {
         assertEquals(0, AutoTaskEngine.countTasksInLastHour(emptyList()))
 
         // 33 tasks done in the last hour -> 17 remaining before PR.SOCIAL 50/h limit
-        assertEquals(17, AutoTaskEngine.calculateFirstCycleTargetFromHour(33))
-        // 0 tasks in last hour (even if todayCount = 478) -> full 50-task cycle
-        assertEquals(50, AutoTaskEngine.calculateFirstCycleTargetFromHour(0))
+        assertEquals(17, AutoTaskEngine.calculateFirstCycleTargetFromHour(33, 50))
+        // 0 tasks in last hour (default 25-task cycle) -> full 25-task cycle
+        assertEquals(25, AutoTaskEngine.calculateFirstCycleTargetFromHour(0))
         // 50+ tasks saturated at 5-page cap -> full cycle (PR.SOCIAL handles pause banner if active)
-        assertEquals(50, AutoTaskEngine.calculateFirstCycleTargetFromHour(50))
-        assertEquals(50, AutoTaskEngine.calculateFirstCycleTargetFromHour(55))
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTargetFromHour(50, 50))
+        assertEquals(25, AutoTaskEngine.calculateFirstCycleTargetFromHour(55))
     }
 
     @Test

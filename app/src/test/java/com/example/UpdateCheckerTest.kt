@@ -61,30 +61,30 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun detectsNewVersionOrChangedMediafireLinkAndRespectsDismissal() {
+    fun showsUpdateOnlyWhenVersionCodeIsStrictlyHigher() {
         val ann = UpdateChecker.parseAnnouncement(
             """
             {
-              "versionCode": 1,
-              "versionName": "1.0.1",
-              "title": "Nouveau lien",
+              "versionCode": 2,
+              "versionName": "1.1",
+              "title": "Nouvelle version",
               "downloadUrl": "https://www.mediafire.com/file/newlink/PR-SRY.apk/file",
               "mandatory": false
             }
             """.trimIndent()
         )!!
 
-        // New link triggers announcement even when versionCode equals current versionCode
+        // Older installed app (versionCode 1) sees update (versionCode 2)
         assertTrue(
             UpdateChecker.isUpdateAvailable(
                 announcement = ann,
                 currentVersionCode = 1,
                 dismissedKey = "",
-                lastSeenUrl = "https://www.mediafire.com/file/oldlink/PR-SRY.apk/file",
+                lastSeenUrl = "",
             )
         )
 
-        // Same dismissed key hides optional announcement
+        // Same dismissed key hides optional announcement on older app
         assertFalse(
             UpdateChecker.isUpdateAvailable(
                 announcement = ann,
@@ -94,7 +94,7 @@ class UpdateCheckerTest {
             )
         )
 
-        // Mandatory update still shows even if previously dismissed
+        // Mandatory update still shows on older app even if previously dismissed
         val mandatory = ann.copy(mandatory = true)
         assertTrue(
             UpdateChecker.isUpdateAvailable(
@@ -104,5 +104,39 @@ class UpdateCheckerTest {
                 lastSeenUrl = mandatory.downloadUrl,
             )
         )
+
+        // Once user installs versionCode 2 (or newer), popup MUST disappear even if mandatory=true
+        assertFalse(
+            UpdateChecker.isUpdateAvailable(
+                announcement = mandatory,
+                currentVersionCode = 2,
+                dismissedKey = "",
+                lastSeenUrl = "",
+            )
+        )
+        assertFalse(
+            UpdateChecker.isUpdateAvailable(
+                announcement = mandatory,
+                currentVersionCode = 3,
+                dismissedKey = "",
+                lastSeenUrl = "",
+            )
+        )
+    }
+
+    @Test
+    fun defaultsToMandatoryWhenOmittedInJson() {
+        val minimal = UpdateChecker.parseAnnouncement(
+            """
+            {
+              "versionCode": 3,
+              "versionName": "1.2",
+              "title": "Mise à jour requise",
+              "downloadUrl": "https://www.mediafire.com/file/xyz/PR-SRY.apk/file"
+            }
+            """.trimIndent()
+        )
+        assertNotNull(minimal)
+        assertTrue("Updates must default to mandatory=true", minimal?.mandatory == true)
     }
 }

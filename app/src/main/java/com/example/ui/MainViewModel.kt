@@ -283,6 +283,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startAutoRunner() {
+        val pending = _uiState.value.availableUpdate
+        if (pending != null && pending.mandatory) {
+            showToast("Mise à jour obligatoire requise (${pending.versionName})")
+            return
+        }
         _uiState.update { it.copy(showCreatorSupportBanner = false) }
         autoTaskEngine.start()
     }
@@ -446,6 +451,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 sessionPrefs.lastSeenUpdateUrl = announcement.downloadUrl
                 if (shouldShow) {
+                    if (announcement.mandatory && autoRunnerState.value.isRunning) {
+                        autoTaskEngine.stop("Mise à jour obligatoire (${announcement.versionName})")
+                    }
                     _uiState.update {
                         it.copy(
                             isCheckingUpdate = false,
@@ -456,7 +464,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         "INFO",
                         "Updates",
                         "Système",
-                        "Mise à jour détectée : ${announcement.versionName} (${announcement.title}).",
+                        "Mise à jour détectée : ${announcement.versionName} (${announcement.title})${if (announcement.mandatory) " [OBLIGATOIRE]" else ""}.",
                     )
                 } else {
                     _uiState.update { it.copy(isCheckingUpdate = false) }
@@ -475,6 +483,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissAvailableUpdate() {
         val ann = _uiState.value.availableUpdate ?: return
+        if (ann.mandatory) {
+            showToast("Mise à jour obligatoire : impossible de fermer")
+            return
+        }
         sessionPrefs.dismissedUpdateKey = ann.key
         _uiState.update { it.copy(availableUpdate = null) }
     }

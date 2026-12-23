@@ -660,7 +660,7 @@ class SystemOverlayBubbleController(
             text = "En veille · Prêt"
             setTextColor(Color.parseColor("#E2E8F0"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            maxLines = 2
+            maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(2f), 0, dp(2f), dp(4f))
         }
@@ -892,10 +892,12 @@ class SystemOverlayBubbleController(
                 runner.stats.rejected?.toString() ?: "—"
             }
 
-            cardStatusText?.text = if (isResting && runner.phase == RunnerPhase.BATCH_COOLDOWN) {
-                "Pause 15 min · reprise dans ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
-            } else {
-                "${runner.phase.label} · ${runner.lastDetail}"
+            cardStatusText?.text = when {
+                isResting && runner.pauseReason.isNotBlank() ->
+                    "${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)} · ${runner.pauseReason}"
+                isResting && runner.phase == RunnerPhase.BATCH_COOLDOWN ->
+                    "Pause 8 min · reprise dans ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
+                else -> "${runner.phase.label} · ${runner.lastDetail}"
             }
             val userLabel = runner.igUsername?.let { "@$it" } ?: "Instagram"
             val balSuffix = paid?.let { String.format(Locale.US, " · $%.2f", it) } ?: ""

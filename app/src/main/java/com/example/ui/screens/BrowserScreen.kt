@@ -1112,7 +1112,7 @@ fun BrowserWorkspace(
                                     text = if (autoRunnerState.phase == RunnerPhase.BATCH_COOLDOWN &&
                                         autoRunnerState.batchRestRemainingSeconds > 0
                                     ) {
-                                        "Pause 15 min · ${AutoTaskEngine.formatCountdownMmSs(autoRunnerState.batchRestRemainingSeconds)}"
+                                        "Pause 8 min · ${AutoTaskEngine.formatCountdownMmSs(autoRunnerState.batchRestRemainingSeconds)}"
                                     } else {
                                         "${autoRunnerState.phase.label} · ${autoRunnerState.completedInSession}/${autoRunnerState.maxTasksPerSession} tâches"
                                     },
