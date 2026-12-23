@@ -1,14 +1,17 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1",
-  "title": "Nouvelle mise à jour PR SRY disponible",
-  "message": "Téléchargez la dernière version depuis MediaFire pour profiter des améliorations.",
+  "versionCode": 1,
+  "versionName": "1.0",
+  "title": "PR SRY V1 — Corrections & Anti-ban",
+  "message": "Téléchargez cette mise à jour depuis MediaFire pour profiter des corrections de pauses, du meilleur comptage des tâches et du suivi en temps réel.",
   "changelog": [
-    "Protection anti-ban et pauses améliorées",
-    "Mode Éco Data optimisé",
-    "Corrections et stabilité générale"
+    "Correction des fausses pauses (lecture stricte du minuteur PR.SOCIAL sans confondre avec les limites 50/200)",
+    "Nouveau rythme anti-ban : 25 tâches puis pause de 8 min (3 min défilement Instagram + 5 min repos)",
+    "Suppression des mini-cycles au démarrage (repart toujours proprement à 0/25 sans double pause)",
+    "Explication exacte affichée pendant chaque pause (fin de cycle, message PR.SOCIAL ou limite Instagram)",
+    "Vrai comptage des tâches : lecture de Aujourd'hui (/dashboard), scan jusqu'à 5 pages sur Mes tâches et séparation Payées / En vérification",
+    "Mode Éco Data amélioré et système de mise à jour obligatoire basé sur le numéro de version"
   ],
-  "downloadUrl": "https://www.mediafire.com/file/REMPLACER_PAR_VOTRE_LIEN/PR-SRY.apk/file",
+  "downloadUrl": "https://www.mediafire.com/file/uf5xs9hgv86w37d/PR-SRY-BOT+V1.apk/file",
   "mandatory": true,
   "publishedAt": "2026-12-23"
 }
