@@ -137,6 +137,18 @@
       return JSON.stringify({ r: 'started' });
     }
 
+    var spotsTakenRe = /Toutes les places sont prises|derni[èe]re place|plus de places|aucune place|All spots (?:are )?taken|last spot|no spots? (?:left|available)/i;
+    var nextTaskBtn = find(/T[âa]che suivante|Next task/i);
+    if (nextTaskBtn) {
+      var nPanel = findPanel(nextTaskBtn);
+      var nHeading = headingOf(nPanel);
+      var nText = nPanel ? (nPanel.innerText || '').replace(/\s+/g, ' ').trim() : '';
+      if (nHeading && igTaskTitleRe.test(nHeading) && !otherNetworkRe.test(nHeading) && spotsTakenRe.test(nText)) {
+        safeClick(nextTaskBtn);
+        return JSON.stringify({ r: 'next_task', spotsTaken: true });
+      }
+    }
+
     var close = findClose(null);
     return JSON.stringify({ r: close ? 'waiting' : 'none' });
   } catch (err) {

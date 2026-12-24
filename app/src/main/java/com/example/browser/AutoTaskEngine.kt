@@ -611,8 +611,8 @@ class AutoTaskEngine(
                         clearLastSelectedKey(prView, lastSelectedKey)
                         lastSelectedKey = null
                         _state.update { it.copy(lastDetail = "Passage direct à Tâche suivante...") }
-                        log("INFO", "auto_select", "PR.SOCIAL", "Tâche en double/ouverte — clic sur Tâche suivante.")
-                        delay(350)
+                        log("INFO", "auto_select", "PR.SOCIAL", "Tâche en double/prise — clic rapide sur Tâche suivante.")
+                        delay(150)
                         continue
                     }
                     "inprogress_alert" -> {
@@ -854,9 +854,9 @@ class AutoTaskEngine(
                         "next_task" -> {
                             clearLastSelectedKey(prView, lastSelectedKey)
                             lastSelectedKey = null
-                            _state.update { it.copy(lastDetail = "Doublon évité · Tâche suivante") }
-                            log("INFO", "auto_panel", "PR.SOCIAL", "Tâche en double ou indisponible — passage sur Tâche suivante.")
-                            delay(350)
+                            _state.update { it.copy(lastDetail = "Places prises · Tâche suivante") }
+                            log("INFO", "auto_panel", "PR.SOCIAL", "Tâche déjà prise/indisponible — passage rapide sur Tâche suivante.")
+                            delay(150)
                             continue
                         }
                         "inprogress_alert" -> {
@@ -889,14 +889,24 @@ class AutoTaskEngine(
                         "start" -> {
                             updatePhase(RunnerPhase.STARTING_TASK, "Clic sur Commencer...")
                             val startRes = evalScriptJson(prView, "auto_start.js")
-                            if (startRes?.optString("r") == "skipped") {
-                                skipContinue = true
-                                _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Tâche hors Instagram ignorée") }
-                                log("INFO", "auto_start", "PR.SOCIAL", "Démarrage bloqué : tâche hors Instagram fermée.")
-                                delay(350)
-                                continue
+                            when (startRes?.optString("r")) {
+                                "skipped" -> {
+                                    skipContinue = true
+                                    _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Tâche hors Instagram ignorée") }
+                                    log("INFO", "auto_start", "PR.SOCIAL", "Démarrage bloqué : tâche hors Instagram fermée.")
+                                    delay(200)
+                                    continue
+                                }
+                                "next_task" -> {
+                                    clearLastSelectedKey(prView, lastSelectedKey)
+                                    lastSelectedKey = null
+                                    _state.update { it.copy(lastDetail = "Places prises · Tâche suivante") }
+                                    log("INFO", "auto_start", "PR.SOCIAL", "Toutes les places prises — passage rapide sur Tâche suivante.")
+                                    delay(150)
+                                    continue
+                                }
                             }
-                            delay(550)
+                            delay(300)
                         }
                         "inprogress" -> {
                             // Already started: check link or direct verification
@@ -918,7 +928,10 @@ class AutoTaskEngine(
                                 break
                             }
                             "next_task" -> {
-                                log("INFO", "auto_link", "PR.SOCIAL", "Passage sur Tâche suivante.")
+                                clearLastSelectedKey(prView, lastSelectedKey)
+                                lastSelectedKey = null
+                                _state.update { it.copy(lastDetail = "Places prises · Tâche suivante") }
+                                log("INFO", "auto_link", "PR.SOCIAL", "Toutes les places prises — passage rapide sur Tâche suivante.")
                                 jumpedToNext = true
                                 break
                             }
@@ -928,17 +941,17 @@ class AutoTaskEngine(
                                 igUrl = ""
                                 break
                             }
-                            "waiting", "none" -> delay(450)
+                            "waiting", "none" -> delay(280)
                         }
                     }
 
                     if (jumpedToNext) {
-                        delay(350)
+                        delay(150)
                         continue
                     }
 
                     if (igUrl == "") {
-                        delay(350)
+                        delay(180)
                         continue
                     }
 

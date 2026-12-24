@@ -280,6 +280,7 @@
     }
 
     // STRICT INSTAGRAM-ONLY GUARD on any already-open task panel (closes TikTok / LinkedIn / X / screenshot sheets immediately!).
+    var spotsTakenRe = /Toutes les places sont prises|derni[èe]re place|plus de places|aucune place|All spots (?:are )?taken|last spot|no spots? (?:left|available)/i;
     var openPanel = findOpenTaskPanel();
     if (openPanel) {
       var openHeading = headingOfPanel(openPanel);
@@ -292,6 +293,14 @@
         var badClose = findSheetClose(openPanel);
         if (badClose) scrollAndClick(badClose);
         return JSON.stringify({ r: 'closed', wrongNetwork: true, heading: (openHeading || '').slice(0, 80) });
+      }
+      // Fast chaining on Instagram sheets where all spots are already taken!
+      if (spotsTakenRe.test(openText) && igTaskTitleRe.test(openHeading || openText)) {
+        var nextOnFull = find(/T[âa]che suivante|Next task/i);
+        if (nextOnFull && openPanel.contains(nextOnFull)) {
+          scrollAndClick(nextOnFull);
+          return JSON.stringify({ r: 'next_task', spotsTaken: true });
+        }
       }
     }
 
@@ -311,6 +320,15 @@
     var alreadyOpenStart = find(/(?:^|\s)(?:Commencer|D[ée]marrer|Start task|Begin task)\b|^Start$/i);
     if (alreadyOpenStart) {
       return JSON.stringify({ r: 'open_panel' });
+    }
+
+    // Fiche Instagram ouverte sans Commencer ni Vérifier : enchaîner directement sur Tâche suivante si disponible.
+    if (openPanel) {
+      var nextOnOpenIg = find(/T[âa]che suivante|Next task/i);
+      if (nextOnOpenIg && openPanel.contains(nextOnOpenIg) && igTaskTitleRe.test(headingOfPanel(openPanel))) {
+        scrollAndClick(nextOnOpenIg);
+        return JSON.stringify({ r: 'next_task' });
+      }
     }
 
     // Une autre fiche ouverte (modale sans Vérifier ni Commencer) : fermer proprement au lieu de sauter vers une autre plateforme.

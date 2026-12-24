@@ -124,7 +124,7 @@
       for (var cb = 0; cb < allButtons.length; cb++) {
         var tb = ((allButtons[cb].innerText || allButtons[cb].textContent || '') + ' '
           + (allButtons[cb].getAttribute('aria-label') || '')).replace(/\s+/g, ' ').trim();
-        if (vis(allButtons[cb]) && /^(?:Fermer|Close|Commencer|Start task|Begin task)$/i.test(tb)) {
+        if (vis(allButtons[cb]) && /^(?:Fermer|Close|Commencer|Start task|Begin task)$|T[âa]che suivante|Next task/i.test(tb)) {
           var rootM = allButtons[cb];
           for (var km = 0; km < 12 && rootM; km++) {
             if (rootM === document.body || rootM === document.documentElement) break;
@@ -201,6 +201,23 @@
     if (modalRoot && (otherNetworkRe.test(modalHeading) || screenshotTaskRe.test(modal) || (modalHeading && !igTaskTitleRe.test(modalHeading)))) {
       closeModal(modalRoot);
       return JSON.stringify({ r: 'skipped', wrongNetwork: true });
+    }
+
+    // FAST EXIT: If all spots are already taken / expired on a verified Instagram sheet, hit "Tâche suivante →" right away!
+    var spotsTakenRe = /Toutes les places sont prises|derni[èe]re place|plus de places|aucune place|All spots (?:are )?taken|last spot|no spots? (?:left|available)/i;
+    var expiredInModal = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|plus\s+disponible|already\s+(?:completed|done|submitted)|no\s+longer\s+available|expired/i.test(modal);
+    if (modalRoot && igTaskTitleRe.test(modalHeading) && (spotsTakenRe.test(modal) || expiredInModal)) {
+      var mBtns = modalRoot.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
+      for (var nb = 0; nb < mBtns.length; nb++) {
+        var nbt = ((mBtns[nb].innerText || mBtns[nb].textContent || '') + ' ' + (mBtns[nb].getAttribute('aria-label') || ''))
+          .replace(/\s+/g, ' ').trim();
+        if (vis(mBtns[nb]) && /T[âa]che suivante|Next task/i.test(nbt)) {
+          safeClick(mBtns[nb]);
+          return JSON.stringify({ r: 'next_task', spotsTaken: true });
+        }
+      }
+      closeModal(modalRoot);
+      return JSON.stringify({ r: 'skipped', spotsTaken: true });
     }
 
     var scopedLink = modalRoot ? searchScope(modalRoot) : null;

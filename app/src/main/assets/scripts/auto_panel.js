@@ -204,14 +204,10 @@
       return JSON.stringify({ r: 'skipped', text: 'no_panel_container' });
     }
 
-    // Detect already completed, expired, or unavailable tasks inside panel (FR + EN)
+    // Detect already completed, expired, unavailable, or "all spots taken" inside panel (FR + EN)
+    var spotsTakenRe = /Toutes les places sont prises|derni[èe]re place|plus de places|aucune place|All spots (?:are )?taken|last spot|no spots? (?:left|available)/i;
+    var isSpotsTaken = spotsTakenRe.test(text);
     var isExpiredOrDone = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|d[ée]j[àa]\s+effectu[ée]e|already\s+(?:completed|done|submitted)|no\s+longer\s+available|unavailable|expired|task\s+(?:closed|ended)/i.test(text);
-    if (isExpiredOrDone) {
-      if (close) {
-        scrollAndClick(close);
-      }
-      return JSON.stringify({ r: 'skipped', expired: true });
-    }
 
     // STRICT INSTAGRAM-ONLY CLASSIFICATION using the isolated sheet title first!
     var titleToCheck = headingText || text;
@@ -240,11 +236,21 @@
       });
     }
 
-    if (!start && !check && nextTask) {
+    // Verified Instagram sheet with "All spots taken" / expired / no Start button: chain straight to Next task instantly!
+    if (isSpotsTaken || isExpiredOrDone || (!start && !check && nextTask)) {
+      if (nextTask) {
+        scrollAndClick(nextTask);
+        return JSON.stringify({
+          r: 'next_task',
+          spotsTaken: isSpotsTaken,
+          expired: isExpiredOrDone,
+          text: (headingText || text).slice(0, 120)
+        });
+      }
       if (close) {
         scrollAndClick(close);
       }
-      return JSON.stringify({ r: 'skipped', text: (headingText || text).slice(0, 120) });
+      return JSON.stringify({ r: 'skipped', expired: isExpiredOrDone, spotsTaken: isSpotsTaken, text: (headingText || text).slice(0, 120) });
     }
 
     var r = start ? 'start' : (check ? 'inprogress' : (close ? 'waiting' : 'next'));

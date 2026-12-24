@@ -593,7 +593,10 @@ class AutoTaskEngineJsonTest {
         val link = readFile("src/main/assets/scripts/auto_link.js")
         assertTrue("auto_link must never fall back to document-wide Instagram links", !link.contains("searchScope(document)"))
         assertTrue("auto_link must block non-Instagram/screenshot modals", link.contains("wrongNetwork: true"))
-        assertTrue("auto_link must not click Next task blindly", !link.contains("r: 'next_task'"))
+        assertTrue(
+            "auto_link must only click Next task on verified Instagram spots-taken/expired sheets",
+            link.contains("igTaskTitleRe.test(modalHeading) && (spotsTakenRe.test(modal) || expiredInModal)")
+        )
 
         val verify = readFile("src/main/assets/scripts/auto_verify.js")
         assertTrue("auto_verify must never fall back to document.body inside panelTextFor", verify.contains("return '';"))
