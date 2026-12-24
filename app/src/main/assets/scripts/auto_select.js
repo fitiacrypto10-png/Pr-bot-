@@ -61,6 +61,94 @@
       }
     }
 
+    var otherNetworkRe = /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
+    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏]+/i;
+    var igTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
+    var screenshotTaskRe = /Ajoutez une capture d['’][ée]cran|Ajouter une capture|Upload(?: a)? screenshot|Add(?: a)? screenshot|screenshot required/i;
+
+    function findSheetClose(root) {
+      var byLabel = find(/^(?:Fermer|Close)$/i);
+      if (byLabel && (!root || root.contains(byLabel))) return byLabel;
+      var scope = root || document;
+      var btns = scope.querySelectorAll('button, a, [role="button"]');
+      for (var i = 0; i < btns.length; i++) {
+        var el = btns[i];
+        if (!vis(el)) continue;
+        var aria = ((el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) || '').trim();
+        var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (/^(?:Fermer|Close|Dismiss)$/i.test(aria) || /^[×✕✖]$/.test(txt)) {
+          return el;
+        }
+      }
+      if (root) {
+        var rBox = root.getBoundingClientRect();
+        for (var j = 0; j < btns.length; j++) {
+          var b = btns[j];
+          if (!vis(b)) continue;
+          var br = b.getBoundingClientRect();
+          var bt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
+          if (bt === '' && b.querySelector && b.querySelector('svg')
+            && br.width <= 52 && br.height <= 52
+            && br.top >= rBox.top - 4 && br.top <= rBox.top + 96
+            && br.right >= rBox.right - 96) {
+            return b;
+          }
+        }
+      }
+      return null;
+    }
+
+    function findOpenTaskPanel() {
+      var dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal.show, .modal');
+      for (var di = 0; di < dialogs.length; di++) {
+        if (vis(dialogs[di])) {
+          var dt = (dialogs[di].innerText || '').replace(/\s+/g, ' ').trim();
+          if (anyTaskTitleRe.test(dt) || /(?:R[ÉE]COMPENSE|REWARD|PLACES RESTANTES|SPOTS LEFT)/i.test(dt) || screenshotTaskRe.test(dt)) {
+            return dialogs[di];
+          }
+        }
+      }
+      var anchors = document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
+      for (var ai = 0; ai < anchors.length; ai++) {
+        var ab = anchors[ai];
+        if (!vis(ab)) continue;
+        var at = label(ab);
+        if (!/(?:^|\s)(?:Commencer|D[ée]marrer|Start task|Begin task)\b|^Start$|V[ée]rifier|Verify|Ajoutez une capture|Upload(?: a)? screenshot|Annuler la t[âa]che|Cancel task/i.test(at)) {
+          continue;
+        }
+        var root = ab;
+        for (var k = 0; k < 12 && root; k++) {
+          if (root === document.body || root === document.documentElement) break;
+          var pt = (root.innerText || '').replace(/\s+/g, ' ').trim();
+          if (pt.length > 1400) break;
+          var priceHits = pt.match(/\$\s*\d+[.,]\d+/g);
+          if (priceHits && priceHits.length >= 4) break;
+          if ((/(?:R[ÉE]COMPENSE|REWARD|PLACES RESTANTES|SPOTS LEFT)/i.test(pt) || screenshotTaskRe.test(pt))
+            && anyTaskTitleRe.test(pt)) {
+            return root;
+          }
+          root = root.parentElement;
+        }
+      }
+      return null;
+    }
+
+    function headingOfPanel(panel) {
+      if (!panel) return '';
+      var nodes = panel.querySelectorAll('h1, h2, h3, h4, strong, b, div, span, p');
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (!vis(el)) continue;
+        var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t.length >= 8 && t.length <= 90 && anyTaskTitleRe.test(t)) {
+          var m = t.match(anyTaskTitleRe);
+          if (m) return m[0];
+        }
+      }
+      var fm = (panel.innerText || '').replace(/\s+/g, ' ').trim().match(anyTaskTitleRe);
+      return fm ? fm[0] : '';
+    }
+
     function findTaskCard(btn) {
       var cur = btn;
       var best = btn;
@@ -69,7 +157,7 @@
         if (!parent || parent === document.body || parent === document.documentElement) break;
         var pt = (parent.innerText || '').replace(/\s+/g, ' ').trim();
         if (pt.length > 420) break;
-        var taskMatches = pt.match(/(?:Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram/gi);
+        var taskMatches = pt.match(/(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏]+/gi);
         if (taskMatches && taskMatches.length > 1) break;
         best = parent;
         if (/\$\s*\d+[.,]\d+/.test(pt) && pt.length >= 25) {
@@ -78,6 +166,80 @@
         cur = parent;
       }
       return best;
+    }
+
+    function trySelectInstagramTab() {
+      if (window.__pbIgTabTried) return false;
+      var allButtons = document.querySelectorAll('button, a, [role="tab"], [role="button"]');
+      var explicitIgTab = null;
+      var allTab = null;
+      for (var i = 0; i < allButtons.length; i++) {
+        var el = allButtons[i];
+        if (!vis(el)) continue;
+        var r = el.getBoundingClientRect();
+        if (r.top < 36 || r.top > 360 || r.height > 110 || r.width > 160) continue;
+        var txt = label(el);
+        if (/\$\s*\d+[.,]\d+/.test(txt) || /(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment)\s+(?:sur|on)/i.test(txt)) continue;
+        var meta = [
+          txt,
+          el.getAttribute && el.getAttribute('aria-label') || '',
+          el.getAttribute && el.getAttribute('title') || '',
+          el.getAttribute && el.getAttribute('href') || '',
+          el.getAttribute && el.getAttribute('data-platform') || '',
+          el.getAttribute && el.getAttribute('data-network') || ''
+        ].join(' ');
+        var img = el.querySelector && el.querySelector('img[alt]');
+        if (img) meta += ' ' + (img.getAttribute('alt') || '');
+        var svgTitle = el.querySelector && el.querySelector('svg title');
+        if (svgTitle) meta += ' ' + (svgTitle.textContent || '');
+        if (!explicitIgTab && /instagram/i.test(meta) && txt.length <= 40) {
+          explicitIgTab = el;
+        }
+        if (!allTab && /^(?:Tous|All)(?:\s+\d+)?$/i.test(txt)) {
+          allTab = el;
+        }
+      }
+      function isTabActive(tab) {
+        if (!tab) return false;
+        if (tab.getAttribute && (tab.getAttribute('aria-selected') === 'true' || tab.getAttribute('aria-pressed') === 'true')) return true;
+        var cls = String(tab.className || '').toLowerCase();
+        if (/\b(?:active|selected|current)\b/.test(cls)) return true;
+        return false;
+      }
+      if (explicitIgTab && !isTabActive(explicitIgTab)) {
+        window.__pbIgTabTried = 1;
+        scrollAndClick(explicitIgTab);
+        return true;
+      }
+      // Fallback for icon-only PR.SOCIAL filter bar: [Tous] [IG gradient icon + count] [X] [TikTok] [+N]
+      if (allTab && allTab.parentElement) {
+        var row = allTab.parentElement;
+        var siblings = [];
+        for (var si = 0; si < row.children.length; si++) {
+          var ch = row.children[si];
+          if (!vis(ch)) continue;
+          var cr = ch.getBoundingClientRect();
+          if (cr.width >= 32 && cr.width <= 140 && cr.height >= 32 && cr.height <= 110) {
+            siblings.push(ch);
+          }
+        }
+        if (siblings.length >= 3 && siblings[0] === allTab) {
+          var igCandidate = siblings[1];
+          var igMeta = label(igCandidate) + ' ' + ((igCandidate.getAttribute && igCandidate.getAttribute('aria-label')) || '') + ' ' + ((igCandidate.getAttribute && igCandidate.getAttribute('href')) || '');
+          var hasGradientSvg = !!(igCandidate.querySelector && igCandidate.querySelector('svg linearGradient, svg radialGradient, svg stop'));
+          if (hasGradientSvg && !otherNetworkRe.test(igMeta)) {
+            var allBg = getComputedStyle(allTab).backgroundColor;
+            var igBg = getComputedStyle(igCandidate).backgroundColor;
+            var igActive = isTabActive(igCandidate) || (!isTabActive(allTab) && allBg !== igBg);
+            if (!igActive) {
+              window.__pbIgTabTried = 1;
+              scrollAndClick(igCandidate);
+              return true;
+            }
+          }
+        }
+      }
+      return false;
     }
 
     var password = document.querySelector('input[type=password]');
@@ -117,6 +279,22 @@
       return JSON.stringify({ r: 'inprogress_alert' });
     }
 
+    // STRICT INSTAGRAM-ONLY GUARD on any already-open task panel (closes TikTok / LinkedIn / X / screenshot sheets immediately!).
+    var openPanel = findOpenTaskPanel();
+    if (openPanel) {
+      var openHeading = headingOfPanel(openPanel);
+      var openText = (openPanel.innerText || '').replace(/\s+/g, ' ').trim();
+      var openIsOther = (openHeading && otherNetworkRe.test(openHeading))
+        || (openHeading && !igTaskTitleRe.test(openHeading))
+        || (!openHeading && otherNetworkRe.test(openText) && !igTaskTitleRe.test(openText))
+        || screenshotTaskRe.test(openText);
+      if (openIsOther) {
+        var badClose = findSheetClose(openPanel);
+        if (badClose) scrollAndClick(badClose);
+        return JSON.stringify({ r: 'closed', wrongNetwork: true, heading: (openHeading || '').slice(0, 80) });
+      }
+    }
+
     // Si une tache déjà faite attend d'etre verifiee ("Vérifier mon ..." / "Revérifier" / "Verify" / "Keep task"), on la verifie avant de fermer!
     var pendingCheck = find(/V[ée]rifier mon abonnement|(?:Verify|Check) (?:my )?follow/i)
       || find(/V[ée]rifier mon j['’]aime|(?:Verify|Check) (?:my )?like/i)
@@ -129,31 +307,53 @@
       return JSON.stringify({ r: 'pending_verify', k: pendingKind });
     }
 
-    // Si une fiche est deja ouverte avec "Commencer" / "Start task" (ex: juste apres "Tâche suivante"), on l'analyse directement.
+    // Si une fiche Instagram est deja ouverte avec "Commencer" / "Start task", on l'analyse directement.
     var alreadyOpenStart = find(/(?:^|\s)(?:Commencer|D[ée]marrer|Start task|Begin task)\b|^Start$/i);
     if (alreadyOpenStart) {
       return JSON.stringify({ r: 'open_panel' });
     }
 
-    // Une autre fiche ouverte (modale sans Vérifier ni Commencer) : preferer Tâche suivante au lieu de fermer.
-    var close = find(/^(?:Fermer|Close)$/i);
+    // Une autre fiche ouverte (modale sans Vérifier ni Commencer) : fermer proprement au lieu de sauter vers une autre plateforme.
+    var close = findSheetClose(openPanel);
     if (close) {
-      var nextInsteadOfClose = find(/T[âa]che suivante|Next task/i);
-      if (nextInsteadOfClose) {
-        scrollAndClick(nextInsteadOfClose);
-        return JSON.stringify({ r: 'next_task' });
-      }
       scrollAndClick(close);
       return JSON.stringify({ r: 'closed' });
     }
 
-    // Tache en cours : Continuer / Continue ouvre le detail, puis Verifier.
-    var cont = window.__pbSkipContinue ? null : find(/\b(?:Continuer|Continue)\b/i);
-    if (cont) {
-      window.__pbCancelOther = /Instagram/i.test(label(cont)) ? 0 : 1;
-      var contKind = /J['’]aime|Like/i.test(label(cont)) ? 'like' : 'follow';
-      scrollAndClick(cont);
-      return JSON.stringify({ r: 'continue', k: contKind });
+    // Force PR.SOCIAL onto the Instagram filter tab before scanning tasks or Continuer buttons!
+    if (trySelectInstagramTab()) {
+      window.__pbScroll = 0;
+      window.__pbSorted = 0;
+      window.__pbSortAttempts = 0;
+      return JSON.stringify({ r: 'scrolled', tab: 'instagram' });
+    }
+
+    // Tache en cours : Continuer / Continue UNIQUEMENT si la carte appartient explicitement a Instagram (Follow/Like)!
+    if (!window.__pbSkipContinue) {
+      var allElsCont = els();
+      var contAllowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !window.__pbAllowLike;
+      var contAllowLike = !!window.__pbAllowLike;
+      for (var ci2 = 0; ci2 < allElsCont.length; ci2++) {
+        var cBtn = allElsCont[ci2];
+        if (!vis(cBtn)) continue;
+        var cLbl = label(cBtn);
+        if (!/\b(?:Continuer|Continue)\b/i.test(cLbl)) continue;
+        var cCard = findTaskCard(cBtn);
+        var cCardText = cCard ? (cCard.innerText || '').replace(/\s+/g, ' ').trim() : cLbl;
+        var cTitleMatch = cCardText.match(anyTaskTitleRe);
+        var cTitle = cTitleMatch ? cTitleMatch[0] : cCardText;
+        if (otherNetworkRe.test(cTitle) || screenshotTaskRe.test(cCardText)) {
+          continue; // Never reopen LinkedIn / TikTok / X / screenshot tasks!
+        }
+        var cIsFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(cTitle);
+        var cIsLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(cTitle) && !cIsFollow;
+        if ((!cIsFollow && !cIsLike) || (cIsFollow && !contAllowFollow) || (cIsLike && !contAllowLike)) {
+          continue;
+        }
+        window.__pbCancelOther = 0;
+        scrollAndClick(cBtn);
+        return JSON.stringify({ r: 'continue', k: cIsLike ? 'like' : 'follow' });
+      }
     }
 
     if (window.__pbWaitInProgress) {
@@ -531,6 +731,10 @@
 
       var card = findTaskCard(b);
       var cardText = card ? (card.innerText || '').replace(/\s+/g, ' ').trim() : t;
+      var cardTitleMatch = cardText.match(anyTaskTitleRe);
+      if ((cardTitleMatch && otherNetworkRe.test(cardTitleMatch[0])) || screenshotTaskRe.test(cardText)) {
+        continue;
+      }
       var priceMatch = cardText.match(/\$\s*\d+[.,]\d+/);
       var priceStr = priceMatch ? priceMatch[0].replace(/\s+/g, '') : '';
       var igMatch = cardText.match(/@[A-Za-z0-9_.]+/);
@@ -580,12 +784,33 @@
       return JSON.stringify({ r: 'next' });
     }
 
-    // Defilement rapide (max 3 sauts) puis retour immediat en haut pour actualiser s'il n'y a rien (FR + EN).
+    // Defilement rapide (max 3 sauts, fenetre ou conteneur interne) puis retour immediat en haut pour actualiser s'il n'y a rien (FR + EN).
     if (!/Aucune t[âa]che(?! en cours)|Pas de t[âa]che|Tout est fait|Revenez plus tard|No tasks?(?: available)?|All done|Nothing here|Come back later|Check back later/i.test(bodyTextNow)) {
       window.__pbScroll = (window.__pbScroll || 0) + 1;
       if (window.__pbScroll <= 3) {
-        window.scrollBy(0, Math.round((window.innerHeight || 800) * 0.85));
-        return JSON.stringify({ r: 'scrolled' });
+        var didInnerScroll = false;
+        var scrollers = document.querySelectorAll('main, section, div');
+        for (var scIdx = 0; scIdx < scrollers.length; scIdx++) {
+          var sEl = scrollers[scIdx];
+          if (sEl.scrollHeight > sEl.clientHeight + 80 && sEl.clientHeight > 220 && vis(sEl)) {
+            var prevTop = sEl.scrollTop;
+            sEl.scrollTop = sEl.scrollTop + Math.round(sEl.clientHeight * 0.85);
+            if (sEl.scrollTop > prevTop) {
+              didInnerScroll = true;
+              break;
+            }
+          }
+        }
+        if (!didInnerScroll) {
+          var prevY = window.scrollY;
+          window.scrollBy(0, Math.round((window.innerHeight || 800) * 0.85));
+          if (window.scrollY <= prevY + 5 && window.__pbScroll >= 2) {
+            window.__pbScroll = 4; // Already at bottom -> trigger refresh right away!
+          }
+        }
+        if (window.__pbScroll <= 3) {
+          return JSON.stringify({ r: 'scrolled' });
+        }
       }
     }
 

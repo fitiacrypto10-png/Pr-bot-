@@ -57,20 +57,81 @@
       }
     }
 
+    var otherNetworkRe = /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
+    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏]+/i;
+    var screenshotTaskRe = /Ajoutez une capture d['’][ée]cran|Ajouter une capture|Upload(?: a)? screenshot|Add(?: a)? screenshot|screenshot required/i;
+
+    function findSheetClose(root) {
+      var byLabel = find(/^(?:Fermer|Close)$/i);
+      if (byLabel) return byLabel;
+      var scope = root || document;
+      var btns = scope.querySelectorAll('button, a, [role="button"]');
+      for (var i = 0; i < btns.length; i++) {
+        var el = btns[i];
+        if (!vis(el)) continue;
+        var aria = ((el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) || '').trim();
+        var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (/^(?:Fermer|Close|Dismiss)$/i.test(aria) || /^[×✕✖]$/.test(txt)) {
+          return el;
+        }
+      }
+      if (root) {
+        var rBox = root.getBoundingClientRect();
+        for (var j = 0; j < btns.length; j++) {
+          var b = btns[j];
+          if (!vis(b)) continue;
+          var br = b.getBoundingClientRect();
+          var bt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
+          if (bt === '' && b.querySelector && b.querySelector('svg')
+            && br.width <= 52 && br.height <= 52
+            && br.top >= rBox.top - 4 && br.top <= rBox.top + 96
+            && br.right >= rBox.right - 96) {
+            return b;
+          }
+        }
+      }
+      return null;
+    }
+
     function panelContainer(anchor) {
-      var dialog = document.querySelector('[role="dialog"], .modal.show, .modal');
-      if (dialog && vis(dialog)) {
-        return dialog;
+      var dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal.show, .modal');
+      for (var di = 0; di < dialogs.length; di++) {
+        if (vis(dialogs[di])) {
+          return dialogs[di];
+        }
       }
       var root = anchor;
-      for (var k = 0; k < 10 && root; k++) {
+      var best = null;
+      for (var k = 0; k < 12 && root; k++) {
+        if (root === document.body || root === document.documentElement) break;
         var t = (root.innerText || '').replace(/\s+/g, ' ').trim();
-        if (/(?:R[ÉE]COMPENSE|REWARD)/i.test(t) && /Instagram|TikTok|YouTube|Facebook|Twitter|Telegram|Threads/i.test(t)) {
-          return root;
+        if (t.length > 1400) break;
+        var priceHits = t.match(/\$\s*\d+[.,]\d+/g);
+        if (priceHits && priceHits.length >= 4) break;
+        if ((/(?:R[ÉE]COMPENSE|REWARD|PLACES RESTANTES|SPOTS LEFT)/i.test(t) || screenshotTaskRe.test(t))
+          && anyTaskTitleRe.test(t)) {
+          best = root;
+          break;
         }
         root = root.parentElement;
       }
-      return null;
+      return best;
+    }
+
+    function getPanelHeadingText(container, fallbackText) {
+      if (!container) return '';
+      var nodes = container.querySelectorAll('h1, h2, h3, h4, strong, b, div, span, p');
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (!vis(el)) continue;
+        var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t.length >= 8 && t.length <= 90 && anyTaskTitleRe.test(t)) {
+          var m = t.match(anyTaskTitleRe);
+          if (m) return m[0];
+        }
+      }
+      var fm = (fallbackText || '').match(anyTaskTitleRe);
+      return fm ? fm[0] : '';
     }
 
     var start = find(/(?:^|\s)(?:Commencer|D[ée]marrer|Start task|Begin task)\b|^Start$/i);
@@ -79,17 +140,19 @@
       || find(/Valider la t[âa]che|Validate task|Complete task/i)
       || find(/Rev[ée]rifier(?:\s+dans\s+\d+\s*s)?|Re-?verify(?:\s+in\s+\d+\s*s)?|Verify\s+in\s+\d+\s*s/i)
       || find(/(?:^|\s)(?:V[ée]rifier|Verify)\b/i);
-    var close = find(/^(?:Fermer|Close)$/i);
     var nextTask = find(/T[âa]che suivante|Next task/i);
     var keepTask = find(/^(?:Garder la t[âa]che|Keep task)/i);
-    var container = panelContainer(start || check || nextTask || keepTask || close);
+    var uploadShot = find(/Ajoutez une capture|Ajouter une capture|Upload(?: a)? screenshot|Add(?: a)? screenshot/i);
+    var container = panelContainer(start || check || uploadShot || nextTask || keepTask || findSheetClose(null));
+    var close = findSheetClose(container);
     var text = container
       ? (container.innerText || '').replace(/\s+/g, ' ').trim()
-      : (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
+      : '';
+    var headingText = getPanelHeadingText(container, text);
 
     if (keepTask && !window.__pbForceCancel) {
       scrollAndClick(keepTask);
-      return JSON.stringify({ r: 'inprogress', k: /j['’]aime|like/i.test(text) ? 'like' : 'follow', start: false, check: true, text: text.slice(0, 120) });
+      return JSON.stringify({ r: 'inprogress', k: /j['’]aime|like/i.test(headingText || text) ? 'like' : 'follow', start: false, check: true, text: (headingText || text).slice(0, 120) });
     }
 
     var confirmCancel = find(/^Oui,?\s*(?:l['’])?annuler|^Yes,?\s*cancel/i);
@@ -124,60 +187,64 @@
     var alertEl = document.querySelector('[role="alert"]');
     var alertText = alertEl && vis(alertEl) ? (alertEl.innerText || '').replace(/\s+/g, ' ').trim() : '';
     var inProgressRe = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress|cannot start task/i;
-    if (inProgressRe.test(text) || inProgressRe.test(alertText)) {
-      if (nextTask) {
-        scrollAndClick(nextTask);
-        return JSON.stringify({ r: 'next_task', text: text.slice(0, 120) });
-      }
+    if ((text && inProgressRe.test(text)) || inProgressRe.test(alertText)) {
       var okAlert = find(/^(?:OK|Compris|Got it|Understood|Dismiss)$/i) || close;
       if (okAlert) {
         scrollAndClick(okAlert);
       }
       try { window.scrollTo(0, 0); } catch (e) {}
-      return JSON.stringify({ r: 'inprogress_alert', text: text.slice(0, 120) });
+      return JSON.stringify({ r: 'inprogress_alert', text: (headingText || text || alertText).slice(0, 120) });
+    }
+
+    // No panel container isolated yet — never fall back to document.body (which leaks background Instagram cards)!
+    if (!container) {
+      if (close) {
+        scrollAndClick(close);
+      }
+      return JSON.stringify({ r: 'skipped', text: 'no_panel_container' });
     }
 
     // Detect already completed, expired, or unavailable tasks inside panel (FR + EN)
     var isExpiredOrDone = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|d[ée]j[àa]\s+effectu[ée]e|already\s+(?:completed|done|submitted)|no\s+longer\s+available|unavailable|expired|task\s+(?:closed|ended)/i.test(text);
     if (isExpiredOrDone) {
-      if (nextTask) {
-        scrollAndClick(nextTask);
-        return JSON.stringify({ r: 'next_task', expired: true });
-      } else if (close) {
+      if (close) {
         scrollAndClick(close);
       }
       return JSON.stringify({ r: 'skipped', expired: true });
     }
 
-    var isFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(text);
-    var isLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(text) && !isFollow;
-    var isComment = /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(text);
-    var isOtherNetwork = /(?:sur|on)\s+(?:TikTok|YouTube|Facebook|Twitter|Threads|Telegram|Snapchat|LinkedIn|Reddit|Pinterest|Discord|Spotify|Twitch|X\b)/i.test(text) && !/Instagram/i.test(text);
+    // STRICT INSTAGRAM-ONLY CLASSIFICATION using the isolated sheet title first!
+    var titleToCheck = headingText || text;
+    var isFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(titleToCheck);
+    var isLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(titleToCheck) && !isFollow;
+    var isComment = /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(titleToCheck);
+    var isOtherNetwork = otherNetworkRe.test(titleToCheck);
+    var isScreenshot = !!uploadShot || screenshotTaskRe.test(text);
     var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !window.__pbAllowLike;
     var allowLike = !!window.__pbAllowLike;
 
-    // Never start unwanted tasks (comment, other network, or disabled mode)
-    var unwanted = isComment || isOtherNetwork || (text.length > 35 && container && !isFollow && !isLike)
+    // Never start or jump via Next task on unwanted tasks (TikTok, LinkedIn, X, comment, screenshot, or disabled mode).
+    // Close the sheet directly so PR SRY stays strictly on Instagram!
+    var unwanted = isOtherNetwork || isComment || isScreenshot
+      || (!isFollow && !isLike)
       || (isLike && !allowLike) || (isFollow && !allowFollow);
     if (unwanted) {
-      if (nextTask) {
-        scrollAndClick(nextTask);
-        return JSON.stringify({ r: 'next_task', text: text.slice(0, 120) });
-      }
-      var cancel = find(/Annuler la t[âa]che|Cancel task/i);
-      if (cancel) {
-        scrollAndClick(cancel);
-        return JSON.stringify({ r: 'skipped', text: text.slice(0, 120) });
-      }
       if (close) {
         scrollAndClick(close);
       }
-      return JSON.stringify({ r: 'skipped', text: text.slice(0, 120) });
+      return JSON.stringify({
+        r: 'skipped',
+        wrongNetwork: isOtherNetwork || (!isFollow && !isLike),
+        screenshot: isScreenshot,
+        text: (headingText || text).slice(0, 120)
+      });
     }
 
     if (!start && !check && nextTask) {
-      scrollAndClick(nextTask);
-      return JSON.stringify({ r: 'next_task' });
+      if (close) {
+        scrollAndClick(close);
+      }
+      return JSON.stringify({ r: 'skipped', text: (headingText || text).slice(0, 120) });
     }
 
     var r = start ? 'start' : (check ? 'inprogress' : (close ? 'waiting' : 'next'));
@@ -187,7 +254,7 @@
       k: isLike ? 'like' : 'follow',
       start: !!start,
       check: !!check,
-      text: text.slice(0, 160)
+      text: (headingText || text).slice(0, 160)
     });
   } catch (err) {
     return JSON.stringify({ r: 'error', msg: String(err) });

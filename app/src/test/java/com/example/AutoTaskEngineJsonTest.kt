@@ -536,4 +536,71 @@ class AutoTaskEngineJsonTest {
         assertTrue(stats.contains("In review"))
         assertTrue(stats.contains("En v[ée]rification"))
     }
+
+    @Test
+    fun cancelsOnlyOnRestrictedAgeGatedBrokenProfilesOrExpiredTasks() {
+        fun readFile(relPath: String): String {
+            val f = java.io.File(relPath)
+            val resolved = if (f.exists()) f else java.io.File("app/$relPath")
+            assertTrue("$relPath must exist", resolved.exists())
+            return resolved.readText()
+        }
+
+        for (script in listOf("auto_ig_follow.js", "ig_like.js")) {
+            val src = readFile("src/main/assets/scripts/$script")
+            assertTrue("$script must detect age-restricted/restricted profiles", src.contains("ageRestricted"))
+            assertTrue("$script must return reason: 'restricted'", src.contains("reason: 'restricted'"))
+            assertTrue("$script must match FR age restriction", src.contains("profil\\s+restreint") && src.contains("vous\\s+devez\\s+avoir"))
+            assertTrue("$script must match EN age restriction", src.contains("restricted\\s+profile") && src.contains("you\\s+must\\s+be"))
+        }
+
+        val panel = readFile("src/main/assets/scripts/auto_panel.js")
+        val cancelOccurrences = Regex("""Cancel task""").findAll(panel).count()
+        assertEquals("auto_panel.js must only reference Cancel task inside __pbForceCancel", 1, cancelOccurrences)
+        assertTrue(panel.contains("var cancelForce = find(/Annuler la t[âa]che|Cancel task/i);"))
+
+        val engine = readFile("src/main/java/com/example/browser/AutoTaskEngine.kt")
+        val callCount = Regex("""cancelCurrentPrTask\(prView\)""").findAll(engine).count()
+        assertEquals("AutoTaskEngine must only cancel on unavailable (restricted/broken) and expired", 3, callCount)
+        assertTrue(engine.contains("Profil Instagram restreint / limite d'âge — tâche annulée sur PR.SOCIAL."))
+    }
+
+    @Test
+    fun strictInstagramOnlyFilteringAcrossAllPrScripts() {
+        fun readFile(relPath: String): String {
+            val f = java.io.File(relPath)
+            val resolved = if (f.exists()) f else java.io.File("app/$relPath")
+            assertTrue("$relPath must exist", resolved.exists())
+            return resolved.readText()
+        }
+
+        val select = readFile("src/main/assets/scripts/auto_select.js")
+        assertTrue("auto_select must auto-select the Instagram filter tab", select.contains("function trySelectInstagramTab()"))
+        assertTrue("auto_select must check open task panel heading", select.contains("function findOpenTaskPanel()"))
+        assertTrue("auto_select must reject LinkedIn/TikTok/screenshot tasks", select.contains("Linked\\s*In") && select.contains("Tik\\s*Tok") && select.contains("screenshotTaskRe"))
+        assertTrue("auto_select must filter Continuer buttons to Instagram only", select.contains("Never reopen LinkedIn / TikTok / X / screenshot tasks!"))
+        assertTrue("auto_select must support inner container scroll for end-of-list refresh", select.contains("didInnerScroll"))
+
+        val panel = readFile("src/main/assets/scripts/auto_panel.js")
+        assertTrue("auto_panel must never fall back to document.body.innerText", !panel.contains("document.body ? document.body.innerText"))
+        assertTrue("auto_panel must isolate task heading before matching Instagram", panel.contains("function getPanelHeadingText("))
+        assertTrue("auto_panel must require Instagram Follow or Like", panel.contains("(!isFollow && !isLike)"))
+        assertTrue("auto_panel must block screenshot tasks", panel.contains("isScreenshot"))
+
+        val start = readFile("src/main/assets/scripts/auto_start.js")
+        assertTrue("auto_start must verify Instagram heading before clicking Commencer", start.contains("non_instagram") && start.contains("igTaskTitleRe"))
+
+        val link = readFile("src/main/assets/scripts/auto_link.js")
+        assertTrue("auto_link must never fall back to document-wide Instagram links", !link.contains("searchScope(document)"))
+        assertTrue("auto_link must block non-Instagram/screenshot modals", link.contains("wrongNetwork: true"))
+        assertTrue("auto_link must not click Next task blindly", !link.contains("r: 'next_task'"))
+
+        val verify = readFile("src/main/assets/scripts/auto_verify.js")
+        assertTrue("auto_verify must never fall back to document.body inside panelTextFor", verify.contains("return '';"))
+        assertTrue("auto_verify must guard check using taskHeading", verify.contains("otherNetworkRe.test(taskHeading)"))
+
+        val engine = readFile("src/main/java/com/example/browser/AutoTaskEngine.kt")
+        assertTrue("AutoTaskEngine must reset __pbIgTabTried on reload", engine.contains("window.__pbIgTabTried = 0;"))
+        assertTrue("AutoTaskEngine must keep skipContinue alive until auto_select consumes it", !engine.contains("skipContinue = false\n                            continue"))
+    }
 }

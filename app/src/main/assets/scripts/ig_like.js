@@ -91,13 +91,17 @@
 
     var body = document.body ? document.body.innerText : '';
     var rate = /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Please wait a few minutes/i.test(body);
-    var unavailable = /Cette page n['’]est malheureusement pas disponible|Sorry, this page isn['’]t available|Post isn['’]t available|The link you followed may be broken|Publication introuvable|Lien cass[ée]/i.test(body);
+    var ageRestricted = /profil\s+restreint|compte\s+restreint|contenu\s+restreint|restriction\s+d['’][âa]ge|limite\s+d['’][âa]ge|vous\s+devez\s+avoir\s+(?:au\s+moins|plus\s+de)\s+\d+\s*ans|vous\s+devez\s+[êe]tre\s+[âa]g[ée]e?\s+d['’]au\s+moins\s+\d+\s*ans|r[ée]serv[ée]\s+aux\s+personnes\s+de\s+\d+\s*ans|restricted\s+profile|restricted\s+account|age[\s-]?restricted|you\s+must\s+be\s+(?:at\s+least\s+|over\s+)?\d+(?:\s+years?\s+old|\+)?\s*(?:or\s+older\s+)?to\s+(?:see|view|access)\s+this\s+(?:profile|account|post|page|content)|content\s+unavailable\s+in\s+your/i.test(body);
+    var pageUnavailable = /Cette page n['’]est malheureusement pas disponible|Sorry, this page isn['’]t available|Post isn['’]t available|The link you followed may be broken|Publication introuvable|Lien cass[ée]|compte\s+(?:d[ée]sactiv[ée]|suspendu)|account\s+(?:suspended|disabled|deleted)/i.test(body);
 
     if (document.querySelector('input[name="password"]')) {
       return JSON.stringify({ r: 'login', rate: rate });
     }
-    if (unavailable) {
-      return JSON.stringify({ r: 'unavailable', rate: rate });
+    if (ageRestricted) {
+      return JSON.stringify({ r: 'unavailable', reason: 'restricted', rate: rate });
+    }
+    if (pageUnavailable) {
+      return JSON.stringify({ r: 'unavailable', reason: 'broken', rate: rate });
     }
 
     var reUnlike = /^(Unlike|Je n['’]aime plus|Ne plus aimer|J['’]aime plus|Supprimer le j['’]aime|Remove like)$/i;

@@ -110,18 +110,28 @@
       return !!(el && el.closest && el.closest('header, footer, nav'));
     }
 
+    var otherNetworkRe = /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
+    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏]+/i;
+    var igTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
+    var screenshotTaskRe = /Ajoutez une capture d['’][ée]cran|Ajouter une capture|Upload(?: a)? screenshot|Add(?: a)? screenshot/i;
+
     function findModalRoot() {
-      var dialog = document.querySelector('[role="dialog"], .modal.show, .modal');
-      if (dialog && vis(dialog)) return dialog;
+      var dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal.show, .modal');
+      for (var di = 0; di < dialogs.length; di++) {
+        if (vis(dialogs[di])) return dialogs[di];
+      }
       var allButtons = document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
       for (var cb = 0; cb < allButtons.length; cb++) {
         var tb = ((allButtons[cb].innerText || allButtons[cb].textContent || '') + ' '
           + (allButtons[cb].getAttribute('aria-label') || '')).replace(/\s+/g, ' ').trim();
-        if (vis(allButtons[cb]) && /^(?:Fermer|Close)$/i.test(tb)) {
+        if (vis(allButtons[cb]) && /^(?:Fermer|Close|Commencer|Start task|Begin task)$/i.test(tb)) {
           var rootM = allButtons[cb];
-          for (var km = 0; km < 10 && rootM; km++) {
+          for (var km = 0; km < 12 && rootM; km++) {
+            if (rootM === document.body || rootM === document.documentElement) break;
             var mt = (rootM.innerText || '').replace(/\s+/g, ' ').trim();
-            if (/(?:R[ÉE]COMPENSE|REWARD)/i.test(mt) && /Instagram/i.test(mt)) {
+            if (mt.length > 1400) break;
+            if ((/(?:R[ÉE]COMPENSE|REWARD|PLACES RESTANTES|SPOTS LEFT)/i.test(mt) || screenshotTaskRe.test(mt))
+              && anyTaskTitleRe.test(mt)) {
               return rootM;
             }
             rootM = rootM.parentElement;
@@ -129,6 +139,38 @@
         }
       }
       return null;
+    }
+
+    function headingOf(root) {
+      if (!root) return '';
+      var nodes = root.querySelectorAll('h1, h2, h3, h4, strong, b, div, span, p');
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (!vis(el)) continue;
+        var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t.length >= 8 && t.length <= 90 && anyTaskTitleRe.test(t)) {
+          var m = t.match(anyTaskTitleRe);
+          if (m) return m[0];
+        }
+      }
+      var fm = (root.innerText || '').replace(/\s+/g, ' ').trim().match(anyTaskTitleRe);
+      return fm ? fm[0] : '';
+    }
+
+    function closeModal(root) {
+      var scope = root || document;
+      var btns = scope.querySelectorAll('button, a, [role="button"]');
+      for (var i = 0; i < btns.length; i++) {
+        var el = btns[i];
+        if (!vis(el)) continue;
+        var aria = ((el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) || '').trim();
+        var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (/^(?:Fermer|Close|Dismiss)$/i.test(aria) || /^[×✕✖]$/.test(txt)) {
+          safeClick(el);
+          return true;
+        }
+      }
+      return false;
     }
 
     function searchScope(scope) {
@@ -152,6 +194,15 @@
 
     // 1. Search strictly inside the active task modal/panel first (avoids grabbing PR.SOCIAL footer/header links!)
     var modalRoot = findModalRoot();
+    var modalHeading = headingOf(modalRoot);
+    var modal = modalRoot ? (modalRoot.innerText || '').replace(/\s+/g, ' ').trim() : '';
+
+    // STRICT INSTAGRAM-ONLY GUARD: immediately close any TikTok/LinkedIn/X/screenshot modal!
+    if (modalRoot && (otherNetworkRe.test(modalHeading) || screenshotTaskRe.test(modal) || (modalHeading && !igTaskTitleRe.test(modalHeading)))) {
+      closeModal(modalRoot);
+      return JSON.stringify({ r: 'skipped', wrongNetwork: true });
+    }
+
     var scopedLink = modalRoot ? searchScope(modalRoot) : null;
     if (scopedLink) {
       return JSON.stringify({ r: 'link', u: scopedLink });
@@ -163,44 +214,28 @@
       }
     }
 
-    // 2. Fallback: search document outside header/footer/nav
-    var docLink = searchScope(document);
-    if (docLink) {
-      return JSON.stringify({ r: 'link', u: docLink });
+    // Never fall back to document-wide Instagram links if we couldn't isolate the open task panel!
+    if (!modalRoot) {
+      return JSON.stringify({ r: 'skipped', reason: 'no_modal' });
     }
 
-    // 3. Last resort: body text scan
-    var l3 = insta(document.body ? document.body.innerText : '');
-    if (l3) {
-      return JSON.stringify({ r: 'link', u: l3 });
-    }
-
-    var modal = modalRoot ? (modalRoot.innerText || '').replace(/\s+/g, ' ').trim() : '';
     var allowLike = !!window.__pbAllowLike;
     var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !allowLike;
-    var isFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram/i.test(modal);
-    var isLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram/i.test(modal) && !isFollow;
-    var isComment = /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(modal);
-    if (isComment || (isLike && !allowLike) || (isFollow && !allowFollow)) {
+    var isFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram/i.test(modalHeading);
+    var isLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram/i.test(modalHeading) && !isFollow;
+    var isComment = /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(modalHeading);
+    if (isComment || (!isFollow && !isLike) || (isLike && !allowLike) || (isFollow && !allowFollow)) {
+      closeModal(modalRoot);
       return JSON.stringify({ r: 'skipped' });
     }
 
-    var buttons = document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
+    var buttons = modalRoot.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
     for (var k = 0; k < buttons.length; k++) {
       var t = ((buttons[k].innerText || buttons[k].textContent || '') + ' ' + (buttons[k].getAttribute('aria-label') || ''))
         .replace(/\s+/g, ' ').trim();
       if (vis(buttons[k]) && /(?:^|\s)(?:Commencer|D[ée]marrer|Start task|Begin task)\b|^Start$/i.test(t)) {
         safeClick(buttons[k]);
         return JSON.stringify({ r: 'waiting' });
-      }
-    }
-
-    for (var n = 0; n < buttons.length; n++) {
-      var tn = ((buttons[n].innerText || buttons[n].textContent || '') + ' ' + (buttons[n].getAttribute('aria-label') || ''))
-        .replace(/\s+/g, ' ').trim();
-      if (vis(buttons[n]) && /T[âa]che suivante|Next task/i.test(tn)) {
-        safeClick(buttons[n]);
-        return JSON.stringify({ r: 'next_task' });
       }
     }
 

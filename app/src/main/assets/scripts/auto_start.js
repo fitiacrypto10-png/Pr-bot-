@@ -68,13 +68,76 @@
       }
     }
 
+    var otherNetworkRe = /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
+    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏]+/i;
+    var igTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
+
+    function findPanel(anchor) {
+      var dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal.show, .modal');
+      for (var di = 0; di < dialogs.length; di++) {
+        if (vis(dialogs[di])) return dialogs[di];
+      }
+      var root = anchor;
+      for (var k = 0; k < 12 && root; k++) {
+        if (root === document.body || root === document.documentElement) break;
+        var t = (root.innerText || '').replace(/\s+/g, ' ').trim();
+        if (t.length > 1400) break;
+        if (/(?:R[ÉE]COMPENSE|REWARD|PLACES RESTANTES|SPOTS LEFT)/i.test(t) && anyTaskTitleRe.test(t)) {
+          return root;
+        }
+        root = root.parentElement;
+      }
+      return null;
+    }
+
+    function headingOf(panel) {
+      if (!panel) return '';
+      var nodes = panel.querySelectorAll('h1, h2, h3, h4, strong, b, div, span, p');
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (!vis(el)) continue;
+        var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t.length >= 8 && t.length <= 90 && anyTaskTitleRe.test(t)) {
+          var m = t.match(anyTaskTitleRe);
+          if (m) return m[0];
+        }
+      }
+      var txt = (panel.innerText || '').replace(/\s+/g, ' ').trim();
+      var fm = txt.match(anyTaskTitleRe);
+      return fm ? fm[0] : '';
+    }
+
+    function findClose(panel) {
+      var byLabel = find(/^(?:Fermer|Close)$/i);
+      if (byLabel) return byLabel;
+      var scope = panel || document;
+      var btns = scope.querySelectorAll('button, a, [role="button"]');
+      for (var i = 0; i < btns.length; i++) {
+        var el = btns[i];
+        if (!vis(el)) continue;
+        var aria = ((el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) || '').trim();
+        var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (/^(?:Fermer|Close|Dismiss)$/i.test(aria) || /^[×✕✖]$/.test(txt)) return el;
+      }
+      return null;
+    }
+
     var start = find(/(?:^|\s)(?:Commencer|D[ée]marrer|Start task|Begin task)\b|^Start$/i);
     if (start) {
+      var panel = findPanel(start);
+      var heading = headingOf(panel);
+      var isIg = !!heading && igTaskTitleRe.test(heading) && !otherNetworkRe.test(heading);
+      var isComment = /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(heading);
+      if (!isIg || isComment) {
+        var closeBtn = findClose(panel);
+        if (closeBtn) safeClick(closeBtn);
+        return JSON.stringify({ r: 'skipped', reason: 'non_instagram', heading: heading.slice(0, 80) });
+      }
       safeClick(start);
       return JSON.stringify({ r: 'started' });
     }
 
-    var close = find(/^(?:Fermer|Close)$/i);
+    var close = findClose(null);
     return JSON.stringify({ r: close ? 'waiting' : 'none' });
   } catch (err) {
     return JSON.stringify({ r: 'error', msg: String(err) });

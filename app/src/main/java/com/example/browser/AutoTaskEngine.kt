@@ -452,6 +452,7 @@ class AutoTaskEngine(
         tasksSinceMyTasksSync = 0
         var emptyReloadCount = 0
         var lastSelectedKey: String? = null
+        val skippedRetryCountByUrl = mutableMapOf<String, Int>()
 
         val nowStartMs = System.currentTimeMillis()
         lastPauseAnchorMs = nowStartMs
@@ -589,6 +590,7 @@ class AutoTaskEngine(
                 val triedKeysJson = JSONObject(triedTaskKeys.associateWith { 1 }).toString()
                 evalRaw(prView, "window.__pbTried = window.__pbTried || {}; window.__pbTried = Object.assign(window.__pbTried, $triedKeysJson);")
                 val selectRes = evalScriptJson(prView, "auto_select.js")
+                skipContinue = false
                 val selectCode = selectRes?.optString("r", "none") ?: "none"
 
                 var pendingDirectVerify = false
@@ -761,7 +763,7 @@ class AutoTaskEngine(
                                 "Pause PR.SOCIAL ($durationText) terminée — reprise du cycle #${_state.value.cycleNumber} (${_state.value.completedInSession}/$CYCLE_TOTAL_TASKS)."
                             },
                         )
-                        evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0;")
+                        evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbIgTabTried = 0;")
                         val prTokenAfterPause = prPageLoadToken
                         acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
                         var waitedAfterPause = 0
@@ -781,11 +783,12 @@ class AutoTaskEngine(
                             continue
                         }
                         val backoffSec = when {
-                            emptyReloadCount <= 1 -> 4
-                            emptyReloadCount == 2 -> 8
-                            emptyReloadCount == 3 -> 12
+                            emptyReloadCount <= 1 -> 3
+                            emptyReloadCount == 2 -> 6
+                            emptyReloadCount == 3 -> 10
                             else -> 15
                         }
+                        log("INFO", "auto_select", "PR.SOCIAL", "Aucune tâche Instagram restante — actualisation automatique dans ${backoffSec}s.")
                         for (sec in backoffSec downTo 1) {
                             awaitIfPaused()
                             if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
@@ -793,7 +796,7 @@ class AutoTaskEngine(
                             delay(1000)
                         }
                         if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
-                        evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0;")
+                        evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbIgTabTried = 0;")
                         updatePhase(RunnerPhase.NO_TASKS, "Aucune tâche · actualisation en cours...")
                         val prTokenBeforeReload = prPageLoadToken
                         acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
@@ -867,10 +870,16 @@ class AutoTaskEngine(
                         }
                         "skipped" -> {
                             skipContinue = true
-                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Tâche ignorée") }
-                            log("INFO", "auto_panel", "PR.SOCIAL", "Tâche non compatible/expirée ignorée.")
+                            val isWrongNet = panelRes?.optBoolean("wrongNetwork", false) == true
+                            val detail = if (isWrongNet) "Tâche hors Instagram ignorée" else "Tâche ignorée"
+                            val msg = if (isWrongNet) {
+                                "Tâche hors Instagram / capture d'écran détectée — fiche fermée sans commencer."
+                            } else {
+                                "Tâche non compatible/expirée ignorée."
+                            }
+                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = detail) }
+                            log("INFO", "auto_panel", "PR.SOCIAL", msg)
                             delay(350)
-                            skipContinue = false
                             continue
                         }
                         "next" -> {
@@ -879,7 +888,14 @@ class AutoTaskEngine(
                         }
                         "start" -> {
                             updatePhase(RunnerPhase.STARTING_TASK, "Clic sur Commencer...")
-                            evalScriptJson(prView, "auto_start.js")
+                            val startRes = evalScriptJson(prView, "auto_start.js")
+                            if (startRes?.optString("r") == "skipped") {
+                                skipContinue = true
+                                _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Tâche hors Instagram ignorée") }
+                                log("INFO", "auto_start", "PR.SOCIAL", "Démarrage bloqué : tâche hors Instagram fermée.")
+                                delay(350)
+                                continue
+                            }
                             delay(550)
                         }
                         "inprogress" -> {
@@ -965,10 +981,20 @@ class AutoTaskEngine(
                             forceReload = true,
                         )
                         when (outcome) {
-                            IgExecutionOutcome.SUCCESS -> { /* Proceed immediately to PR.SOCIAL verification */ }
+                            IgExecutionOutcome.SUCCESS -> {
+                                skippedRetryCountByUrl.remove(targetIgUrl)
+                            }
+                            IgExecutionOutcome.SKIPPED -> {
+                                val tries = (skippedRetryCountByUrl[targetIgUrl] ?: 0) + 1
+                                skippedRetryCountByUrl[targetIgUrl] = tries
+                                if (tries >= 2) {
+                                    skipContinue = true
+                                    log("INFO", "PR SRY", "PR.SOCIAL", "Tâche ignorée après $tries tentatives — passage à une autre tâche sans annuler.")
+                                }
+                                continue
+                            }
                             IgExecutionOutcome.RATE_LIMITED,
-                            IgExecutionOutcome.NEEDS_LOGIN,
-                            IgExecutionOutcome.SKIPPED -> continue
+                            IgExecutionOutcome.NEEDS_LOGIN -> continue
                         }
                     }
                 }
@@ -1140,13 +1166,13 @@ class AutoTaskEngine(
         var rateLimited = actionRes?.optBoolean("rate", false) == true
 
         var retryFind = 0
-        val maxRetryFind = if (isFollowTask) 4 else 2
+        val maxRetryFind = if (isFollowTask) 6 else 4
         while (!rateLimited && (actionCode == "notfound" || actionCode == "dismissed" || actionCode == "error") && retryFind < maxRetryFind) {
             retryFind++
             if (actionCode == "notfound") {
                 evalRaw(igView, "window.scrollBy(0, 220);")
             }
-            delay(if (isFollowTask) 500 else 900)
+            delay(if (isFollowTask) 650 else 950)
             actionRes = evalScriptJson(igView, actionScript)
             actionCode = actionRes?.optString("r", "notfound") ?: "notfound"
             rateLimited = actionRes?.optBoolean("rate", false) == true
@@ -1174,7 +1200,13 @@ class AutoTaskEngine(
                 return IgExecutionOutcome.NEEDS_LOGIN
             }
             "unavailable" -> {
-                log("WARN", actionScript, "Instagram", "Publication Instagram indisponible — passage sur Tâche suivante.")
+                val reason = actionRes?.optString("reason", "broken")?.lowercase().orEmpty()
+                val msg = if (reason == "restricted") {
+                    "Profil Instagram restreint / limite d'âge — tâche annulée sur PR.SOCIAL."
+                } else {
+                    "Page ou compte Instagram introuvable/supprimé — tâche annulée sur PR.SOCIAL."
+                }
+                log("WARN", actionScript, "Instagram", msg)
                 _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
                 acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
                 delay(250)
@@ -1251,11 +1283,9 @@ class AutoTaskEngine(
 
                 log("INFO", stateScript, "Instagram", "État confirmé : $confirmedState")
                 if (confirmedState != expectedConfirmed) {
-                    log("WARN", stateScript, "Instagram", "J'aime non confirmé ($confirmedState) — tâche annulée pour éviter un rejet.")
+                    log("WARN", stateScript, "Instagram", "J'aime non confirmé ($confirmedState) — tâche conservée sans annulation.")
                     _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
                     acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                    delay(250)
-                    cancelCurrentPrTask(prView)
                     delay(350)
                     return IgExecutionOutcome.SKIPPED
                 }
@@ -1267,11 +1297,11 @@ class AutoTaskEngine(
                 return IgExecutionOutcome.SUCCESS
             }
             else -> {
-                log("WARN", actionScript, "Instagram", "Bouton introuvable ($actionCode) — passage sur PR.SOCIAL.")
+                // NEVER cancel a PR.SOCIAL task just because Instagram was slow to render or the button wasn't found.
+                // Only genuinely restricted / age-gated / broken profiles trigger cancelCurrentPrTask above.
+                log("WARN", actionScript, "Instagram", "Bouton introuvable ($actionCode, profil non restreint) — tâche conservée sans annulation.")
                 _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
                 acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                delay(250)
-                cancelCurrentPrTask(prView)
                 delay(350)
                 return IgExecutionOutcome.SKIPPED
             }
@@ -1492,8 +1522,9 @@ class AutoTaskEngine(
             return false
         }
 
-        // Clean up any truly stuck/unavailable panel so future iterations aren't blocked
-        cancelCurrentPrTask(prView)
+        // Never cancel a task merely because verification timed out after 6 attempts —
+        // keep it intact so valid follows/likes are never thrown away.
+        log("WARN", "auto_verify", "PR.SOCIAL", "Vérification encore en attente — tâche conservée sans annulation.")
         return false
     }
 

@@ -68,16 +68,25 @@
       }
     }
 
+    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏]+/i;
+    var otherNetworkRe = /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
+
     function panelTextFor(anchorEl) {
+      var dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal.show, .modal');
+      for (var di = 0; di < dialogs.length; di++) {
+        if (vis(dialogs[di])) return (dialogs[di].innerText || '').replace(/\s+/g, ' ').trim();
+      }
       var root = anchorEl;
       for (var k = 0; k < 12 && root; k++) {
+        if (root === document.body || root === document.documentElement) break;
         var pt = (root.innerText || '').replace(/\s+/g, ' ').trim();
-        if (pt.length > 35 && (/(?:R[ÉE]COMPENSE|REWARD)/i.test(pt) || /€|\$/.test(pt) || /Instagram/i.test(pt))) {
+        if (pt.length > 1400) break;
+        if (pt.length > 35 && (/(?:R[ÉE]COMPENSE|REWARD|PLACES RESTANTES|SPOTS LEFT)/i.test(pt) && anyTaskTitleRe.test(pt))) {
           return pt;
         }
         root = root.parentElement;
       }
-      return (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
+      return '';
     }
 
     var mode = window.__pbVerifyMode || 'click';
@@ -159,13 +168,11 @@
     else if (rate) obstacle = 'rate';
     else if (popupClose && vis(popupClose)) obstacle = 'popup_blocking';
 
-    // Network safety guard: never verify non-Instagram tasks
-    if (check) {
-      var other = /(?:sur|on) (?:TikTok|YouTube|Facebook|Twitter|Threads|Telegram|Snapchat|LinkedIn|Reddit|Pinterest|Discord|Spotify|Twitch|X\b)/i.test(diagText)
-        && !/(?:sur|on) Instagram/i.test(diagText);
-      if (other) {
-        return JSON.stringify({ r: 'none', obstacle: 'wrong_network' });
-      }
+    // Network safety guard: check the sheet's own heading — never verify non-Instagram tasks
+    var titleMatch = (diagText || '').match(anyTaskTitleRe);
+    var taskHeading = titleMatch ? titleMatch[0] : '';
+    if (check && taskHeading && otherNetworkRe.test(taskHeading)) {
+      return JSON.stringify({ r: 'none', obstacle: 'wrong_network' });
     }
 
     // CHECK-ONLY MODE: Confirm whether the prior Verify click actually succeeded
