@@ -134,12 +134,10 @@ fun PauseAnalysisDialog(
                         Text(
                             text = when {
                                 !runner.isRunning -> "En veille · ${summary.totalPauses} pause(s) enregistrée(s)"
-                                !runner.cycleArmed -> "Mode libre · ${runner.tasksSinceLastPrPause} tâche(s) avant pause"
-                                runner.waitingForPrPauseAfter50 -> "Prolongé (${AutoTaskEngine.formatCycleBadge(runner)}) · attente pause"
-                                else -> "Cycle #${runner.cycleNumber} · ${AutoTaskEngine.formatCycleBadge(runner)}"
+                                else -> "Cycle #${runner.cycleNumber.coerceAtLeast(1)} · ${AutoTaskEngine.formatCycleBadge(runner)}"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (!runner.cycleArmed && runner.isRunning) WarnAmber else EmeraldText,
+                            color = EmeraldText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -184,7 +182,7 @@ fun PauseAnalysisDialog(
                         modifier = Modifier.weight(1f),
                     )
                     AnalysisKpiTile(
-                        label = "Pauses 5 min (IG)",
+                        label = "Pauses 25 min",
                         value = "${summary.midPausesExecuted}",
                         accent = TextPrimary,
                         modifier = Modifier.weight(1f),
@@ -225,7 +223,7 @@ fun PauseAnalysisDialog(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "Aucune pause enregistrée. Lancez PR SRY : il tourne en mode libre sans compter le cycle jusqu'à la première pause réelle de PR.SOCIAL, puis calibre les cycles de 50 tâches (pause 5 min scroll IG à 25).",
+                            text = "Aucune pause enregistrée. PR SRY enchaîne des cycles de 45 tâches suivis d'une pause de 25 min (5 min scroll IG + 20 min repos), tout en enregistrant et respectant les pauses de PR.SOCIAL.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextTertiary,
                             modifier = Modifier.padding(12.dp),

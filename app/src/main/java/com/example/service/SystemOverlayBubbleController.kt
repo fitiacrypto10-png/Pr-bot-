@@ -977,16 +977,14 @@ class SystemOverlayBubbleController(
                 isResting && runner.pauseReason.isNotBlank() ->
                     "${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)} · ${runner.pauseReason}"
                 isResting && runner.phase == RunnerPhase.BATCH_COOLDOWN ->
-                    "Pause 5 min (scroll IG) · reprise dans ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
+                    "Pause 25 min · reprise dans ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
                 else -> "${runner.phase.label} · ${runner.lastDetail}"
             }
             val userLabel = runner.igUsername?.let { "@$it" } ?: "Instagram"
             val cycleLabel = if (!runner.cycleArmed && runner.isRunning) {
                 "Mode libre"
-            } else if (runner.cycleArmed) {
-                "Cycle #${runner.cycleNumber}"
             } else {
-                "Test libre"
+                "Cycle #${runner.cycleNumber.coerceAtLeast(1)} (${AutoTaskEngine.CYCLE_TOTAL_TASKS})"
             }
             val balSuffix = paid?.let { String.format(Locale.US, " · $%.2f", it) } ?: ""
             cardAccountText?.text = "$userLabel · $cycleLabel$balSuffix"

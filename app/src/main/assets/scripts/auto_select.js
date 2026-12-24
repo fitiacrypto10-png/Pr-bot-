@@ -109,7 +109,7 @@
         scrollAndClick(contOnAlert);
         return JSON.stringify({ r: 'continue', k: contAlertKind });
       }
-      var closeAlert = find(/^(OK|Compris|Fermer|Close)$/i) || document.querySelector('[aria-label*="Fermer"]');
+      var closeAlert = find(/^(?:OK|Compris|Got it|Understood|Fermer|Close|Dismiss)$/i) || document.querySelector('[aria-label*="Fermer"], [aria-label*="Close" i]');
       if (closeAlert) {
         scrollAndClick(closeAlert);
       }
@@ -117,20 +117,20 @@
       return JSON.stringify({ r: 'inprogress_alert' });
     }
 
-    // Si une tache déjà faite attend d'etre verifiee ("Vérifier mon ..." / "Revérifier" / "Valider la tâche"), on la verifie avant de fermer!
-    var pendingCheck = find(/V[ée]rifier mon abonnement|Verify (?:my )?follow/i)
-      || find(/V[ée]rifier mon j['’]aime|Verify (?:my )?like/i)
+    // Si une tache déjà faite attend d'etre verifiee ("Vérifier mon ..." / "Revérifier" / "Verify" / "Keep task"), on la verifie avant de fermer!
+    var pendingCheck = find(/V[ée]rifier mon abonnement|(?:Verify|Check) (?:my )?follow/i)
+      || find(/V[ée]rifier mon j['’]aime|(?:Verify|Check) (?:my )?like/i)
       || find(/Valider la t[âa]che|Validate task|Complete task/i)
-      || find(/Rev[ée]rifier(?:\s+dans\s+\d+\s*s)?|Re-?verify/i)
-      || find(/(?:^|\s)V[ée]rifier\b/i)
-      || find(/^Garder la t[âa]che/i);
+      || find(/Rev[ée]rifier(?:\s+dans\s+\d+\s*s)?|Re-?verify(?:\s+in\s+\d+\s*s)?|Verify\s+in\s+\d+\s*s/i)
+      || find(/(?:^|\s)(?:V[ée]rifier|Verify)\b/i)
+      || find(/^(?:Garder la t[âa]che|Keep task)/i);
     if (pendingCheck) {
       var pendingKind = /j['’]aime|like/i.test(label(pendingCheck)) ? 'like' : 'follow';
       return JSON.stringify({ r: 'pending_verify', k: pendingKind });
     }
 
-    // Si une fiche est deja ouverte avec "Commencer" (ex: juste apres "Tâche suivante"), on l'analyse directement.
-    var alreadyOpenStart = find(/(?:^|\s)(?:Commencer|D[ée]marrer|Start task)\b/i);
+    // Si une fiche est deja ouverte avec "Commencer" / "Start task" (ex: juste apres "Tâche suivante"), on l'analyse directement.
+    var alreadyOpenStart = find(/(?:^|\s)(?:Commencer|D[ée]marrer|Start task|Begin task)\b|^Start$/i);
     if (alreadyOpenStart) {
       return JSON.stringify({ r: 'open_panel' });
     }
@@ -147,8 +147,8 @@
       return JSON.stringify({ r: 'closed' });
     }
 
-    // Tache en cours : Continuer ouvre le detail, puis Verifier.
-    var cont = window.__pbSkipContinue ? null : find(/\bContinuer\b/i);
+    // Tache en cours : Continuer / Continue ouvre le detail, puis Verifier.
+    var cont = window.__pbSkipContinue ? null : find(/\b(?:Continuer|Continue)\b/i);
     if (cont) {
       window.__pbCancelOther = /Instagram/i.test(label(cont)) ? 0 : 1;
       var contKind = /J['’]aime|Like/i.test(label(cont)) ? 'like' : 'follow';
@@ -210,114 +210,203 @@
       return 0;
     }
 
+    function isInstagramText(raw) {
+      return /\binstagram\b|\big\b/i.test(String(raw || ''));
+    }
+
+    function isOtherPlatformText(raw) {
+      var s = String(raw || '');
+      if (!s) return false;
+      if (/\b(?:twitter|tik\s*tok|you\s*tube|face\s*book|snap\s*chat|tele\s*gram|threads|linked\s*in|reddit|pinterest|discord|spotify|twitch|vkontakte|rumble|kick)\b/i.test(s)) {
+        return true;
+      }
+      if (/𝕏/.test(s)) {
+        return true;
+      }
+      // Delimited standalone "X" platform name (e.g., "· X", "X ·", "sur X", "on X", "compte X", "X (Twitter)", "X Limite", "X Abonnements")
+      if (/(?:^|[·•|:\-\/(,\s])X(?=\s*(?:[·•|:\-\/),]|$|\(|limite|limit|pause|abonnements?|j['’]aime|follow|like|comment|post|repost|retweet|t[âa]ches?|tasks?))/i.test(s)) {
+        return true;
+      }
+      if (/\b(?:sur|on|pour|for|compte(?:s)?|account(?:s)?)\s+X\b/i.test(s)) {
+        return true;
+      }
+      return false;
+    }
+
+    function isInsidePlatformTabStrip(el) {
+      var cur = el;
+      for (var i = 0; i < 4 && cur; i++) {
+        var tag = (cur.tagName || '').toLowerCase();
+        if (tag === 'button' || tag === 'a' || (cur.getAttribute && cur.getAttribute('role') === 'tab')) {
+          var t = (cur.innerText || cur.textContent || '').replace(/\s+/g, ' ').trim();
+          if (t.length <= 28 && !/Une pause pour prot|Limite (?:horaire|journali)/i.test(t)) {
+            return true;
+          }
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+
     function detectPrPauseBanner() {
       var headlineRe = /Une pause pour prot[ée]ger vos comptes|Limite horaire atteinte|Limite journali[èe]re atteinte|pause to protect your accounts|hourly limit reached|daily limit reached/i;
-      var stopExpandRe = /\$\s*\d+[.,]\d+|(?:Commentaire|Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram|il y a\s+\d+\s*(?:min|h|heure|jour|sec)|\bago\b/i;
+      var stopExpandRe = /\$\s*\d+[.,]\d+|(?:Commentaire|Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+(?:Instagram|X|Twitter|TikTok|YouTube|Facebook|Snapchat|Telegram)|il y a\s+\d+\s*(?:min|h|heure|jour|sec)|\bago\b/i;
+
+      // Determine whether the page currently shows Instagram tasks vs only other-platform tasks.
+      var hasVisibleIgTasks = /(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment)\s+(?:sur|on)\s+Instagram/i.test(bodyTextNow);
+      var hasVisibleOtherTasks = /(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment)\s+(?:sur|on)\s+(?:X|Twitter|TikTok|YouTube|Facebook|Snapchat|Telegram|Threads|LinkedIn|Reddit|Pinterest)\b/i.test(bodyTextNow);
+      var onlyOtherPlatformFeed = hasVisibleOtherTasks && !hasVisibleIgTasks;
+
       var nodes = document.querySelectorAll('div, section, article, aside, p, span, h2, h3, h4');
-      var bestNode = null;
-      var bestLen = 1e9;
+      var candidates = [];
       for (var p = 0; p < nodes.length; p++) {
         var el = nodes[p];
         if (!vis(el)) continue;
+        if (isInsidePlatformTabStrip(el)) continue;
         var txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
         if (txt.length < 18 || txt.length > 260) continue;
-        if (headlineRe.test(txt) && txt.length < bestLen) {
-          bestNode = el;
-          bestLen = txt.length;
+        if (headlineRe.test(txt)) {
+          candidates.push({ el: el, len: txt.length });
         }
       }
-      if (!bestNode) return null;
+      if (candidates.length === 0) return null;
+      candidates.sort(function (a, b) { return a.len - b.len; });
 
-      var card = bestNode;
-      for (var d = 0; d < 5 && card && card.parentElement; d++) {
-        var par = card.parentElement;
-        if (!par || par === document.body || par === document.documentElement) break;
-        var pt = (par.innerText || '').replace(/\s+/g, ' ').trim();
-        if (pt.length > 260 || stopExpandRe.test(pt)) break;
-        card = par;
-      }
+      var seenCards = [];
+      var igMatchResult = null;
+      var genericMatchResult = null;
 
-      var cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
-      var secs = 0;
-      var durationSource = 'fallback';
-      var durationText = '';
-
-      // 1. Priorite absolue : petit badge horloge autonome (ex: "2 min", "15 min", "1 h 10 min").
-      var inner = card.querySelectorAll('span, small, strong, b, div, time');
-      for (var bi = 0; bi < inner.length; bi++) {
-        var bEl = inner[bi];
-        if (!vis(bEl)) continue;
-        if (bEl.children && bEl.children.length > 2) continue;
-        var bTxt = (bEl.innerText || bEl.textContent || '').replace(/\s+/g, ' ').trim();
-        if (!bTxt || bTxt.length > 28) continue;
-        var hasClockIcon = !!(bEl.querySelector && bEl.querySelector('svg'))
-          || /[⏱⏰⏳]/.test(bTxt)
-          || !!(bEl.parentElement && bEl.parentElement.querySelector && bEl.parentElement.querySelector('svg'));
-        var parsedBadge = parseStrictDuration(bTxt, hasClockIcon);
-        if (parsedBadge > 0) {
-          secs = parsedBadge;
-          durationSource = 'badge';
-          durationText = bTxt;
-          break;
+      for (var ci = 0; ci < candidates.length; ci++) {
+        var card = candidates[ci].el;
+        for (var d = 0; d < 5 && card && card.parentElement; d++) {
+          var par = card.parentElement;
+          if (!par || par === document.body || par === document.documentElement) break;
+          var pt = (par.innerText || '').replace(/\s+/g, ' ').trim();
+          if (pt.length > 260 || stopExpandRe.test(pt)) break;
+          card = par;
         }
-      }
+        if (seenCards.indexOf(card) >= 0) continue;
+        seenCards.push(card);
 
-      // 2. Fallback cible : phrases explicites de duree apres suppression des limites ("atteinte: 50", "200 tâches", "il y a X min").
-      if (secs <= 0) {
-        var cleaned = cardText
-          .replace(/(?:atteinte|reached|limit(?:e)?)\s*[:·\-]?\s*\d+/gi, ' ')
-          .replace(/\d+\s*(?:t[âa]ches?|tasks?)/gi, ' ')
-          .replace(/il y a\s*\d+\s*(?:h(?:eures?)?|min(?:utes?)?|s(?:ec(?:ondes?)?)?|j(?:ours?)?)/gi, ' ')
-          .replace(/\d+\s*(?:h|hr|m|min|s|sec)\s*ago\b/gi, ' ');
+        var cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
+        var cardHasIg = isInstagramText(cardText);
+        var cardHasOther = isOtherPlatformText(cardText);
 
-        var phraseHm = cleaned.match(/(?:dans|reprise dans|attendre|in|wait|retry in)?\s*\b(\d{1,2})\s*h(?:eures?|r)?(?:\s*(\d{1,2})\s*m(?:in(?:utes?)?)?)?\b/i);
-        var phraseMin = cleaned.match(/(?:dans|reprise dans|attendre|in|wait|retry in)?\s*\b(\d{1,3})\s*min(?:utes?)?\b/i);
-        var phraseSec = cleaned.match(/(?:dans|reprise dans|attendre|in|wait|retry in)\s*\b(\d{1,3})\s*s(?:ec(?:ondes?)?)?\b/i);
+        // HARD FILTER: Ignore any pause banner targeting X / Twitter / TikTok / YouTube / etc.
+        if (cardHasOther && !cardHasIg) {
+          continue;
+        }
 
-        if (phraseHm) {
-          var ph = parseInt(phraseHm[1], 10) || 0;
-          var pm = parseInt(phraseHm[2] || '0', 10) || 0;
-          if (ph <= 24 && pm < 60 && (ph > 0 || pm > 0)) {
-            secs = ph * 3600 + pm * 60;
-            durationSource = 'phrase';
-            durationText = phraseHm[0].trim();
+        // Also inspect immediate parent context (short header wrapper) for non-Instagram platform labels.
+        if (!cardHasIg && card.parentElement && card.parentElement !== document.body) {
+          var parentTxt = (card.parentElement.innerText || '').replace(/\s+/g, ' ').trim();
+          if (parentTxt.length <= 320 && isOtherPlatformText(parentTxt) && !isInstagramText(parentTxt)) {
+            continue;
           }
         }
-        if (secs <= 0 && phraseMin) {
-          var pMins = parseInt(phraseMin[1], 10) || 0;
-          if (pMins > 0 && pMins <= 180) {
-            secs = pMins * 60;
-            durationSource = 'phrase';
-            durationText = phraseMin[0].trim();
+
+        // If a banner does not explicitly mention Instagram and the visible feed is strictly another platform, ignore it.
+        if (!cardHasIg && onlyOtherPlatformFeed) {
+          continue;
+        }
+
+        // If a generic banner mentions NO platform while other platforms' tasks are NOT isolated,
+        // still allow only if it looks like an actual Instagram limit banner (not mixed with X/TikTok).
+        if (!cardHasIg && cardHasOther) {
+          continue;
+        }
+
+        var secs = 0;
+        var durationSource = 'fallback';
+        var durationText = '';
+
+        // 1. Priorite absolue : petit badge horloge autonome (ex: "2 min", "15 min", "1 h 10 min").
+        var inner = card.querySelectorAll('span, small, strong, b, div, time');
+        for (var bi = 0; bi < inner.length; bi++) {
+          var bEl = inner[bi];
+          if (!vis(bEl)) continue;
+          if (bEl.children && bEl.children.length > 2) continue;
+          var bTxt = (bEl.innerText || bEl.textContent || '').replace(/\s+/g, ' ').trim();
+          if (!bTxt || bTxt.length > 28) continue;
+          var hasClockIcon = !!(bEl.querySelector && bEl.querySelector('svg'))
+            || /[⏱⏰⏳]/.test(bTxt)
+            || !!(bEl.parentElement && bEl.parentElement.querySelector && bEl.parentElement.querySelector('svg'));
+          var parsedBadge = parseStrictDuration(bTxt, hasClockIcon);
+          if (parsedBadge > 0) {
+            secs = parsedBadge;
+            durationSource = 'badge';
+            durationText = bTxt;
+            break;
           }
         }
-        if (secs <= 0 && phraseSec) {
-          var pSecs = parseInt(phraseSec[1], 10) || 0;
-          if (pSecs > 0 && pSecs <= 300) {
-            secs = pSecs;
-            durationSource = 'phrase';
-            durationText = phraseSec[0].trim();
+
+        // 2. Fallback cible : phrases explicites de duree apres suppression des limites ("atteinte: 50", "200 tâches", "il y a X min").
+        if (secs <= 0) {
+          var cleaned = cardText
+            .replace(/(?:atteinte|reached|limit(?:e)?)\s*[:·\-]?\s*\d+/gi, ' ')
+            .replace(/\d+\s*(?:t[âa]ches?|tasks?)/gi, ' ')
+            .replace(/il y a\s*\d+\s*(?:h(?:eures?)?|min(?:utes?)?|s(?:ec(?:ondes?)?)?|j(?:ours?)?)/gi, ' ')
+            .replace(/\d+\s*(?:h|hr|m|min|s|sec)\s*ago\b/gi, ' ');
+
+          var phraseHm = cleaned.match(/(?:dans|reprise dans|attendre|in|wait|retry in)?\s*\b(\d{1,2})\s*h(?:eures?|r)?(?:\s*(\d{1,2})\s*m(?:in(?:utes?)?)?)?\b/i);
+          var phraseMin = cleaned.match(/(?:dans|reprise dans|attendre|in|wait|retry in)?\s*\b(\d{1,3})\s*min(?:utes?)?\b/i);
+          var phraseSec = cleaned.match(/(?:dans|reprise dans|attendre|in|wait|retry in)\s*\b(\d{1,3})\s*s(?:ec(?:ondes?)?)?\b/i);
+
+          if (phraseHm) {
+            var ph = parseInt(phraseHm[1], 10) || 0;
+            var pm = parseInt(phraseHm[2] || '0', 10) || 0;
+            if (ph <= 24 && pm < 60 && (ph > 0 || pm > 0)) {
+              secs = ph * 3600 + pm * 60;
+              durationSource = 'phrase';
+              durationText = phraseHm[0].trim();
+            }
           }
+          if (secs <= 0 && phraseMin) {
+            var pMins = parseInt(phraseMin[1], 10) || 0;
+            if (pMins > 0 && pMins <= 180) {
+              secs = pMins * 60;
+              durationSource = 'phrase';
+              durationText = phraseMin[0].trim();
+            }
+          }
+          if (secs <= 0 && phraseSec) {
+            var pSecs = parseInt(phraseSec[1], 10) || 0;
+            if (pSecs > 0 && pSecs <= 300) {
+              secs = pSecs;
+              durationSource = 'phrase';
+              durationText = phraseSec[0].trim();
+            }
+          }
+        }
+
+        if (secs <= 0) {
+          secs = 120;
+          durationSource = 'fallback';
+          durationText = '2 min (defaut)';
+        }
+
+        var hasFollow = /Abonnements?|Follow/i.test(cardText);
+        var hasLike = /J['’]aime|Like/i.test(cardText);
+        var scope = (hasFollow && !hasLike) ? 'follow' : (hasLike && !hasFollow) ? 'like' : 'all';
+
+        var parsed = {
+          pauseSeconds: secs,
+          scope: scope,
+          platform: cardHasIg ? 'instagram' : 'generic',
+          durationSource: durationSource,
+          durationText: durationText,
+          hint: cardText.slice(0, 140)
+        };
+
+        if (cardHasIg) {
+          igMatchResult = parsed;
+          break; // Highest priority: explicit Instagram pause banner
+        } else if (!genericMatchResult) {
+          genericMatchResult = parsed;
         }
       }
 
-      if (secs <= 0) {
-        secs = 120;
-        durationSource = 'fallback';
-        durationText = '2 min (defaut)';
-      }
-
-      var hasFollow = /Abonnements?|Follow/i.test(cardText);
-      var hasLike = /J['’]aime|Like/i.test(cardText);
-      var scope = (hasFollow && !hasLike) ? 'follow' : (hasLike && !hasFollow) ? 'like' : 'all';
-
-      return {
-        pauseSeconds: secs,
-        scope: scope,
-        durationSource: durationSource,
-        durationText: durationText,
-        hint: cardText.slice(0, 140)
-      };
+      return igMatchResult || genericMatchResult;
     }
 
     var prPause = detectPrPauseBanner();
@@ -327,6 +416,7 @@
           r: 'pr_pause',
           pauseSeconds: prPause.pauseSeconds,
           scope: prPause.scope,
+          platform: prPause.platform,
           durationSource: prPause.durationSource,
           durationText: prPause.durationText,
           hint: prPause.hint
@@ -341,27 +431,67 @@
       window.scrollTo(0, 0);
     }
 
-    // Trier par les mieux payees (une fois par chargement).
+    // Trier par les mieux payees (une fois par chargement, sans jamais boucler sur "Sort by" / "Top reward").
     if (!window.__pbSorted) {
+      var bestSortRe = /^(?:Les mieux pay[ée]es|Mieux pay[ée]es?|Highest paying|Top reward|Best reward|Top paying|Most rewarding)\b/i;
+      var alreadySortedRe = /mieux pay|highest|top reward|best reward|top pay|most reward/i;
       var tri = null;
       var bestSort = null;
+      var openSortSheet = null;
+
+      var dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal.show');
+      for (var di = 0; di < dialogs.length; di++) {
+        if (!vis(dialogs[di])) continue;
+        var dTxt = (dialogs[di].innerText || '').replace(/\s+/g, ' ').trim();
+        if (/^(?:Sort by|Trier par|Tri\b)/i.test(dTxt)) {
+          openSortSheet = dialogs[di];
+          break;
+        }
+      }
+
+      if (openSortSheet) {
+        var sheetItems = openSortSheet.querySelectorAll('button, a, [role="button"], [role="option"], [role="menuitem"], li, div');
+        var sheetBest = null;
+        var sheetClose = null;
+        for (var si = 0; si < sheetItems.length; si++) {
+          var item = sheetItems[si];
+          if (!vis(item)) continue;
+          var itemTxt = label(item);
+          if (!sheetBest && itemTxt.length <= 40 && bestSortRe.test(itemTxt)) {
+            sheetBest = item;
+          }
+          if (!sheetClose && (/^(?:Fermer|Close|[×✕✖])$/i.test(itemTxt) || /close|fermer/i.test((item.getAttribute && item.getAttribute('aria-label')) || ''))) {
+            sheetClose = item;
+          }
+        }
+        if (sheetBest) {
+          scrollAndClick(sheetBest);
+        } else if (sheetClose) {
+          scrollAndClick(sheetClose);
+        }
+        window.__pbSorted = 1;
+        return JSON.stringify({ r: 'scrolled' });
+      }
+
       var opts = els();
       for (var s = 0; s < opts.length; s++) {
         if (!vis(opts[s])) continue;
         var st = label(opts[s]);
-        if (!tri && /^Tri\b|^Sort\b/i.test(st)) {
+        // Ne jamais confondre le titre de la modale "Sort by" avec le bouton d'ouverture du tri.
+        if (!tri && /^(?:Tri|Sort)\b/i.test(st) && !/^(?:Sort by|Trier par)\b/i.test(st)) {
           tri = opts[s];
         }
-        if (!bestSort && /^(Les mieux pay[ée]es|Highest paying)$/i.test(st)) {
+        if (!bestSort && st.length <= 40 && bestSortRe.test(st)) {
           bestSort = opts[s];
         }
       }
-      if (bestSort) {
+      window.__pbSortAttempts = (window.__pbSortAttempts || 0) + 1;
+      if (bestSort && (!tri || bestSort !== tri)) {
         scrollAndClick(bestSort);
         window.__pbSorted = 1;
         return JSON.stringify({ r: 'scrolled' });
       }
-      if (tri && !/mieux pay|highest/i.test(label(tri))) {
+      if (tri && !alreadySortedRe.test(label(tri)) && window.__pbSortAttempts <= 2) {
         scrollAndClick(tri);
         return JSON.stringify({ r: 'scrolled' });
       }
@@ -391,8 +521,8 @@
       if (!isFollow && !isLike) {
         continue;
       }
-      // Une ligne d'historique n'est pas une tache disponible.
-      if (/il y a \d+\s*(min|h|heure|jour|sec)|ago\b/i.test(t) || /\b(Pay[ée]e?s?|Rejet[ée]e?s?|Paid|Rejected)\b/i.test(t)) {
+      // Une ligne d'historique n'est pas une tache disponible (FR + EN).
+      if (/il y a \d+\s*(min|h|heure|jour|sec)|ago\b/i.test(t) || /\b(Pay[ée]e?s?|Rejet[ée]e?s?|Approuv[ée]e?s?|Paid|Rejected|Approved|On review|In review|Pending|Completed)\b/i.test(t)) {
         continue;
       }
       if ((isFollow && !allowFollow) || (isLike && !allowLike)) {
@@ -443,15 +573,15 @@
       });
     }
 
-    // Page suivante de taches.
-    var next = find(/^(?:T[âa]ches?|Page)\s+suivante|^Next\s+(?:task|page)/i);
+    // Page suivante de taches (FR + EN).
+    var next = find(/^(?:T[âa]ches?|Page)\s+suivante|^Next\s+(?:task|page)|^(?:Suivant|Next)$/i);
     if (next) {
       scrollAndClick(next);
       return JSON.stringify({ r: 'next' });
     }
 
-    // Defilement rapide (max 3 sauts) puis retour immediat en haut pour actualiser s'il n'y a rien.
-    if (!/Aucune t[âa]che(?! en cours)|Pas de t[âa]che|Tout est fait|Revenez plus tard|No tasks? available/i.test(bodyTextNow)) {
+    // Defilement rapide (max 3 sauts) puis retour immediat en haut pour actualiser s'il n'y a rien (FR + EN).
+    if (!/Aucune t[âa]che(?! en cours)|Pas de t[âa]che|Tout est fait|Revenez plus tard|No tasks?(?: available)?|All done|Nothing here|Come back later|Check back later/i.test(bodyTextNow)) {
       window.__pbScroll = (window.__pbScroll || 0) + 1;
       if (window.__pbScroll <= 3) {
         window.scrollBy(0, Math.round((window.innerHeight || 800) * 0.85));
@@ -464,6 +594,9 @@
         r: 'pr_pause',
         pauseSeconds: prPause.pauseSeconds,
         scope: prPause.scope,
+        platform: prPause.platform,
+        durationSource: prPause.durationSource,
+        durationText: prPause.durationText,
         hint: prPause.hint
       });
     }

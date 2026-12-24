@@ -59,7 +59,7 @@
 
     var alertEl = document.querySelector('[role="alert"]');
     var alertText = alertEl && vis(alertEl) ? (alertEl.innerText || '').replace(/\s+/g, ' ').trim() : '';
-    var inProgressRe = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress/i;
+    var inProgressRe = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress|cannot start task|task already in progress/i;
     if (inProgressRe.test(alertText)) {
       var nextTask = find(/T[âa]che suivante|Next task/i);
       if (nextTask) {
@@ -68,7 +68,7 @@
       }
     }
 
-    var start = find(/(?:^|\s)(?:Commencer|D[ée]marrer|Start task)\b/i);
+    var start = find(/(?:^|\s)(?:Commencer|D[ée]marrer|Start task|Begin task)\b|^Start$/i);
     if (start) {
       safeClick(start);
       return JSON.stringify({ r: 'started' });

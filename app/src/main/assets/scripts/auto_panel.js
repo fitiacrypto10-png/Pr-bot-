@@ -73,15 +73,15 @@
       return null;
     }
 
-    var start = find(/(?:^|\s)(?:Commencer|D[ée]marrer|Start task)\b/i);
-    var check = find(/V[ée]rifier mon abonnement|Verify (?:my )?follow/i)
-      || find(/V[ée]rifier mon j['’]aime|Verify (?:my )?like/i)
+    var start = find(/(?:^|\s)(?:Commencer|D[ée]marrer|Start task|Begin task)\b|^Start$/i);
+    var check = find(/V[ée]rifier mon abonnement|(?:Verify|Check) (?:my )?follow/i)
+      || find(/V[ée]rifier mon j['’]aime|(?:Verify|Check) (?:my )?like/i)
       || find(/Valider la t[âa]che|Validate task|Complete task/i)
-      || find(/Rev[ée]rifier(?:\s+dans\s+\d+\s*s)?|Re-?verify/i)
-      || find(/(?:^|\s)V[ée]rifier\b/i);
+      || find(/Rev[ée]rifier(?:\s+dans\s+\d+\s*s)?|Re-?verify(?:\s+in\s+\d+\s*s)?|Verify\s+in\s+\d+\s*s/i)
+      || find(/(?:^|\s)(?:V[ée]rifier|Verify)\b/i);
     var close = find(/^(?:Fermer|Close)$/i);
     var nextTask = find(/T[âa]che suivante|Next task/i);
-    var keepTask = find(/^Garder la t[âa]che|^Keep task/i);
+    var keepTask = find(/^(?:Garder la t[âa]che|Keep task)/i);
     var container = panelContainer(start || check || nextTask || keepTask || close);
     var text = container
       ? (container.innerText || '').replace(/\s+/g, ' ').trim()
@@ -104,7 +104,7 @@
         scrollAndClick(cancelForce);
         return JSON.stringify({ r: 'confirming' });
       }
-      var contForce = find(/\bContinuer\b/i);
+      var contForce = find(/\b(?:Continuer|Continue)\b/i);
       if (contForce) {
         scrollAndClick(contForce);
         return JSON.stringify({ r: 'opening' });
@@ -129,7 +129,7 @@
         scrollAndClick(nextTask);
         return JSON.stringify({ r: 'next_task', text: text.slice(0, 120) });
       }
-      var okAlert = find(/^(OK|Compris)$/i) || close;
+      var okAlert = find(/^(?:OK|Compris|Got it|Understood|Dismiss)$/i) || close;
       if (okAlert) {
         scrollAndClick(okAlert);
       }
@@ -137,8 +137,8 @@
       return JSON.stringify({ r: 'inprogress_alert', text: text.slice(0, 120) });
     }
 
-    // Detect already completed, expired, or unavailable tasks inside panel
-    var isExpiredOrDone = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|d[ée]j[àa]\s+effectu[ée]e|already\s+completed|no\s+longer\s+available/i.test(text);
+    // Detect already completed, expired, or unavailable tasks inside panel (FR + EN)
+    var isExpiredOrDone = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|d[ée]j[àa]\s+effectu[ée]e|already\s+(?:completed|done|submitted)|no\s+longer\s+available|unavailable|expired|task\s+(?:closed|ended)/i.test(text);
     if (isExpiredOrDone) {
       if (nextTask) {
         scrollAndClick(nextTask);
@@ -151,8 +151,8 @@
 
     var isFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(text);
     var isLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(text) && !isFollow;
-    var isComment = /(?:Commenter|Comment)\s+(?:sur|on)\s+Instagram/i.test(text);
-    var isOtherNetwork = /(?:sur|on)\s+(TikTok|YouTube|Facebook|Twitter|Threads|Telegram)/i.test(text) && !/Instagram/i.test(text);
+    var isComment = /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(text);
+    var isOtherNetwork = /(?:sur|on)\s+(?:TikTok|YouTube|Facebook|Twitter|Threads|Telegram|Snapchat|LinkedIn|Reddit|Pinterest|Discord|Spotify|Twitch|X\b)/i.test(text) && !/Instagram/i.test(text);
     var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !window.__pbAllowLike;
     var allowLike = !!window.__pbAllowLike;
 

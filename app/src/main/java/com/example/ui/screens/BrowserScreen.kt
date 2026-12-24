@@ -1104,9 +1104,8 @@ fun BrowserWorkspace(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = when {
-                                        !autoRunnerState.cycleArmed && autoRunnerState.isRunning -> "PR SRY · Mode libre"
-                                        autoRunnerState.cycleArmed -> "PR SRY · Cycle #${autoRunnerState.cycleNumber}"
-                                        else -> "PR SRY · Test libre → Cycle 50"
+                                        autoRunnerState.isRunning -> "PR SRY · Cycle #${autoRunnerState.cycleNumber.coerceAtLeast(1)}"
+                                        else -> "PR SRY · Cycle 45 → Pause 25 min"
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary,
@@ -1115,11 +1114,11 @@ fun BrowserWorkspace(
                                     text = when {
                                         autoRunnerState.phase == RunnerPhase.BATCH_COOLDOWN &&
                                             autoRunnerState.batchRestRemainingSeconds > 0 ->
-                                            "Pause 5 min (scroll IG) · ${AutoTaskEngine.formatCountdownMmSs(autoRunnerState.batchRestRemainingSeconds)}"
+                                            "Pause 25 min · ${AutoTaskEngine.formatCountdownMmSs(autoRunnerState.batchRestRemainingSeconds)}"
                                         autoRunnerState.isRunning ->
                                             "${autoRunnerState.phase.label} · ${AutoTaskEngine.formatCycleBadge(autoRunnerState)}"
                                         else ->
-                                            "Libre jusqu'à pause PR.SOCIAL · puis 50 (pause 5 min à 25)"
+                                            "45 tâches puis pause 25 min (pauses PR.SOCIAL respectées)"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,

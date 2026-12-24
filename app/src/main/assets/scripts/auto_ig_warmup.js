@@ -37,7 +37,7 @@
     }
 
     var bodyTxt = (document.body ? (document.body.innerText || '') : '');
-    if (/R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Merci de patienter/i.test(bodyTxt)) {
+    if (/R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Merci de patienter|Please wait a few minutes/i.test(bodyTxt)) {
       return JSON.stringify({ r: 'rate', rate: true });
     }
     if (document.querySelector('input[name="password"]')) {

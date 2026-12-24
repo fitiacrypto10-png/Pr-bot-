@@ -83,9 +83,9 @@
     var mode = window.__pbVerifyMode || 'click';
     var fullText = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
 
-    // Detect "Revérifier dans Xs" countdown button (seen after "Un peu trop vite" on PR.SOCIAL)
+    // Detect "Revérifier dans Xs" / "Verify in Xs" countdown button
     var reverifyCountdownBtn = find(/Rev[ée]rifier\s+dans\s+\d+\s*s|Re-?verify\s+in\s+\d+\s*s/i)
-      || find(/V[ée]rifier\s+dans\s+\d+\s*s/i);
+      || find(/(?:V[ée]rifier\s+dans|Verify\s+in)\s+\d+\s*s/i);
     var countdownSecs = 0;
     if (reverifyCountdownBtn) {
       var cm = label(reverifyCountdownBtn).match(/(\d+)\s*s/i);
@@ -94,10 +94,10 @@
     }
 
     // Active verify / reverify button (not locked by countdown)
-    var check = find(/V[ée]rifier mon abonnement|Verify (?:my )?follow/i)
-      || find(/V[ée]rifier mon j['’]aime|Verify (?:my )?like/i)
+    var check = find(/V[ée]rifier mon abonnement|(?:Verify|Check) (?:my )?follow/i)
+      || find(/V[ée]rifier mon j['’]aime|(?:Verify|Check) (?:my )?like/i)
       || find(/Valider la t[âa]che|Validate task|Complete task/i)
-      || find(/^Rev[ée]rifier$|^Re-?verify$/i)
+      || find(/^(?:Rev[ée]rifier|Re-?verify|Verify)$/i)
       || find(/(?:^|\s)(?:Rev[ée]rifier|V[ée]rifier|Verify)\b/i);
 
     if (check && (/dans\s+\d+\s*s|in\s+\d+\s*s/i.test(label(check)) || isDisabled(check))) {
@@ -108,12 +108,12 @@
     }
 
     var nextTask = find(/T[âa]che suivante|Next task/i);
-    var cont = find(/\bContinuer\b/i);
+    var cont = find(/\b(?:Continuer|Continue)\b/i);
     var close = find(/^(?:Fermer|Close)$/i);
-    var keepTask = find(/^Garder la t[âa]che|^Keep task/i);
+    var keepTask = find(/^(?:Garder la t[âa]che|Keep task)/i);
     var confirmCancel = find(/^Oui,?\s*(?:l['’])?annuler|^Yes,?\s*cancel/i);
 
-    var rawPopupClose = find(/^(OK|Compris|Fermer l['’]alerte|Dismiss)$/i)
+    var rawPopupClose = find(/^(?:OK|Compris|Got it|Understood|Fermer l['’]alerte|Close alert|Dismiss)$/i)
       || document.querySelector('[role="alert"] button');
     var popupClose = (rawPopupClose
       && rawPopupClose !== check
@@ -138,14 +138,14 @@
     var alertBox = document.querySelector('[role="alert"]');
     var alertText = alertBox && vis(alertBox) ? (alertBox.innerText || '').replace(/\s+/g, ' ').trim() : '';
 
-    var alreadyInProgress = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress/i.test(alertText || fullText);
+    var alreadyInProgress = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress|cannot start task|task already in progress/i.test(alertText || fullText);
     var tooFast = !!reverifyCountdownBtn
-      || /un peu trop vite|trop vite|veuillez patienter quelques secondes|puis v[ée]rifiez de nouveau|too fast|wait a few seconds|rev[ée]rifier dans/i.test(diagText + ' ' + alertText);
-    var notDone = !tooFast && /vous n['’][êe]tes pas abonn[ée]|n['’]avez pas aim[ée]|n['’]avez pas lik[ée]|pas encore abonn[ée]|pas encore aim[ée]|veuillez d['’]abord|abonnez-vous d['’]abord|aimez la publication d['’]abord|action non effectu[ée]e|not followed|not liked|haven['’]t followed|haven['’]t liked|v[ée]rification [ée]chou[ée]e|impossible de v[ée]rifier|verification failed/i.test(diagText + ' ' + alertText);
-    var waitRetry = tooFast || /veuillez patienter|r[ée]essayer|attendez|please wait|try again|v[ée]rifiez votre connexion/i.test(diagText + ' ' + alertText);
-    var expired = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|annul[ée]e|already completed|expired/i.test(diagText);
-    var rate = /limite|trop de tentatives|rate limit|bloque/i.test(fullText);
-    var confirmedToast = /t[âa]che valid[ée]e|r[ée]compense attribu[ée]e|vous avez gagn[ée]|succ[èe]s|cr[ée]dit[ée]e?|task (?:validated|completed)|reward credited/i.test(alertText || fullText);
+      || /un peu trop vite|trop vite|veuillez patienter quelques secondes|puis v[ée]rifiez de nouveau|too fast|wait a (?:few seconds|moment)|try again in|rev[ée]rifier dans|re-?verify in|verify in \d+\s*s/i.test(diagText + ' ' + alertText);
+    var notDone = !tooFast && /vous n['’][êe]tes pas abonn[ée]|n['’]avez pas aim[ée]|n['’]avez pas lik[ée]|pas encore abonn[ée]|pas encore aim[ée]|veuillez d['’]abord|abonnez-vous d['’]abord|aimez la publication d['’]abord|action non effectu[ée]e|not followed|not liked|haven['’]t followed|haven['’]t liked|didn['’]t follow|didn['’]t like|please follow|please like|follow first|like the post first|action not completed|not completed|v[ée]rification [ée]chou[ée]e|impossible de v[ée]rifier|verification failed|unable to verify|could not verify/i.test(diagText + ' ' + alertText);
+    var waitRetry = tooFast || /veuillez patienter|r[ée]essayer|attendez|please wait|try again|v[ée]rifiez votre connexion|check your connection/i.test(diagText + ' ' + alertText);
+    var expired = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|annul[ée]e|already (?:completed|done|submitted)|no longer available|unavailable|expired|cancel{1,2}ed/i.test(diagText);
+    var rate = /limite|trop de tentatives|rate limit|too many attempts|slow down|hourly limit|daily limit|bloque|blocked/i.test(fullText);
+    var confirmedToast = /t[âa]che valid[ée]e|r[ée]compense attribu[ée]e|vous avez gagn[ée]|succ[èe]s|cr[ée]dit[ée]e?|task (?:validated|completed|approved)|reward (?:credited|awarded|earned)|you earned|\bsuccess\b|\bverified\b/i.test(alertText || fullText);
 
     // Check if PR.SOCIAL is still mid-verification spinner ("Vérification...")
     var verifyingInFlight = !!find(/^V[ée]rification(?:\.\.\.|…)?$|^Verifying(?:\.\.\.|…)?$/i);
@@ -161,7 +161,7 @@
 
     // Network safety guard: never verify non-Instagram tasks
     if (check) {
-      var other = /(?:sur|on) (TikTok|YouTube|Facebook|Twitter|Threads|Telegram)/i.test(diagText)
+      var other = /(?:sur|on) (?:TikTok|YouTube|Facebook|Twitter|Threads|Telegram|Snapchat|LinkedIn|Reddit|Pinterest|Discord|Spotify|Twitch|X\b)/i.test(diagText)
         && !/(?:sur|on) Instagram/i.test(diagText);
       if (other) {
         return JSON.stringify({ r: 'none', obstacle: 'wrong_network' });

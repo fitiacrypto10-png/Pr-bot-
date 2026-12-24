@@ -90,8 +90,8 @@
     }
 
     var body = document.body ? document.body.innerText : '';
-    var rate = /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity/i.test(body);
-    var unavailable = /Cette page n['’]est malheureusement pas disponible|Sorry, this page isn['’]t available|Publication introuvable|Lien cass[ée]/i.test(body);
+    var rate = /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Please wait a few minutes/i.test(body);
+    var unavailable = /Cette page n['’]est malheureusement pas disponible|Sorry, this page isn['’]t available|Post isn['’]t available|The link you followed may be broken|Publication introuvable|Lien cass[ée]/i.test(body);
 
     if (document.querySelector('input[name="password"]')) {
       return JSON.stringify({ r: 'login', rate: rate });

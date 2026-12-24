@@ -42,6 +42,7 @@ class AutoRunnerForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wakeLockRenewAtMs: Long = 0L
     private var wifiLock: WifiManager.WifiLock? = null
     private var overlayController: SystemOverlayBubbleController? = null
     private var stateCollectJob: Job? = null
@@ -174,6 +175,16 @@ class AutoRunnerForegroundService : Service() {
         }
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15+ enforces a 6-hour dataSync foreground service limit.
+        // Stop cleanly instead of crashing with RemoteServiceException and inform the user.
+        runnerActive = false
+        _stopRequests.tryEmit(Unit)
+        releaseWakeLock()
+        stopForegroundCompat()
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         stateCollectJob?.cancel()
         serviceScope.cancel()
@@ -212,14 +223,24 @@ class AutoRunnerForegroundService : Service() {
     }
 
     private fun acquireWakeLockIfNeeded() {
-        if (wakeLock?.isHeld != true) {
-            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-            wakeLock = pm?.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                "PRSRY::RunnerWakeLock",
-            )?.apply {
-                setReferenceCounted(false)
-                acquire(12 * 60 * 60 * 1000L)
+        val now = android.os.SystemClock.elapsedRealtime()
+        val shouldRenew = wakeLock?.isHeld != true || now >= wakeLockRenewAtMs
+        if (shouldRenew) {
+            try {
+                if (wakeLock == null) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    wakeLock = pm?.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK,
+                        "PRSRY::RunnerWakeLock",
+                    )?.apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                // Rolling 4-hour acquisition renewed well before expiration so long screen-off runs stay alive
+                wakeLock?.acquire(4 * 60 * 60 * 1000L)
+                wakeLockRenewAtMs = now + (3 * 60 * 60 * 1000L)
+            } catch (_: Exception) {
+                // Safe fallback if WakeLock is unavailable
             }
         }
         try {
@@ -250,6 +271,7 @@ class AutoRunnerForegroundService : Service() {
             // Safe cleanup
         }
         wakeLock = null
+        wakeLockRenewAtMs = 0L
         try {
             if (wifiLock?.isHeld == true) {
                 wifiLock?.release()

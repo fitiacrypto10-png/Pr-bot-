@@ -102,9 +102,9 @@
       if (isFinite(ipNum)) out.in_progress = ipNum;
     }
 
-    // 3. "En vérification" / "In review" / "Pending" (both /dashboard and /my-tasks)
-    var v = text.match(/\b(?:En v[ée]rification|In review|Pending)\s*[:·•\-()]?\s*(\d{1,6})\s*(?:t[âa]ches?|tasks?)?(?=[^\d.,$]|$)/i)
-      || text.match(/(?:^|[^\d.,])(\d{1,6})\s*(?:t[âa]ches?\s*|tasks?\s*)?(?:En v[ée]rification|In review|Pending)\b/i);
+    // 3. "En vérification" / "On review" / "In review" / "Pending" (both /dashboard and /my-tasks)
+    var v = text.match(/\b(?:En v[ée]rification|On review|In review|Pending)\s*[:·•\-()]?\s*(\d{1,6})\s*(?:t[âa]ches?|tasks?)?(?=[^\d.,$]|$)/i)
+      || text.match(/(?:^|[^\d.,])(\d{1,6})\s*(?:t[âa]ches?\s*|tasks?\s*)?(?:En v[ée]rification|On review|In review|Pending)\b/i);
     if (v) {
       var vNum = parseInt(v[1], 10);
       if (isFinite(vNum)) out.verifying = vNum;
@@ -193,7 +193,7 @@
         if (node.children && node.children.length > 0) continue;
         var bt = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
         if (!bt || bt.length > 26) continue;
-        if (/^(?:En v[ée]rification|In review|Pending)$/i.test(bt)) cVerif++;
+        if (/^(?:En v[ée]rification|On review|In review|Pending)$/i.test(bt)) cVerif++;
         else if (/^(?:Rejet[ée]e?s?|Rejected)$/i.test(bt)) cRej++;
         else if (/^(?:Pay[ée]e?s?|Valid[ée]e?s?|Approuv[ée]e?s?|Approved|Paid)$/i.test(bt)) cVal++;
       }

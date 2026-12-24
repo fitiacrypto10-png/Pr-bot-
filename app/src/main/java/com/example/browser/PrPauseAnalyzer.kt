@@ -110,26 +110,50 @@ data class PrPauseAnalysisSummary(
             .maxByOrNull { it.value }
             ?.key
 
+    val microPauseCount: Int
+        get() = events.count { it.reportedDurationSeconds <= 120 }
+
+    val observedTasksPerHour: Double?
+        get() {
+            val withDay = events.filter { it.todayCountAtPause != null && it.timestampMs > 0L }
+            if (withDay.size < 2) return null
+            val first = withDay.first()
+            val last = withDay.last()
+            val hours = (last.timestampMs - first.timestampMs) / 3_600_000.0
+            val tasks = (last.todayCountAtPause ?: 0) - (first.todayCountAtPause ?: 0)
+            return if (hours >= 0.4 && tasks > 0) tasks / hours else null
+        }
+
     fun diagnosticLine(): String = when {
         events.isEmpty() ->
-            "Aucune pause PR.SOCIAL détectée pour l'instant. Laissez tourner en mode libre jusqu'à la première pause."
+            "Aucune pause PR.SOCIAL détectée pour l'instant. PR SRY tourne par cycles de 45 tâches suivis d'une pause de 25 min."
         events.size == 1 -> {
             val first = events.first()
-            "1re pause observée après ${first.tasksSinceLastPause} tâche(s) (${formatDurationShort(first.reportedDurationSeconds)}, source: ${first.durationSource}). Cycle de 50 calibré."
+            "1re pause observée après ${first.tasksSinceLastPause} tâche(s) (${formatDurationShort(first.reportedDurationSeconds)}, source: ${first.durationSource}). Cycle 45 → pause 25 min actif."
         }
         else -> {
             val avgTasks = averageTasksBeforePause ?: 0.0
             val avgMin = averageReportedPauseMinutes ?: 0.0
+            val rate = observedTasksPerHour
+            val microRatio = microPauseCount.toDouble() / events.size.toDouble()
             val rec = when {
-                avgTasks < 30.0 -> "PR.SOCIAL semble strict (< 30 tâches) : réduire la cadence ou espacer les tâches."
-                avgTasks <= 52.0 -> "Le cycle de 50 tâches avec pause 5 min à 25 est bien aligné avec le seuil observé."
-                else -> "PR.SOCIAL tolère plus de 50 tâches : poursuivre après 50 jusqu'à la pause reste optimal."
+                microRatio >= 0.45 && maxTasksWithoutPause >= 35 ->
+                    "Limite glissante 50/60 min confirmée. Le cycle 45 tâches → pause 25 min (5 min scroll IG + 20 min repos) laisse bien respirer la fenêtre."
+                avgTasks < 30.0 ->
+                    "PR.SOCIAL enchaîne des pauses courtes (moy. ${String.format(Locale.US, "%.1f", avgTasks)} t.) : fenêtre horaire glissante saturée."
+                avgTasks <= 52.0 ->
+                    "Le cycle de 45 tâches avec pause de 25 min est bien aligné avec le seuil observé."
+                else ->
+                    "PR.SOCIAL tolère plus de 50 tâches : le cycle de 45 tâches avec pause de 25 min offre une bonne marge anti-ban."
             }
+            val ratePart = rate?.let { String.format(Locale.US, " · débit réel %.1f t./h", it) } ?: ""
             String.format(
                 Locale.US,
-                "Moyenne observée : %.1f tâches avant pause · durée moy. %.1f min. %s",
+                "Moy. %.1f t. avant pause · durée moy. %.1f min · %d micro-pause(s) ≤ 2 min%s. %s",
                 avgTasks,
                 avgMin,
+                microPauseCount,
+                ratePart,
                 rec,
             )
         }
@@ -140,9 +164,9 @@ data class PrPauseAnalysisSummary(
         return buildString {
             appendLine("=== RAPPORT D'ANALYSE PAUSE PR.SOCIAL ===")
             appendLine("Généré : ${fmt.format(Date())}")
-            appendLine("Pauses détectées : $totalPauses")
+            appendLine("Pauses détectées : $totalPauses (dont $microPauseCount micro-pauses ≤ 2 min)")
             appendLine("Record sans pause : $maxTasksWithoutPause tâche(s)")
-            appendLine("Pauses mi-cycle (5 min scroll IG) : $midPausesExecuted")
+            appendLine("Pauses de fin de cycle (25 min) : $midPausesExecuted")
             appendLine("Cycles prolongés > 50 : $cyclesExtendedBeyond50")
             averageTasksBeforePause?.let {
                 appendLine(
@@ -154,6 +178,9 @@ data class PrPauseAnalysisSummary(
                         maxTasksBeforePause ?: 0,
                     )
                 )
+            }
+            observedTasksPerHour?.let {
+                appendLine(String.format(Locale.US, "Débit réel observé : %.1f tâches/heure", it))
             }
             averageReportedPauseMinutes?.let {
                 appendLine(String.format(Locale.US, "Durée moy. pause PR.SOCIAL : %.1f min", it))

@@ -99,13 +99,13 @@ class AutoTaskEngineJsonTest {
 
     @Test
     fun batchLimitAndCooldownConstantsMatchSpecification() {
-        assertEquals(50, AutoTaskEngine.CYCLE_TOTAL_TASKS)
-        assertEquals(25, AutoTaskEngine.CYCLE_MID_PAUSE_AT)
-        assertEquals(300, AutoTaskEngine.MID_PAUSE_DURATION_SECONDS)
-        assertEquals(25, AutoTaskEngine.BATCH_TASK_LIMIT)
-        assertEquals(300, AutoTaskEngine.BATCH_COOLDOWN_SECONDS)
+        assertEquals(45, AutoTaskEngine.CYCLE_TOTAL_TASKS)
+        assertEquals(45, AutoTaskEngine.CYCLE_MID_PAUSE_AT)
+        assertEquals(1500, AutoTaskEngine.MID_PAUSE_DURATION_SECONDS)
+        assertEquals(45, AutoTaskEngine.BATCH_TASK_LIMIT)
+        assertEquals(1500, AutoTaskEngine.BATCH_COOLDOWN_SECONDS)
         assertEquals(300, AutoTaskEngine.WARMUP_DURATION_SECONDS)
-        assertEquals(0, AutoTaskEngine.IDLE_REST_DURATION_SECONDS)
+        assertEquals(1200, AutoTaskEngine.IDLE_REST_DURATION_SECONDS)
     }
 
     @Test
@@ -114,23 +114,23 @@ class AutoTaskEngineJsonTest {
         assertEquals("Libre · 14", AutoTaskEngine.formatCycleBadge(freeState))
 
         val armedState = AutoRunnerState(isRunning = true, cycleArmed = true, cycleNumber = 1, completedInSession = 22)
-        assertEquals("22/50", AutoTaskEngine.formatCycleBadge(armedState))
+        assertEquals("22/45", AutoTaskEngine.formatCycleBadge(armedState))
 
         val extendedState = AutoRunnerState(
             isRunning = true,
             cycleArmed = true,
             cycleNumber = 1,
-            completedInSession = 54,
+            completedInSession = 48,
             waitingForPrPauseAfter50 = true,
         )
-        assertEquals("54/50+", AutoTaskEngine.formatCycleBadge(extendedState))
+        assertEquals("48/45+", AutoTaskEngine.formatCycleBadge(extendedState))
 
         val restingState = AutoRunnerState(
             isRunning = true,
             phase = RunnerPhase.BATCH_COOLDOWN,
-            batchRestRemainingSeconds = 299,
+            batchRestRemainingSeconds = 1499,
         )
-        assertEquals("04:59", AutoTaskEngine.formatCycleBadge(restingState))
+        assertEquals("24:59", AutoTaskEngine.formatCycleBadge(restingState))
 
         val ev1 = PrPauseEvent(
             index = 1,
@@ -188,8 +188,8 @@ class AutoTaskEngineJsonTest {
         assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(50, 50))
         assertEquals(15, AutoTaskEngine.calculateFirstCycleTarget(85, 50))
         assertEquals(50, AutoTaskEngine.calculateFirstCycleTarget(100, 50))
-        // Default batchLimit is now 25 tasks
-        assertEquals(25, AutoTaskEngine.calculateFirstCycleTarget(0))
+        // Default batchLimit is now 45 tasks
+        assertEquals(45, AutoTaskEngine.calculateFirstCycleTarget(0))
     }
 
     @Test
@@ -350,11 +350,11 @@ class AutoTaskEngineJsonTest {
 
         // 33 tasks done in the last hour -> 17 remaining before PR.SOCIAL 50/h limit
         assertEquals(17, AutoTaskEngine.calculateFirstCycleTargetFromHour(33, 50))
-        // 0 tasks in last hour (default 50-task cycle) -> full 50-task cycle
-        assertEquals(50, AutoTaskEngine.calculateFirstCycleTargetFromHour(0))
+        // 0 tasks in last hour (default 45-task cycle) -> full 45-task cycle
+        assertEquals(45, AutoTaskEngine.calculateFirstCycleTargetFromHour(0))
         // 50+ tasks saturated at 5-page cap -> full cycle (PR.SOCIAL handles pause banner if active)
         assertEquals(50, AutoTaskEngine.calculateFirstCycleTargetFromHour(50, 50))
-        assertEquals(50, AutoTaskEngine.calculateFirstCycleTargetFromHour(55))
+        assertEquals(45, AutoTaskEngine.calculateFirstCycleTargetFromHour(55))
     }
 
     @Test
@@ -378,5 +378,162 @@ class AutoTaskEngineJsonTest {
         assertEquals(48, dObj?.optInt("verifying"))
         assertFalse("Dashboard payload must not confuse todayCount with Payée validated", dObj?.has("validated") == true)
     }
-}
 
+    @Test
+    fun pauseAnalyzerDetectsRollingWindowAndObservedHourlyRate() {
+        val baseMs = 1_766_568_540_000L // arbitrary stable epoch
+        val events = listOf(
+            PrPauseEvent(
+                index = 1,
+                timestampMs = baseMs,
+                tasksSinceLastPause = 6,
+                totalSessionTasks = 6,
+                todayCountAtPause = 107,
+                lastHourCountAtPause = 50,
+                elapsedSinceLastEventMinutes = 2,
+                reportedDurationSeconds = 540,
+                durationText = "09:00",
+                durationSource = "hint",
+                bufferedWaitSeconds = 720,
+                scope = "follow",
+                rawHint = "Limite horaire atteinte: 50. 9 min",
+                wasCycleArmed = false,
+                cycleNumber = 0,
+            ),
+            PrPauseEvent(
+                index = 2,
+                timestampMs = baseMs + 57 * 60_000L,
+                tasksSinceLastPause = 53,
+                totalSessionTasks = 59,
+                todayCountAtPause = 165,
+                lastHourCountAtPause = 53,
+                elapsedSinceLastEventMinutes = 44,
+                reportedDurationSeconds = 60,
+                durationText = "01:00",
+                durationSource = "hint",
+                bufferedWaitSeconds = 120,
+                scope = "follow",
+                rawHint = "Limite horaire atteinte: 50. 1 min",
+                wasCycleArmed = true,
+                cycleNumber = 1,
+            ),
+            PrPauseEvent(
+                index = 3,
+                timestampMs = baseMs + 191 * 60_000L,
+                tasksSinceLastPause = 3,
+                totalSessionTasks = 165,
+                todayCountAtPause = 272,
+                lastHourCountAtPause = 50,
+                elapsedSinceLastEventMinutes = 0,
+                reportedDurationSeconds = 53,
+                durationText = "00:53",
+                durationSource = "hint",
+                bufferedWaitSeconds = 120,
+                scope = "follow",
+                rawHint = "Limite horaire atteinte: 50. 53 s",
+                wasCycleArmed = true,
+                cycleNumber = 1,
+            ),
+        )
+        val summary = PrPauseAnalysisSummary(
+            events = events,
+            maxTasksWithoutPause = 53,
+            cyclesExtendedBeyond50 = 1,
+            midPausesExecuted = 2,
+            lastSessionStartMs = baseMs - 2 * 60_000L,
+        )
+
+        assertEquals(2, summary.microPauseCount)
+        val rate = summary.observedTasksPerHour
+        assertNotNull(rate)
+        // (272 - 107) = 165 tasks over 191 min (~3.183 h) => ~51.8 tasks/h
+        assertTrue("Expected ~51.8 t./h but got $rate", rate!! in 51.0..52.6)
+        assertTrue(
+            "Diagnostic should recognize rolling 50/60 min window",
+            summary.diagnosticLine().contains("Limite glissante 50/60 min confirmée"),
+        )
+        val report = summary.buildReportText()
+        assertTrue(report.contains("micro-pauses ≤ 2 min"))
+        assertTrue(report.contains("Débit réel observé"))
+    }
+
+    @Test
+    fun autoSelectSecondaryPrPauseReturnIncludesDurationMetadata() {
+        val scriptFile = java.io.File("src/main/assets/scripts/auto_select.js")
+        val resolved = if (scriptFile.exists()) scriptFile else java.io.File("app/src/main/assets/scripts/auto_select.js")
+        assertTrue("auto_select.js must exist", resolved.exists())
+        val src = resolved.readText()
+        val matches = Regex("""if \(prPause\) \{[\s\S]*?return JSON\.stringify\(\{[\s\S]*?\}\);""").findAll(src).toList()
+        assertTrue("Expected at least 2 prPause return blocks, found ${matches.size}", matches.size >= 2)
+        matches.forEachIndexed { idx, match ->
+            val block = match.value
+            assertTrue("prPause block #$idx must include durationSource", block.contains("durationSource: prPause.durationSource"))
+            assertTrue("prPause block #$idx must include durationText", block.contains("durationText: prPause.durationText"))
+            assertTrue("prPause block #$idx must include platform", block.contains("platform: prPause.platform"))
+        }
+        assertTrue(src.contains("function isOtherPlatformText("))
+        assertTrue(src.contains("function isInstagramText("))
+    }
+
+    @Test
+    fun filtersOutNonInstagramPauseBannersButKeepsInstagramAndGeneric() {
+        // Non-Instagram platforms MUST be ignored
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · X · Limite journalière atteinte · 12 h"))
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes Abonnements · X Limite horaire atteinte: 12 h"))
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes sur X · 2 h 8 min"))
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · Twitter · 12 h"))
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · TikTok · 1 h 36 min"))
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · YouTube · 45 min"))
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · Snapchat · 30 min"))
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Pause 𝕏 · 12 h"))
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Pause", platform = "other"))
+
+        // Instagram & neutral banners MUST be kept
+        assertFalse(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes Abonnements · Instagram Limite horaire atteinte: 50. 6 min"))
+        assertFalse(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · Instagram · 15 min", platform = "instagram"))
+        assertFalse(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · Limite horaire atteinte: 50. 5 min"))
+        assertFalse(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · 10x plus vite"))
+    }
+
+    @Test
+    fun autoSelectHandlesEnglishTopRewardSortWithoutLooping() {
+        val scriptFile = java.io.File("src/main/assets/scripts/auto_select.js")
+        val resolved = if (scriptFile.exists()) scriptFile else java.io.File("app/src/main/assets/scripts/auto_select.js")
+        assertTrue("auto_select.js must exist", resolved.exists())
+        val src = resolved.readText()
+        assertTrue("Must recognize English 'Top reward' sort option", src.contains("Top reward") && src.contains("top reward"))
+        assertTrue("Must guard against re-clicking open 'Sort by' sheet", src.contains("openSortSheet"))
+        assertTrue("Must cap sort attempts per load", src.contains("__pbSortAttempts <= 2"))
+    }
+
+    @Test
+    fun allPrSocialScriptsSupportBothFrenchAndEnglish() {
+        fun readScript(name: String): String {
+            val f = java.io.File("src/main/assets/scripts/$name")
+            val resolved = if (f.exists()) f else java.io.File("app/src/main/assets/scripts/$name")
+            assertTrue("$name must exist", resolved.exists())
+            return resolved.readText()
+        }
+
+        val select = readScript("auto_select.js")
+        assertTrue(select.contains("Continuer|Continue"))
+        assertTrue(select.contains("V[ée]rifier|Verify"))
+        assertTrue(select.contains("Keep task"))
+        assertTrue(select.contains("Top reward"))
+
+        val panel = readScript("auto_panel.js")
+        assertTrue(panel.contains("Continuer|Continue"))
+        assertTrue(panel.contains("V[ée]rifier|Verify"))
+        assertTrue(panel.contains("Start task"))
+
+        val verify = readScript("auto_verify.js")
+        assertTrue(verify.contains("Continuer|Continue"))
+        assertTrue(verify.contains("Verify\\s+in"))
+        assertTrue(verify.contains("Got it"))
+
+        val stats = readScript("auto_stats.js")
+        assertTrue(stats.contains("On review"))
+        assertTrue(stats.contains("In review"))
+        assertTrue(stats.contains("En v[ée]rification"))
+    }
+}

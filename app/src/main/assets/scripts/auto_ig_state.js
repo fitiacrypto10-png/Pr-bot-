@@ -15,7 +15,7 @@
     }
 
     var body = document.body ? document.body.innerText : '';
-    var rate = /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity/i.test(body);
+    var rate = /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Please wait a few minutes/i.test(body);
 
     var vh = window.innerHeight || document.documentElement.clientHeight || 800;
     var els = document.querySelectorAll('button, div[role="button"], a[role="button"]');

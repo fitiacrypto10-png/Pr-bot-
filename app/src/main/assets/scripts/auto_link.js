@@ -180,7 +180,7 @@
     var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !allowLike;
     var isFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram/i.test(modal);
     var isLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram/i.test(modal) && !isFollow;
-    var isComment = /(?:Commenter|Comment)\s+(?:sur|on)\s+Instagram/i.test(modal);
+    var isComment = /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(modal);
     if (isComment || (isLike && !allowLike) || (isFollow && !allowFollow)) {
       return JSON.stringify({ r: 'skipped' });
     }
@@ -189,7 +189,7 @@
     for (var k = 0; k < buttons.length; k++) {
       var t = ((buttons[k].innerText || buttons[k].textContent || '') + ' ' + (buttons[k].getAttribute('aria-label') || ''))
         .replace(/\s+/g, ' ').trim();
-      if (vis(buttons[k]) && /(?:^|\s)(?:Commencer|D[ée]marrer|Start task)\b/i.test(t)) {
+      if (vis(buttons[k]) && /(?:^|\s)(?:Commencer|D[ée]marrer|Start task|Begin task)\b|^Start$/i.test(t)) {
         safeClick(buttons[k]);
         return JSON.stringify({ r: 'waiting' });
       }
