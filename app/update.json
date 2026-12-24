@@ -1,17 +1,17 @@
 {
-  "versionCode": 1,
-  "versionName": "1.0",
-  "title": "PR SRY V1 — Corrections & Anti-ban",
-  "message": "Téléchargez cette mise à jour depuis MediaFire pour profiter des corrections de pauses, du meilleur comptage des tâches et du suivi en temps réel.",
+  "versionCode": 2,
+  "versionName": "2.0",
+  "title": "PR SRY V2 — Correctifs & Bilingue FR/EN",
+  "message": "Téléchargez PR SRY V2 depuis MediaFire pour profiter des correctifs de pauses, du support complet français/anglais, du cycle 45 tâches et d'une meilleure stabilité écran éteint.",
   "changelog": [
-    "Correction des fausses pauses (lecture stricte du minuteur PR.SOCIAL sans confondre avec les limites 50/200)",
-    "Nouveau rythme anti-ban : 25 tâches puis pause de 8 min (3 min défilement Instagram + 5 min repos)",
-    "Suppression des mini-cycles au démarrage (repart toujours proprement à 0/25 sans double pause)",
-    "Explication exacte affichée pendant chaque pause (fin de cycle, message PR.SOCIAL ou limite Instagram)",
-    "Vrai comptage des tâches : lecture de Aujourd'hui (/dashboard), scan jusqu'à 5 pages sur Mes tâches et séparation Payées / En vérification",
-    "Mode Éco Data amélioré et système de mise à jour obligatoire basé sur le numéro de version"
+    "Correction des fausses pauses de 128 min / 12 h (ignore désormais les pauses X/Twitter, TikTok, YouTube, Snapchat, etc. pour ne respecter que Instagram)",
+    "Support complet bilingue Français + Anglais sur PR.SOCIAL et Instagram (correction du blocage sur Sort by / Top reward, Verify, Continue, Keep task, On review)",
+    "Nouveau cycle simple : 45 tâches puis pause de 25 min (5 min scroll Instagram anti-ban + 20 min de repos calme)",
+    "Correction de la source [fallback] et du compteur horaire bloqué à 10/h dans le rapport d'analyse des pauses",
+    "Stabilité améliorée écran éteint : renouvellement continu du verrou CPU et gestion propre de la limite Android 15+",
+    "Nouveau bouton Pause / Reprendre dans la bulle flottante et nouvelle carte « PR SRY Soutenir le créateur »"
   ],
-  "downloadUrl": "https://www.mediafire.com/file/uf5xs9hgv86w37d/PR-SRY-BOT+V1.apk/file",
-  "mandatory": true,
-  "publishedAt": "2026-12-23"
+  "downloadUrl": "https://www.mediafire.com/file/cna2clk39g4u1lc/PR-SRY+(3).apk/file",
+  "mandatory": false,
+  "publishedAt": "2026-12-24"
 }
