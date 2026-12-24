@@ -67,6 +67,10 @@ class SessionPreferences(context: Context) {
         get() = prefs.getString(KEY_LAST_SEEN_UPDATE_URL, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_LAST_SEEN_UPDATE_URL, value).apply()
 
+    var pauseAnalysisJson: String
+        get() = prefs.getString(KEY_PAUSE_ANALYSIS_JSON, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_PAUSE_ANALYSIS_JSON, value).apply()
+
     fun clearAll() {
         val keepBubble = bubbleEnabled
         val keepClassic = bubbleForceClassic
@@ -76,6 +80,7 @@ class SessionPreferences(context: Context) {
         val keepUpdateFeed = updateFeedUrl
         val keepDismissedUpdate = dismissedUpdateKey
         val keepLastSeenUpdate = lastSeenUpdateUrl
+        val keepPauseAnalysis = pauseAnalysisJson
         prefs.edit().clear().apply()
         bubbleEnabled = keepBubble
         bubbleForceClassic = keepClassic
@@ -85,6 +90,7 @@ class SessionPreferences(context: Context) {
         updateFeedUrl = keepUpdateFeed
         dismissedUpdateKey = keepDismissedUpdate
         lastSeenUpdateUrl = keepLastSeenUpdate
+        pauseAnalysisJson = keepPauseAnalysis
     }
 
     companion object {
@@ -99,5 +105,6 @@ class SessionPreferences(context: Context) {
         private const val KEY_UPDATE_FEED_URL = "update_feed_url"
         private const val KEY_DISMISSED_UPDATE_KEY = "dismissed_update_key"
         private const val KEY_LAST_SEEN_UPDATE_URL = "last_seen_update_url"
+        private const val KEY_PAUSE_ANALYSIS_JSON = "pr_pause_analysis_json"
     }
 }

@@ -144,6 +144,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onBlockedExternal = { site, host, reason -> onBlockedNavigation(site, host, reason) },
             onToast = { message -> showToast(message) },
         )
+        autoTaskEngine.setPauseAnalysis(
+            com.example.browser.PrPauseAnalysisSummary.fromJsonString(sessionPrefs.pauseAnalysisJson)
+        )
+        autoTaskEngine.onPauseAnalysisChanged = { summary ->
+            sessionPrefs.pauseAnalysisJson = summary.toJsonString()
+        }
         autoRunnerState = autoTaskEngine.state
 
         scripts = repository.scripts.stateIn(
@@ -189,13 +195,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         lastPhase = runner.phase
                         lastCompleted = runner.completedInSession
                         lastShowOverlay = state.bubbleEnabled
+                        val badge = AutoTaskEngine.formatCycleBadge(runner)
                         val title = when {
-                            runner.isPaused ->
-                                "PR SRY · En pause (${runner.completedInSession}/${runner.maxTasksPerSession})"
-                            runner.batchRestRemainingSeconds > 0 ->
-                                "PR SRY · Pause ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
-                            else ->
-                                "PR SRY · Cycle #${runner.cycleNumber} (${runner.completedInSession}/${runner.maxTasksPerSession})"
+                            runner.isPaused -> "PR SRY · En pause ($badge)"
+                            runner.batchRestRemainingSeconds > 0 -> "PR SRY · Pause $badge"
+                            !runner.cycleArmed -> "PR SRY · $badge"
+                            else -> "PR SRY · Cycle #${runner.cycleNumber} ($badge)"
                         }
                         AutoRunnerForegroundService.startOrUpdate(
                             context = application,
@@ -335,6 +340,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleRunnerPanel() {
         _uiState.update { it.copy(runnerPanelExpanded = !it.runnerPanelExpanded) }
+    }
+
+    fun clearPauseAnalysis() {
+        autoTaskEngine.clearPauseAnalysis()
     }
 
     fun refreshLiveData() {

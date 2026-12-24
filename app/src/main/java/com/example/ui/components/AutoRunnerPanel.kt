@@ -138,8 +138,7 @@ fun AutoRunnerBar(
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = when {
-                                isBatchRest -> AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)
-                                runner.isRunning -> "${runner.completedInSession}/${runner.maxTasksPerSession}"
+                                runner.isRunning -> AutoTaskEngine.formatCycleBadge(runner)
                                 else -> "PR SRY"
                             },
                             fontFamily = JetBrainsMonoFontFamily,

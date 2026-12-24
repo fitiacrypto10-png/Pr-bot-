@@ -723,7 +723,12 @@ fun FloatingAssistantBubbleOverlay(
                             maxLines = 1,
                         )
                         Text(
-                            text = "/${runner.maxTasksPerSession}",
+                            text = when {
+                                !runner.cycleArmed -> "libre"
+                                runner.waitingForPrPauseAfter50 || runner.completedInSession > AutoTaskEngine.CYCLE_TOTAL_TASKS ->
+                                    "/${AutoTaskEngine.CYCLE_TOTAL_TASKS}+"
+                                else -> "/${AutoTaskEngine.CYCLE_TOTAL_TASKS}"
+                            },
                             style = TextStyle(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 8.sp,
@@ -1090,11 +1095,7 @@ private fun BubbleQuickControlPanel(
                             shape = CircleShape,
                             border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
                         ) {
-                            val badgeCounter = if (runner.phase == RunnerPhase.BATCH_COOLDOWN && runner.batchRestRemainingSeconds > 0) {
-                                AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)
-                            } else {
-                                "${runner.completedInSession}/${runner.maxTasksPerSession}"
-                            }
+                            val badgeCounter = AutoTaskEngine.formatCycleBadge(runner)
                             Text(
                                 text = badgeCounter,
                                 fontFamily = JetBrainsMonoFontFamily,

@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Home
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.filled.DataSaverOn
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
+import com.example.ui.components.PauseAnalysisDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -177,6 +179,7 @@ fun BrowserWorkspace(
     onCooldownChange: (Int) -> Unit,
     onToggleRunnerPanel: () -> Unit,
     onRefreshLiveData: () -> Unit,
+    onClearPauseAnalysis: () -> Unit,
     onSelectSite: (SiteTarget) -> Unit,
     onUrlChanged: (SiteTarget, String) -> Unit,
     onProgressChanged: (SiteTarget, Int) -> Unit,
@@ -203,6 +206,7 @@ fun BrowserWorkspace(
     var prGeneration by remember { mutableIntStateOf(0) }
     var igGeneration by remember { mutableIntStateOf(0) }
     var showMenuSheet by remember { mutableStateOf(false) }
+    var showPauseAnalysisDialog by remember { mutableStateOf(false) }
 
     var prErrorMessage by remember { mutableStateOf<String?>(null) }
     var igErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -565,13 +569,7 @@ fun BrowserWorkspace(
                         )
                         if (autoRunnerState.isRunning) {
                             Spacer(Modifier.width(8.dp))
-                            val badge = if (autoRunnerState.phase == RunnerPhase.BATCH_COOLDOWN &&
-                                autoRunnerState.batchRestRemainingSeconds > 0
-                            ) {
-                                AutoTaskEngine.formatCountdownMmSs(autoRunnerState.batchRestRemainingSeconds)
-                            } else {
-                                "${autoRunnerState.completedInSession}/${autoRunnerState.maxTasksPerSession}"
-                            }
+                            val badge = AutoTaskEngine.formatCycleBadge(autoRunnerState)
                             Surface(
                                 color = if (autoRunnerState.phase == RunnerPhase.BATCH_COOLDOWN) {
                                     Color(0x33F59E0B)
@@ -1105,17 +1103,23 @@ fun BrowserWorkspace(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "PR SRY · Cycle #${autoRunnerState.cycleNumber}",
+                                    text = when {
+                                        !autoRunnerState.cycleArmed && autoRunnerState.isRunning -> "PR SRY · Mode libre"
+                                        autoRunnerState.cycleArmed -> "PR SRY · Cycle #${autoRunnerState.cycleNumber}"
+                                        else -> "PR SRY · Test libre → Cycle 50"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary,
                                 )
                                 Text(
-                                    text = if (autoRunnerState.phase == RunnerPhase.BATCH_COOLDOWN &&
-                                        autoRunnerState.batchRestRemainingSeconds > 0
-                                    ) {
-                                        "Pause 8 min · ${AutoTaskEngine.formatCountdownMmSs(autoRunnerState.batchRestRemainingSeconds)}"
-                                    } else {
-                                        "${autoRunnerState.phase.label} · ${autoRunnerState.completedInSession}/${autoRunnerState.maxTasksPerSession} tâches"
+                                    text = when {
+                                        autoRunnerState.phase == RunnerPhase.BATCH_COOLDOWN &&
+                                            autoRunnerState.batchRestRemainingSeconds > 0 ->
+                                            "Pause 5 min (scroll IG) · ${AutoTaskEngine.formatCountdownMmSs(autoRunnerState.batchRestRemainingSeconds)}"
+                                        autoRunnerState.isRunning ->
+                                            "${autoRunnerState.phase.label} · ${AutoTaskEngine.formatCycleBadge(autoRunnerState)}"
+                                        else ->
+                                            "Libre jusqu'à pause PR.SOCIAL · puis 50 (pause 5 min à 25)"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
@@ -1195,6 +1199,34 @@ fun BrowserWorkspace(
                                     checkedTrackColor = EmeraldContainer,
                                 ),
                                 modifier = Modifier.testTag("menu_vibration_switch"),
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                showMenuSheet = false
+                                showPauseAnalysisDialog = true
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("menu_pause_analysis_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Analytics,
+                                contentDescription = null,
+                                tint = EmeraldText,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Rapport d'analyse PR.SOCIAL (${autoRunnerState.pauseAnalysis.totalPauses})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = EmeraldText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -1519,6 +1551,14 @@ fun BrowserWorkspace(
                 }
             }
         }
+    }
+
+    if (showPauseAnalysisDialog) {
+        PauseAnalysisDialog(
+            runner = autoRunnerState,
+            onClearAnalysis = onClearPauseAnalysis,
+            onDismiss = { showPauseAnalysisDialog = false },
+        )
     }
 }
 

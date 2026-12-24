@@ -592,7 +592,7 @@ class SystemOverlayBubbleController(
         }
 
         val cyclePill = TextView(context).apply {
-            text = "0/25"
+            text = "Libre"
             setTextColor(Color.parseColor("#A7F3D0"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             typeface = Typeface.MONOSPACE
@@ -920,10 +920,14 @@ class SystemOverlayBubbleController(
                 AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds) to "figé"
             runner.isPaused -> "⏸" to "pause"
             isResting -> AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds) to "pause"
+            runner.isRunning && !runner.cycleArmed ->
+                "${runner.completedInSession}" to "libre"
+            runner.isRunning && (runner.waitingForPrPauseAfter50 || runner.completedInSession > AutoTaskEngine.CYCLE_TOTAL_TASKS) ->
+                "${runner.completedInSession}" to "/${AutoTaskEngine.CYCLE_TOTAL_TASKS}+"
             runner.isRunning || runner.completedInSession > 0 ->
-                "${runner.completedInSession}" to "/${runner.maxTasksPerSession}"
+                "${runner.completedInSession}" to "/${AutoTaskEngine.CYCLE_TOTAL_TASKS}"
             runner.stats.todayCount != null -> "${runner.stats.todayCount}" to "auj."
-            else -> "${runner.completedTotal}" to "/${runner.maxTasksPerSession}"
+            else -> "${runner.completedTotal}" to "/${AutoTaskEngine.CYCLE_TOTAL_TASKS}"
         }
 
         bubbleView?.let { bv ->
@@ -937,11 +941,7 @@ class SystemOverlayBubbleController(
 
         if (isExpanded) {
             (cardDot?.background as? GradientDrawable)?.setColor(accentColor)
-            cardTitleCycle?.text = if (isResting) {
-                AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)
-            } else {
-                "${runner.completedInSession}/${runner.maxTasksPerSession}"
-            }
+            cardTitleCycle?.text = AutoTaskEngine.formatCycleBadge(runner)
 
             val paid = runner.stats.balance ?: runner.stats.paidTotal ?: runner.stats.todayGain
             kpiPaidValue?.text = when {
@@ -977,12 +977,19 @@ class SystemOverlayBubbleController(
                 isResting && runner.pauseReason.isNotBlank() ->
                     "${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)} · ${runner.pauseReason}"
                 isResting && runner.phase == RunnerPhase.BATCH_COOLDOWN ->
-                    "Pause 8 min · reprise dans ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
+                    "Pause 5 min (scroll IG) · reprise dans ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
                 else -> "${runner.phase.label} · ${runner.lastDetail}"
             }
             val userLabel = runner.igUsername?.let { "@$it" } ?: "Instagram"
+            val cycleLabel = if (!runner.cycleArmed && runner.isRunning) {
+                "Mode libre"
+            } else if (runner.cycleArmed) {
+                "Cycle #${runner.cycleNumber}"
+            } else {
+                "Test libre"
+            }
             val balSuffix = paid?.let { String.format(Locale.US, " · $%.2f", it) } ?: ""
-            cardAccountText?.text = "$userLabel · Cycle #${runner.cycleNumber}$balSuffix"
+            cardAccountText?.text = "$userLabel · $cycleLabel$balSuffix"
 
             cardPauseButton?.apply {
                 visibility = if (runner.isRunning) View.VISIBLE else View.GONE

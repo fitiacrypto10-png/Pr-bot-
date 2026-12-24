@@ -414,6 +414,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                             onCooldownChange = viewModel::setCooldownSeconds,
                             onToggleRunnerPanel = viewModel::toggleRunnerPanel,
                             onRefreshLiveData = viewModel::refreshLiveData,
+                            onClearPauseAnalysis = viewModel::clearPauseAnalysis,
                             onSelectSite = viewModel::selectBrowserSite,
                             onUrlChanged = viewModel::updateUrl,
                             onProgressChanged = viewModel::updateProgress,

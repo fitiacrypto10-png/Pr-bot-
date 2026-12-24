@@ -1,8 +1,11 @@
 package com.example
 
 import android.webkit.WebView
+import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
 import com.example.browser.BundledScripts
+import com.example.browser.PrPauseAnalysisSummary
+import com.example.browser.PrPauseEvent
 import com.example.browser.RunnerPhase
 import com.example.browser.WebViewAccessor
 import com.example.domain.SiteTarget
@@ -96,11 +99,83 @@ class AutoTaskEngineJsonTest {
 
     @Test
     fun batchLimitAndCooldownConstantsMatchSpecification() {
+        assertEquals(50, AutoTaskEngine.CYCLE_TOTAL_TASKS)
+        assertEquals(25, AutoTaskEngine.CYCLE_MID_PAUSE_AT)
+        assertEquals(300, AutoTaskEngine.MID_PAUSE_DURATION_SECONDS)
         assertEquals(25, AutoTaskEngine.BATCH_TASK_LIMIT)
-        assertEquals(480, AutoTaskEngine.BATCH_COOLDOWN_SECONDS)
-        assertEquals(180, AutoTaskEngine.WARMUP_DURATION_SECONDS)
-        assertEquals(300, AutoTaskEngine.IDLE_REST_DURATION_SECONDS)
-        assertEquals(480, AutoTaskEngine.WARMUP_DURATION_SECONDS + AutoTaskEngine.IDLE_REST_DURATION_SECONDS)
+        assertEquals(300, AutoTaskEngine.BATCH_COOLDOWN_SECONDS)
+        assertEquals(300, AutoTaskEngine.WARMUP_DURATION_SECONDS)
+        assertEquals(0, AutoTaskEngine.IDLE_REST_DURATION_SECONDS)
+    }
+
+    @Test
+    fun formatCycleBadgeAndPauseAnalysisRoundTrip() {
+        val freeState = AutoRunnerState(isRunning = true, cycleArmed = false, completedInSession = 14)
+        assertEquals("Libre · 14", AutoTaskEngine.formatCycleBadge(freeState))
+
+        val armedState = AutoRunnerState(isRunning = true, cycleArmed = true, cycleNumber = 1, completedInSession = 22)
+        assertEquals("22/50", AutoTaskEngine.formatCycleBadge(armedState))
+
+        val extendedState = AutoRunnerState(
+            isRunning = true,
+            cycleArmed = true,
+            cycleNumber = 1,
+            completedInSession = 54,
+            waitingForPrPauseAfter50 = true,
+        )
+        assertEquals("54/50+", AutoTaskEngine.formatCycleBadge(extendedState))
+
+        val restingState = AutoRunnerState(
+            isRunning = true,
+            phase = RunnerPhase.BATCH_COOLDOWN,
+            batchRestRemainingSeconds = 299,
+        )
+        assertEquals("04:59", AutoTaskEngine.formatCycleBadge(restingState))
+
+        val ev1 = PrPauseEvent(
+            index = 1,
+            timestampMs = 1_700_000_000_000L,
+            tasksSinceLastPause = 42,
+            totalSessionTasks = 42,
+            todayCountAtPause = 42,
+            lastHourCountAtPause = 38,
+            elapsedSinceLastEventMinutes = 35,
+            reportedDurationSeconds = 900,
+            durationText = "15 min",
+            durationSource = "badge",
+            bufferedWaitSeconds = 1200,
+            scope = "all",
+            rawHint = "Une pause pour protéger vos comptes · 15 min",
+            wasCycleArmed = false,
+            cycleNumber = 0,
+        )
+        val ev2 = ev1.copy(
+            index = 2,
+            timestampMs = 1_700_003_600_000L,
+            tasksSinceLastPause = 54,
+            totalSessionTasks = 96,
+            elapsedSinceLastEventMinutes = 60,
+            wasCycleArmed = true,
+            cycleNumber = 1,
+        )
+        val summary = PrPauseAnalysisSummary(
+            events = listOf(ev1, ev2),
+            maxTasksWithoutPause = 54,
+            cyclesExtendedBeyond50 = 1,
+            midPausesExecuted = 1,
+            lastSessionStartMs = 1_699_998_000_000L,
+        )
+        val restored = PrPauseAnalysisSummary.fromJsonString(summary.toJsonString())
+        assertEquals(2, restored.totalPauses)
+        assertEquals(54, restored.maxTasksWithoutPause)
+        assertEquals(1, restored.cyclesExtendedBeyond50)
+        assertEquals(1, restored.midPausesExecuted)
+        assertEquals(48.0, restored.averageTasksBeforePause!!, 0.01)
+        assertEquals(15.0, restored.averageReportedPauseMinutes!!, 0.01)
+        val report = restored.buildReportText()
+        assertTrue(report.contains("RAPPORT D'ANALYSE PAUSE PR.SOCIAL"))
+        assertTrue(report.contains("48.0"))
+        assertTrue(report.contains("Une pause pour protéger vos comptes"))
     }
 
     @Test
@@ -275,11 +350,11 @@ class AutoTaskEngineJsonTest {
 
         // 33 tasks done in the last hour -> 17 remaining before PR.SOCIAL 50/h limit
         assertEquals(17, AutoTaskEngine.calculateFirstCycleTargetFromHour(33, 50))
-        // 0 tasks in last hour (default 25-task cycle) -> full 25-task cycle
-        assertEquals(25, AutoTaskEngine.calculateFirstCycleTargetFromHour(0))
+        // 0 tasks in last hour (default 50-task cycle) -> full 50-task cycle
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTargetFromHour(0))
         // 50+ tasks saturated at 5-page cap -> full cycle (PR.SOCIAL handles pause banner if active)
         assertEquals(50, AutoTaskEngine.calculateFirstCycleTargetFromHour(50, 50))
-        assertEquals(25, AutoTaskEngine.calculateFirstCycleTargetFromHour(55))
+        assertEquals(50, AutoTaskEngine.calculateFirstCycleTargetFromHour(55))
     }
 
     @Test
