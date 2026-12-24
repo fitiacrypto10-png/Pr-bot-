@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
@@ -285,6 +286,7 @@ fun FloatingAssistantBubbleOverlay(
     hasBlockedAlert: Boolean,
     backdrop: Backdrop? = null,
     onStartRunner: () -> Unit,
+    onTogglePauseRunner: () -> Unit,
     onStopRunner: () -> Unit,
     onSwitchSite: (SiteTarget) -> Unit,
     onRunScript: (ScriptEntity) -> Unit,
@@ -349,6 +351,7 @@ fun FloatingAssistantBubbleOverlay(
         (runner.phase == RunnerPhase.RATE_LIMITED && runner.batchRestRemainingSeconds <= 0)
     val accentColor = when {
         isAlert -> BlockedRose
+        runner.isPaused -> WarnAmber
         isBatchRest -> WarnAmber
         runner.isRunning -> EmeraldPrimary
         runner.phase == RunnerPhase.NO_TASKS || runner.phase == RunnerPhase.COMPLETED -> WarnAmber
@@ -446,6 +449,7 @@ fun FloatingAssistantBubbleOverlay(
                     onStartRunner()
                     isExpanded = false
                 },
+                onTogglePauseRunner = onTogglePauseRunner,
                 onStopRunner = onStopRunner,
                 onSwitchSite = { site ->
                     onSwitchSite(site)
@@ -654,6 +658,30 @@ fun FloatingAssistantBubbleOverlay(
                             contentDescription = "Alerte active",
                             tint = BlockedRose,
                             modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    runner.isPaused -> {
+                        Icon(
+                            imageVector = Icons.Filled.Pause,
+                            contentDescription = "En pause",
+                            tint = WarnAmber,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = if (runner.batchRestRemainingSeconds > 0) {
+                                AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)
+                            } else {
+                                "pause"
+                            },
+                            style = TextStyle(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 7.5.sp,
+                                lineHeight = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = WarnAmber,
+                                shadow = subTextShadow,
+                            ),
+                            maxLines = 1,
                         )
                     }
                     isBatchRest -> {
@@ -889,6 +917,7 @@ private fun BubbleQuickControlPanel(
     modeBadge: String,
     onDragPanel: (Float, Float) -> Unit,
     onStartRunner: () -> Unit,
+    onTogglePauseRunner: () -> Unit,
     onStopRunner: () -> Unit,
     onSwitchSite: (SiteTarget) -> Unit,
     onRunScript: (ScriptEntity) -> Unit,
@@ -1177,29 +1206,91 @@ private fun BubbleQuickControlPanel(
                 }
             }
 
-            Button(
-                onClick = if (runner.isRunning) onStopRunner else onStartRunner,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (runner.isRunning) BlockedRose else EmeraldPrimary,
-                    contentColor = if (runner.isRunning) TextPrimary else EmeraldOnPrimary,
-                ),
-                contentPadding = PaddingValues(vertical = 10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("bubble_toggle_runner"),
-            ) {
-                Icon(
-                    imageVector = if (runner.isRunning) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (runner.isRunning) "Arrêter PR SRY" else "Lancer PR SRY",
-                    style = MaterialTheme.typography.labelLarge,
-                )
+            if (runner.isRunning) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = onTogglePauseRunner,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (runner.isPaused) EmeraldPrimary else WarnAmber,
+                            contentColor = ObsidianBg,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("bubble_pause_runner"),
+                    ) {
+                        Icon(
+                            imageVector = if (runner.isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                            contentDescription = if (runner.isPaused) "Reprendre les tâches" else "Mettre en pause",
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (runner.isPaused) "Reprendre" else "Pause",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Button(
+                        onClick = onStopRunner,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BlockedRose,
+                            contentColor = TextPrimary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("bubble_toggle_runner"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Stop,
+                            contentDescription = "Arrêter les tâches",
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Arrêter",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            } else {
+                Button(
+                    onClick = onStartRunner,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EmeraldPrimary,
+                        contentColor = EmeraldOnPrimary,
+                    ),
+                    contentPadding = PaddingValues(vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("bubble_toggle_runner"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Lancer PR SRY",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
 
             Row(

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.BuildConfig
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
@@ -422,6 +423,11 @@ fun ScriptsScreen(
             title = { Text("Source GitHub (Mises à jour)") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Version installée : v${BuildConfig.VERSION_NAME} (versionCode ${BuildConfig.VERSION_CODE}). Pour éviter que le lien ne se réaffiche après installation, augmentez versionCode dans la nouvelle APK et dans update.json.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = EmeraldText,
+                    )
                     Text(
                         text = "Collez le lien GitHub de votre fichier update.json (lien blob ou raw.githubusercontent.com). Il doit contenir votre lien MediaFire.",
                         style = MaterialTheme.typography.bodySmall,

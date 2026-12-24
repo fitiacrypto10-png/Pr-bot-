@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -32,6 +33,7 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.dynamicanimation.animation.DynamicAnimation
@@ -131,6 +133,7 @@ class SystemOverlayBubbleController(
     private var kpiRejValue: TextView? = null
     private var cardStatusText: TextView? = null
     private var cardAccountText: TextView? = null
+    private var cardPauseButton: TextView? = null
     private var cardActionButton: TextView? = null
     private var creatorSupportRow: LinearLayout? = null
 
@@ -589,7 +592,7 @@ class SystemOverlayBubbleController(
         }
 
         val cyclePill = TextView(context).apply {
-            text = "0/50"
+            text = "0/25"
             setTextColor(Color.parseColor("#A7F3D0"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             typeface = Typeface.MONOSPACE
@@ -679,16 +682,48 @@ class SystemOverlayBubbleController(
         cardAccountText = accountTv
         root.addView(accountTv)
 
+        val buttonsRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        val pauseBtn = TextView(context).apply {
+            text = "⏸ Pause"
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(dp(6f), dp(9f), dp(6f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(0, dp(42f), 1f).apply {
+                marginEnd = dp(6f)
+            }
+            setOnClickListener { btn ->
+                if (useLiquidGlass) {
+                    btn.animate().scaleX(0.95f).scaleY(0.95f).setDuration(75L).withEndAction {
+                        btn.animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
+                    }.start()
+                }
+                BubbleOverlayStateHub.send(BubbleOverlayCommand.TogglePauseRunner)
+            }
+        }
+        cardPauseButton = pauseBtn
+        buttonsRow.addView(pauseBtn)
+
         val actionBtn = TextView(context).apply {
             text = "Lancer PR SRY"
             gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(40f),
-            )
+            setPadding(dp(6f), dp(9f), dp(6f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(0, dp(42f), 1f)
             setOnClickListener { btn ->
                 if (useLiquidGlass) {
                     btn.animate().scaleX(0.95f).scaleY(0.95f).setDuration(75L).withEndAction {
@@ -707,31 +742,68 @@ class SystemOverlayBubbleController(
             }
         }
         cardActionButton = actionBtn
-        root.addView(actionBtn)
+        buttonsRow.addView(actionBtn)
+        root.addView(buttonsRow)
 
         val supportRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = if (showCreatorSupportInCard && !lastSnapshot.runner.isRunning) View.VISIBLE else View.GONE
-            setPadding(dp(8f), dp(6f), dp(6f), dp(6f))
+            setPadding(dp(8f), dp(7f), dp(6f), dp(7f))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(8f) }
             background = GradientDrawable().apply {
-                cornerRadius = dpF(10f)
-                setColor(Color.parseColor("#CC16243B"))
-                setStroke(dp(1f), Color.parseColor("#881877F2"))
+                cornerRadius = dpF(12f)
+                setColor(Color.parseColor("#DC13233C"))
+                setStroke(dp(1f), Color.parseColor("#991877F2"))
             }
 
-            val supportLabel = TextView(context).apply {
-                text = "Soutenez Hikary FPS"
-                setTextColor(Color.parseColor("#E2E8F0"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
+            val avatarView = ImageView(context).apply {
+                val bmp = try {
+                    BitmapFactory.decodeResource(context.resources, com.example.R.drawable.creator_profile_avatar)
+                } catch (_: Exception) {
+                    null
+                }
+                if (bmp != null) setImageBitmap(bmp)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply {
+                    marginEnd = dp(8f)
+                }
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) {
+                        outline.setOval(0, 0, view.width, view.height)
+                    }
+                }
+                clipToOutline = true
+                foreground = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setStroke(dp(1.5f), Color.parseColor("#FF1877F2"))
+                }
+            }
+
+            val textCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
+            val supportLabel = TextView(context).apply {
+                text = CreatorLinks.CREATOR_PAGE_NAME
+                setTextColor(Color.parseColor("#F8FAFC"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val supportSub = TextView(context).apply {
+                text = "Suivre sur Facebook"
+                setTextColor(Color.parseColor("#93C5FD"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            textCol.addView(supportLabel)
+            textCol.addView(supportSub)
 
             val followBtn = TextView(context).apply {
                 text = "Suivre"
@@ -739,15 +811,15 @@ class SystemOverlayBubbleController(
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+                setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
                 background = GradientDrawable().apply {
-                    cornerRadius = dpF(8f)
+                    cornerRadius = dpF(9f)
                     setColor(Color.parseColor("#1877F2"))
                 }
                 setOnClickListener {
                     openCreatorFacebook()
                     showCreatorSupportInCard = false
-                    this@apply.visibility = View.GONE
+                    creatorSupportRow?.visibility = View.GONE
                 }
             }
 
@@ -756,14 +828,15 @@ class SystemOverlayBubbleController(
                 gravity = Gravity.CENTER
                 setTextColor(Color.parseColor("#94A3B8"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                layoutParams = LinearLayout.LayoutParams(dp(24f), dp(24f)).apply { marginStart = dp(4f) }
+                layoutParams = LinearLayout.LayoutParams(dp(26f), dp(26f)).apply { marginStart = dp(4f) }
                 setOnClickListener {
                     showCreatorSupportInCard = false
-                    this@apply.visibility = View.GONE
+                    creatorSupportRow?.visibility = View.GONE
                 }
             }
 
-            addView(supportLabel)
+            addView(avatarView)
+            addView(textCol)
             addView(followBtn)
             addView(dismissBtn)
         }
@@ -835,6 +908,7 @@ class SystemOverlayBubbleController(
             snapshot.hasBlockedAlert
 
         val accentColor = when {
+            runner.isPaused -> Color.parseColor("#F59E0B")
             isResting -> Color.parseColor("#F59E0B")
             isAlert -> Color.parseColor("#F43F5E")
             runner.isRunning -> Color.parseColor("#10E89F")
@@ -842,6 +916,9 @@ class SystemOverlayBubbleController(
         }
 
         val (badgeText, subBadgeText) = when {
+            runner.isPaused && runner.batchRestRemainingSeconds > 0 ->
+                AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds) to "figé"
+            runner.isPaused -> "⏸" to "pause"
             isResting -> AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds) to "pause"
             runner.isRunning || runner.completedInSession > 0 ->
                 "${runner.completedInSession}" to "/${runner.maxTasksPerSession}"
@@ -893,6 +970,10 @@ class SystemOverlayBubbleController(
             }
 
             cardStatusText?.text = when {
+                runner.isPaused && runner.batchRestRemainingSeconds > 0 ->
+                    "En pause · chrono figé à ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
+                runner.isPaused ->
+                    "En pause · appuyez sur Reprendre"
                 isResting && runner.pauseReason.isNotBlank() ->
                     "${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)} · ${runner.pauseReason}"
                 isResting && runner.phase == RunnerPhase.BATCH_COOLDOWN ->
@@ -903,8 +984,19 @@ class SystemOverlayBubbleController(
             val balSuffix = paid?.let { String.format(Locale.US, " · $%.2f", it) } ?: ""
             cardAccountText?.text = "$userLabel · Cycle #${runner.cycleNumber}$balSuffix"
 
+            cardPauseButton?.apply {
+                visibility = if (runner.isRunning) View.VISIBLE else View.GONE
+                text = if (runner.isPaused) "▶ Reprendre" else "⏸ Pause"
+                setTextColor(if (runner.isPaused) Color.parseColor("#052E20") else Color.parseColor("#1F1300"))
+                background = GradientDrawable().apply {
+                    cornerRadius = dpF(11f)
+                    setColor(if (runner.isPaused) Color.parseColor("#10E89F") else Color.parseColor("#F59E0B"))
+                    setStroke(dp(1f), Color.parseColor("#55FFFFFF"))
+                }
+            }
+
             cardActionButton?.apply {
-                text = if (runner.isRunning) "Arrêter PR SRY" else "Lancer PR SRY"
+                text = if (runner.isRunning) "⏹ Arrêter" else "Lancer PR SRY"
                 setTextColor(if (runner.isRunning) Color.parseColor("#FFF1F2") else Color.parseColor("#052E20"))
                 background = GradientDrawable().apply {
                     cornerRadius = dpF(11f)

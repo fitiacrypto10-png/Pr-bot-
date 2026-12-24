@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -79,6 +80,7 @@ data class PrSocialStats(
 
 data class AutoRunnerState(
     val isRunning: Boolean = false,
+    val isPaused: Boolean = false,
     val phase: RunnerPhase = RunnerPhase.IDLE,
     val mode: TaskMode = TaskMode.FOLLOW_THEN_LIKE,
     val currentTaskKind: String = "follow", // "follow" | "like"
@@ -131,6 +133,9 @@ class AutoTaskEngine(
     private val scriptCache = mutableMapOf<String, String>()
     private val triedTaskKeys = mutableSetOf<String>()
     private var tasksSinceMyTasksSync = 0
+    private val pausedFlow = MutableStateFlow(false)
+    private var phaseBeforePause: RunnerPhase = RunnerPhase.SELECTING_TASK
+    private var detailBeforePause: String = ""
 
     fun attachAccessor(webViewAccessor: WebViewAccessor) {
         accessor = webViewAccessor
@@ -279,14 +284,17 @@ class AutoTaskEngine(
         }
 
         runnerJob?.cancel()
+        pausedFlow.value = false
         runnerJob = scope.launch {
             try {
                 runLoop(acc)
             } catch (_: CancellationException) {
+                pausedFlow.value = false
                 _state.update {
                     if (it.isRunning) {
                         it.copy(
                             isRunning = false,
+                            isPaused = false,
                             phase = RunnerPhase.IDLE,
                             batchRestRemainingSeconds = 0,
                             pauseReason = "",
@@ -295,6 +303,7 @@ class AutoTaskEngine(
                     } else it
                 }
             } finally {
+                pausedFlow.value = false
                 keepWebViewsAwake(
                     acc.getWebView(SiteTarget.PR_SOCIAL),
                     acc.getWebView(SiteTarget.INSTAGRAM),
@@ -304,7 +313,62 @@ class AutoTaskEngine(
         }
     }
 
+    fun pause() {
+        val current = _state.value
+        if (!current.isRunning || current.isPaused) return
+        phaseBeforePause = if (current.phase == RunnerPhase.PAUSED) RunnerPhase.SELECTING_TASK else current.phase
+        detailBeforePause = current.lastDetail
+        pausedFlow.value = true
+        _state.update {
+            it.copy(
+                isPaused = true,
+                phase = RunnerPhase.PAUSED,
+                lastDetail = if (it.batchRestRemainingSeconds > 0) {
+                    "Pause manuelle · chrono figé à ${formatCountdownMmSs(it.batchRestRemainingSeconds)}"
+                } else {
+                    "En pause par l'utilisateur — appuyez sur Reprendre"
+                },
+            )
+        }
+        log("INFO", "PR SRY", "Système", "Tâches mises en pause.")
+    }
+
+    fun resume() {
+        val current = _state.value
+        if (!current.isRunning || !current.isPaused) return
+        val targetPhase = if (current.batchRestRemainingSeconds > 0 &&
+            (phaseBeforePause == RunnerPhase.BATCH_COOLDOWN || phaseBeforePause == RunnerPhase.RATE_LIMITED)
+        ) {
+            phaseBeforePause
+        } else if (phaseBeforePause == RunnerPhase.PAUSED) {
+            RunnerPhase.SELECTING_TASK
+        } else {
+            phaseBeforePause
+        }
+        val targetDetail = detailBeforePause.ifBlank { "Reprise des tâches..." }
+        _state.update {
+            it.copy(
+                isPaused = false,
+                phase = targetPhase,
+                lastDetail = targetDetail,
+            )
+        }
+        pausedFlow.value = false
+        log("INFO", "PR SRY", "Système", "Reprise des tâches.")
+    }
+
+    fun togglePause() {
+        if (_state.value.isPaused) resume() else pause()
+    }
+
+    private suspend fun awaitIfPaused() {
+        while (pausedFlow.value && currentCoroutineContext().isActive && _state.value.isRunning) {
+            pausedFlow.first { !it }
+        }
+    }
+
     fun stop(reason: String = "PR SRY arrêté") {
+        pausedFlow.value = false
         runnerJob?.cancel()
         runnerJob = null
         keepWebViewsAwake(
@@ -315,6 +379,7 @@ class AutoTaskEngine(
         _state.update {
             it.copy(
                 isRunning = false,
+                isPaused = false,
                 phase = RunnerPhase.IDLE,
                 batchRestRemainingSeconds = 0,
                 pauseReason = "",
@@ -356,6 +421,7 @@ class AutoTaskEngine(
         _state.update {
             it.copy(
                 isRunning = true,
+                isPaused = false,
                 phase = RunnerPhase.CHECKING_STATS,
                 batchRestRemainingSeconds = 0,
                 pauseReason = "",
@@ -407,6 +473,8 @@ class AutoTaskEngine(
 
         while (currentCoroutineContext().isActive) {
             try {
+                awaitIfPaused()
+                if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
                 val current = _state.value
                 val activeMode = current.mode
                 val allowFollow = activeMode != TaskMode.LIKE_ONLY
@@ -590,6 +658,7 @@ class AutoTaskEngine(
                             else -> 15
                         }
                         for (sec in backoffSec downTo 1) {
+                            awaitIfPaused()
                             if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
                             updatePhase(RunnerPhase.NO_TASKS, "Aucune tâche · nouvelle vérif. dans ${sec}s")
                             delay(1000)
@@ -754,6 +823,9 @@ class AutoTaskEngine(
                             continue
                         }
 
+                        awaitIfPaused()
+                        if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
+
                         // STEP 4 & 5: Load Instagram URL, execute action (Follow switches straight back!)
                         val outcome = performInstagramTaskAction(
                             acc = acc,
@@ -771,6 +843,9 @@ class AutoTaskEngine(
                         }
                     }
                 }
+
+                awaitIfPaused()
+                if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
 
                 // STEP 6: Aligned PR.SOCIAL verification + quick confirm + Tâche suivante chain
                 val verified = verifyPrTaskWithObstacleRecovery(
@@ -816,6 +891,8 @@ class AutoTaskEngine(
                     // Mandatory 6-second post-task wait before starting next task
                     val waitSecs = _state.value.cooldownSeconds.coerceAtLeast(6)
                     for (sec in waitSecs downTo 1) {
+                        awaitIfPaused()
+                        if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
                         updatePhase(RunnerPhase.COOLDOWN, "Prochaine tâche dans ${sec}s...")
                         delay(1000)
                     }
@@ -1271,6 +1348,8 @@ class AutoTaskEngine(
 
     private suspend fun waitSafetyCooldown(seconds: Int, prefix: String, reason: String) {
         for (sec in seconds downTo 1) {
+            awaitIfPaused()
+            if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
             _state.update {
                 it.copy(
                     phase = RunnerPhase.RATE_LIMITED,
@@ -1282,10 +1361,17 @@ class AutoTaskEngine(
             }
             delay(1000)
         }
-        _state.update { it.copy(batchRestRemainingSeconds = 0, pauseReason = "") }
+        if (!pausedFlow.value) {
+            _state.update { it.copy(batchRestRemainingSeconds = 0, pauseReason = "") }
+        }
     }
 
     private fun updatePhase(phase: RunnerPhase, detail: String) {
+        if (pausedFlow.value) {
+            phaseBeforePause = phase
+            detailBeforePause = detail
+            return
+        }
         _state.update { it.copy(phase = phase, lastDetail = detail) }
     }
 
@@ -1394,6 +1480,8 @@ class AutoTaskEngine(
 
         var remaining = BATCH_COOLDOWN_SECONDS
         while (remaining > IDLE_REST_DURATION_SECONDS && currentCoroutineContext().isActive && _state.value.isRunning) {
+            awaitIfPaused()
+            if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
             val warmupRemaining = remaining - IDLE_REST_DURATION_SECONDS
             val activeIg = acc.getWebView(SiteTarget.INSTAGRAM)
             if (remaining % 5 == 0) {
@@ -1466,6 +1554,8 @@ class AutoTaskEngine(
         }
 
         while (remaining > 0 && currentCoroutineContext().isActive && _state.value.isRunning) {
+            awaitIfPaused()
+            if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
             if (remaining % 8 == 0) {
                 keepWebViewsAwake(acc.getWebView(SiteTarget.PR_SOCIAL), acc.getWebView(SiteTarget.INSTAGRAM), awake = true)
             }

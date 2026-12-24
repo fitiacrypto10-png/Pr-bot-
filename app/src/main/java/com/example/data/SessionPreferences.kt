@@ -55,7 +55,8 @@ class SessionPreferences(context: Context) {
     var updateFeedUrl: String
         get() = prefs.getString(KEY_UPDATE_FEED_URL, UpdateChecker.DEFAULT_FEED_URL)
             ?.trim()
-            .orEmpty()
+            ?.ifBlank { UpdateChecker.DEFAULT_FEED_URL }
+            ?: UpdateChecker.DEFAULT_FEED_URL
         set(value) = prefs.edit().putString(KEY_UPDATE_FEED_URL, value.trim()).apply()
 
     var dismissedUpdateKey: String

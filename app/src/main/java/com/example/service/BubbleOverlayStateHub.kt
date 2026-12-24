@@ -19,14 +19,16 @@ data class BubbleOverlaySnapshot(
 
 sealed interface BubbleOverlayCommand {
     data object StartRunner : BubbleOverlayCommand
+    data object TogglePauseRunner : BubbleOverlayCommand
     data object StopRunner : BubbleOverlayCommand
     data object HideOverlay : BubbleOverlayCommand
 }
 
 object CreatorLinks {
+    const val CREATOR_PAGE_NAME = "PR SRY Soutenir le créateur"
     const val FACEBOOK_URL = "https://www.facebook.com/profile.php?id=61597578556501"
     const val COPYRIGHT_NOTICE =
-        "Cette application est protégée par les droits de son créateur (Hikary FPS). " +
+        "Cette application est protégée par les droits de son créateur (PR SRY). " +
             "Pour en savoir plus, veuillez le contacter sur Facebook."
 }
 

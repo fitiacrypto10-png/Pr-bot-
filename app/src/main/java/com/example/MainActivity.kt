@@ -74,6 +74,7 @@ import com.example.ui.MainTab
 import com.example.ui.MainViewModel
 import com.example.ui.components.BubbleCapabilities
 import com.example.ui.components.FloatingAssistantBubbleOverlay
+import com.example.ui.components.CreatorSupportDialog
 import com.example.ui.components.UpdateAnnouncementDialog
 import com.example.ui.screens.AccountLoginModal
 import com.example.ui.screens.BlockedDomainsSheet
@@ -244,26 +245,6 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
         val message = uiState.statusToast ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
         viewModel.consumeToast()
-    }
-
-    LaunchedEffect(uiState.showCreatorSupportBanner) {
-        if (!uiState.showCreatorSupportBanner) return@LaunchedEffect
-        val result = snackbarHostState.showSnackbar(
-            message = "${context.getString(R.string.creator_support_notif_title)} — ${context.getString(R.string.creator_support_notif_body)}",
-            actionLabel = context.getString(R.string.creator_support_action),
-            withDismissAction = true,
-            duration = SnackbarDuration.Long,
-        )
-        if (result == SnackbarResult.ActionPerformed) {
-            try {
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(CreatorLinks.FACEBOOK_URL))
-                )
-            } catch (_: Exception) {
-                // Safe no-op if no browser is installed
-            }
-        }
-        viewModel.dismissCreatorSupport()
     }
 
     BackHandler(
@@ -563,6 +544,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         startRunnerWithNotificationCheck()
                     }
                 },
+                onTogglePauseRunner = viewModel::togglePauseAutoRunner,
                 onStopRunner = { viewModel.stopAutoRunner("Arrêté depuis la bulle") },
                 onSwitchSite = { site ->
                     if (!uiState.isBrowserUnlocked && uiState.canUnlockBrowser) {
@@ -657,6 +639,24 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                     }
                 },
                 onDismiss = viewModel::dismissAvailableUpdate,
+            )
+        }
+        // Creator Support Card Dialog (shown after stopping tasks; never overlaps a mandatory update)
+        if (uiState.showCreatorSupportBanner && uiState.availableUpdate?.mandatory != true) {
+            CreatorSupportDialog(
+                onFollow = {
+                    try {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(CreatorLinks.FACEBOOK_URL)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
+                    } catch (_: Exception) {
+                        viewModel.showToast("Impossible d'ouvrir Facebook")
+                    }
+                    viewModel.dismissCreatorSupport()
+                },
+                onDismiss = viewModel::dismissCreatorSupport,
             )
         }
     }

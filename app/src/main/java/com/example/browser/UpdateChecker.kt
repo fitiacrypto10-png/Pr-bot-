@@ -32,7 +32,8 @@ object UpdateChecker {
      * Leave blank until the creator pins their GitHub raw update.json URL.
      * The creator can also configure it directly inside the Admin Scripts area.
      */
-    const val DEFAULT_FEED_URL = ""
+    const val DEFAULT_FEED_URL =
+        "https://raw.githubusercontent.com/fitiacrypto10-png/Pr-bot-/main/app/update.json"
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -129,6 +130,7 @@ object UpdateChecker {
         @Suppress("UNUSED_PARAMETER") lastSeenUrl: String = "",
     ): Boolean {
         if (!isSafeHttpsUrl(announcement.downloadUrl)) return false
+        if (announcement.versionCode <= 0) return false
         if (announcement.versionCode <= currentVersionCode) return false
         return announcement.mandatory || announcement.key != dismissedKey
     }

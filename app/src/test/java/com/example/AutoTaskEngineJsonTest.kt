@@ -160,6 +160,55 @@ class AutoTaskEngineJsonTest {
     }
 
     @Test
+    fun userPauseAndResumeKeepRunnerAliveAndClearOnStop() = runBlocking {
+        val appContext = RuntimeEnvironment.getApplication()
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val engine = AutoTaskEngine(
+                context = appContext,
+                scope = testScope,
+                log = { _, _, _, _ -> },
+                onBlockedExternal = { _, _, _ -> },
+                onToast = {},
+            )
+            engine.attachAccessor(
+                object : WebViewAccessor {
+                    override fun getWebView(site: SiteTarget): WebView? = null
+                    override fun switchVisibleSite(site: SiteTarget) {}
+                    override fun loadUrl(site: SiteTarget, url: String) {}
+                }
+            )
+
+            // Pause while stopped must be a no-op
+            engine.togglePause()
+            assertFalse(engine.state.value.isPaused)
+
+            engine.start()
+            delay(300L)
+            assertTrue(engine.state.value.isRunning)
+            assertFalse(engine.state.value.isPaused)
+
+            engine.togglePause()
+            assertTrue(engine.state.value.isRunning)
+            assertTrue(engine.state.value.isPaused)
+            assertEquals(RunnerPhase.PAUSED, engine.state.value.phase)
+
+            engine.togglePause()
+            assertTrue(engine.state.value.isRunning)
+            assertFalse(engine.state.value.isPaused)
+
+            engine.pause()
+            assertTrue(engine.state.value.isPaused)
+            engine.stop()
+            assertFalse(engine.state.value.isRunning)
+            assertFalse(engine.state.value.isPaused)
+            assertEquals(RunnerPhase.IDLE, engine.state.value.phase)
+        } finally {
+            testScope.cancel()
+        }
+    }
+
+    @Test
     fun allFifteenBundledScriptsAreActiveLoadableAndClean() {
         val appContext = RuntimeEnvironment.getApplication()
         assertEquals(15, BundledScripts.all.size)

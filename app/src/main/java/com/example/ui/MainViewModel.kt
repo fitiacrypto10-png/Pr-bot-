@@ -168,6 +168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Keep Foreground Service, WakeLock, and External Overlay Bubble synchronized with PR SRY state
         viewModelScope.launch {
             var wasRunning = false
+            var lastPaused = false
             var lastPhase: com.example.browser.RunnerPhase? = null
             var lastCompleted = -1
             var lastShowOverlay = _uiState.value.bubbleEnabled
@@ -178,18 +179,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (runner.isRunning) {
                     val now = android.os.SystemClock.uptimeMillis()
                     val criticalChange = !wasRunning ||
+                        runner.isPaused != lastPaused ||
                         runner.phase != lastPhase ||
                         runner.completedInSession != lastCompleted ||
                         state.bubbleEnabled != lastShowOverlay
                     if (criticalChange || (now - lastServiceDispatchMs) >= 5_000L) {
                         lastServiceDispatchMs = now
+                        lastPaused = runner.isPaused
                         lastPhase = runner.phase
                         lastCompleted = runner.completedInSession
                         lastShowOverlay = state.bubbleEnabled
-                        val title = if (runner.batchRestRemainingSeconds > 0) {
-                            "PR SRY · Pause ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
-                        } else {
-                            "PR SRY · Cycle #${runner.cycleNumber} (${runner.completedInSession}/${runner.maxTasksPerSession})"
+                        val title = when {
+                            runner.isPaused ->
+                                "PR SRY · En pause (${runner.completedInSession}/${runner.maxTasksPerSession})"
+                            runner.batchRestRemainingSeconds > 0 ->
+                                "PR SRY · Pause ${AutoTaskEngine.formatCountdownMmSs(runner.batchRestRemainingSeconds)}"
+                            else ->
+                                "PR SRY · Cycle #${runner.cycleNumber} (${runner.completedInSession}/${runner.maxTasksPerSession})"
                         }
                         AutoRunnerForegroundService.startOrUpdate(
                             context = application,
@@ -201,6 +207,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     wasRunning = true
                 } else if (wasRunning) {
                     wasRunning = false
+                    lastPaused = false
                     lastPhase = null
                     lastCompleted = -1
                     AutoRunnerForegroundService.stopRunnerKeepOverlayIfNeeded(application)
@@ -227,6 +234,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             startAutoRunner()
                         }
                     }
+                    BubbleOverlayCommand.TogglePauseRunner -> togglePauseAutoRunner()
                     BubbleOverlayCommand.StopRunner -> stopAutoRunner("Arrêté depuis la bulle")
                     BubbleOverlayCommand.HideOverlay -> {
                         sessionPrefs.bubbleEnabled = false
@@ -290,6 +298,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _uiState.update { it.copy(showCreatorSupportBanner = false) }
         autoTaskEngine.start()
+    }
+
+    fun togglePauseAutoRunner() {
+        autoTaskEngine.togglePause()
     }
 
     fun stopAutoRunner() {

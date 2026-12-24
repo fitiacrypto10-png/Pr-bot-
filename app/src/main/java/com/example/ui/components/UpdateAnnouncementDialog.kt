@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.BuildConfig
 import com.example.browser.UpdateAnnouncement
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldOnPrimary
@@ -104,7 +105,7 @@ fun UpdateAnnouncementDialog(
                         shape = RoundedCornerShape(8.dp),
                     ) {
                         Text(
-                            text = announcement.versionName,
+                            text = "v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE}) → ${announcement.versionName} (#${announcement.versionCode})",
                             style = MaterialTheme.typography.labelSmall,
                             color = EmeraldText,
                             fontWeight = FontWeight.Bold,

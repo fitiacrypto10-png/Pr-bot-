@@ -15,8 +15,13 @@
     <string name="gate_open_browser_locked">Connectez les 2 comptes pour démarrer</string>
     <string name="gate_start_pr_sry">Démarrer PR SRY</string>
     <string name="gate_open_browser_only">Ouvrir le navigateur seulement</string>
-    <string name="creator_support_notif_title">Tâches arrêtées · Soutenez le créateur</string>
-    <string name="creator_support_notif_body">Suivez Hikary FPS sur Facebook pour soutenir le créateur.</string>
+    <string name="creator_page_name">PR SRY Soutenir le créateur</string>
+    <string name="creator_support_badge">Page officielle Facebook</string>
+    <string name="creator_support_notif_title">PR SRY Soutenir le créateur</string>
+    <string name="creator_support_notif_body">Tâches arrêtées — suivez la page pour soutenir le créateur et voir les mises à jour.</string>
+    <string name="creator_support_dialog_body">Les tâches sont arrêtées. Suivez la page Facebook pour soutenir le créateur, recevoir les astuces et les prochaines mises à jour.</string>
+    <string name="creator_support_follow_cta">Suivre sur Facebook</string>
+    <string name="creator_support_later">Plus tard</string>
     <string name="creator_support_action">Suivre</string>
     <string name="gate_bubble_title">Bulle flottante PR SRY</string>
     <string name="gate_bubble_active_everywhere">Activée · Visible dans l\'app et hors de l\'app</string>

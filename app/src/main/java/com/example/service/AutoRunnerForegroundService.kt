@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -360,16 +361,29 @@ class AutoRunnerForegroundService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
+            val avatarBitmap = try {
+                BitmapFactory.decodeResource(context.resources, R.drawable.creator_profile_avatar)
+            } catch (_: Exception) {
+                null
+            }
+
             val notification = NotificationCompat.Builder(context, CREATOR_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
+                .apply {
+                    if (avatarBitmap != null) setLargeIcon(avatarBitmap)
+                }
                 .setContentTitle(context.getString(R.string.creator_support_notif_title))
                 .setContentText(context.getString(R.string.creator_support_notif_body))
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .bigText(context.getString(R.string.creator_support_dialog_body))
+                )
                 .setAutoCancel(true)
                 .setContentIntent(fbPending)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .addAction(
                     android.R.drawable.ic_menu_share,
-                    context.getString(R.string.creator_support_action),
+                    context.getString(R.string.creator_support_follow_cta),
                     fbPending,
                 )
                 .build()

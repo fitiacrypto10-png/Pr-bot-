@@ -139,4 +139,26 @@ class UpdateCheckerTest {
         assertNotNull(minimal)
         assertTrue("Updates must default to mandatory=true", minimal?.mandatory == true)
     }
+
+    @Test
+    fun zeroVersionCodeNeverShowsUpdatePopup() {
+        val noVersion = UpdateChecker.parseAnnouncement(
+            """
+            {
+              "versionName": "2.0",
+              "title": "Sans numéro de version",
+              "downloadUrl": "https://www.mediafire.com/file/xyz/PR-SRY.apk/file",
+              "mandatory": true
+            }
+            """.trimIndent()
+        )!!
+        assertEquals(0, noVersion.versionCode)
+        assertFalse(
+            UpdateChecker.isUpdateAvailable(
+                announcement = noVersion,
+                currentVersionCode = 1,
+                dismissedKey = "",
+            )
+        )
+    }
 }

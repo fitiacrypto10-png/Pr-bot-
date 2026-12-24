@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.BuildConfig
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -1409,7 +1410,7 @@ fun BrowserWorkspace(
                         text = if (uiState.isCheckingUpdate) {
                             "Vérification..."
                         } else {
-                            "Vérifier les mises à jour"
+                            "Vérifier les mises à jour · v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})"
                         },
                         color = TextPrimary,
                         style = MaterialTheme.typography.labelLarge,
