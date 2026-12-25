@@ -104,8 +104,8 @@ class AutoTaskEngineJsonTest {
         assertEquals(1500, AutoTaskEngine.MID_PAUSE_DURATION_SECONDS)
         assertEquals(45, AutoTaskEngine.BATCH_TASK_LIMIT)
         assertEquals(1500, AutoTaskEngine.BATCH_COOLDOWN_SECONDS)
-        assertEquals(300, AutoTaskEngine.WARMUP_DURATION_SECONDS)
-        assertEquals(1200, AutoTaskEngine.IDLE_REST_DURATION_SECONDS)
+        assertEquals(480, AutoTaskEngine.WARMUP_DURATION_SECONDS)
+        assertEquals(1020, AutoTaskEngine.IDLE_REST_DURATION_SECONDS)
     }
 
     @Test
@@ -605,5 +605,32 @@ class AutoTaskEngineJsonTest {
         val engine = readFile("src/main/java/com/example/browser/AutoTaskEngine.kt")
         assertTrue("AutoTaskEngine must reset __pbIgTabTried on reload", engine.contains("window.__pbIgTabTried = 0;"))
         assertTrue("AutoTaskEngine must keep skipContinue alive until auto_select consumes it", !engine.contains("skipContinue = false\n                            continue"))
+    }
+
+    @Test
+    fun blocksPrSocialOwnInstagramAccountAndGenericUrls() {
+        assertTrue(AutoTaskEngine.isBlockedTargetInstagramUrl("https://www.instagram.com/prsocial.app"))
+        assertTrue(AutoTaskEngine.isBlockedTargetInstagramUrl("https://www.instagram.com/prsocial.app/"))
+        assertTrue(AutoTaskEngine.isBlockedTargetInstagramUrl("https://instagram.com/prsocial/?igsh=abc"))
+        assertTrue(AutoTaskEngine.isBlockedTargetInstagramUrl("https://www.instagram.com/_u/prsocial.app/"))
+        assertTrue(AutoTaskEngine.isBlockedTargetInstagramUrl("https://www.instagram.com/accounts/login/"))
+        assertTrue(AutoTaskEngine.isBlockedTargetInstagramUrl("https://www.instagram.com/reel/"))
+        assertTrue(AutoTaskEngine.isBlockedTargetInstagramUrl("https://www.instagram.com/"))
+
+        assertFalse(AutoTaskEngine.isBlockedTargetInstagramUrl("https://www.instagram.com/anna.szubierajska"))
+        assertFalse(AutoTaskEngine.isBlockedTargetInstagramUrl("https://www.instagram.com/chilwithies/"))
+        assertFalse(AutoTaskEngine.isBlockedTargetInstagramUrl("https://www.instagram.com/_u/anna.szubierajska/"))
+        assertFalse(AutoTaskEngine.isBlockedTargetInstagramUrl("https://www.instagram.com/p/C12345abc/"))
+        assertFalse(AutoTaskEngine.isBlockedTargetInstagramUrl("https://www.instagram.com/reel/D98765xyz/"))
+
+        val f = java.io.File("src/main/assets/scripts/auto_link.js")
+        val link = (if (f.exists()) f else java.io.File("app/src/main/assets/scripts/auto_link.js")).readText()
+        assertTrue("auto_link must block prsocial.app handle", link.contains("isOwnPrSocialHandle"))
+        assertTrue("auto_link must wait when task link is not revealed yet", link.contains("pendingStartLinkRe"))
+        assertTrue("auto_link must check handle matching on follow tasks", link.contains("extractTaskHandles"))
+        assertTrue("auto_link must check vis() and inChromeNav() on all scanned elements", link.contains("if (!vis(e) || inChromeNav(e)) continue;"))
+        assertTrue("auto_link must reject dialogs containing 4+ task prices", link.contains("dPrices && dPrices.length >= 4"))
+        assertTrue("auto_link must prefer post/reel links on Like tasks", link.contains("if (postLink) return { link: postLink, mismatch: null };"))
+        assertTrue("auto_link must recognize /username/p/ and /username/reel/ URLs as posts", link.contains("segs.length >= 2 && /^(?:p|reel|reels|tv)$/.test(segs[1])"))
     }
 }

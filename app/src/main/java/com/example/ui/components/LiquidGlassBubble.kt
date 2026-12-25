@@ -100,7 +100,6 @@ import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
 import com.example.browser.RunnerPhase
 import com.example.data.ScriptEntity
-import com.example.domain.BrowserSlotSnapshot
 import com.example.domain.SiteTarget
 import com.example.service.BubbleDockShape
 import com.example.ui.theme.BlockedRose
@@ -287,13 +286,6 @@ fun FloatingAssistantBubbleOverlay(
     forceClassic: Boolean,
     hasBlockedAlert: Boolean,
     backdrop: Backdrop? = null,
-    slots: List<BrowserSlotSnapshot> = emptyList(),
-    activatedSlotIds: Set<Int> = emptySet(),
-    activeSlotId: Int = 1,
-    activeSlotBadge: String = "N1",
-    activeSlotLabel: String = "Navigateur 1",
-    onSelectSlot: (Int) -> Unit = {},
-    onOpenHome: () -> Unit = {},
     onStartRunner: () -> Unit,
     onTogglePauseRunner: () -> Unit,
     onStopRunner: () -> Unit,
@@ -450,16 +442,6 @@ fun FloatingAssistantBubbleOverlay(
                 useLiquidGlass = useLiquidGlass,
                 backdrop = if (useBackdropBlur) backdrop else null,
                 modeBadge = BubbleCapabilities.rendererBadgeLabel(forceClassic),
-                slots = slots,
-                activatedSlotIds = activatedSlotIds,
-                activeSlotId = activeSlotId,
-                activeSlotBadge = activeSlotBadge,
-                activeSlotLabel = activeSlotLabel,
-                onSelectSlot = onSelectSlot,
-                onOpenHome = {
-                    onOpenHome()
-                    isExpanded = false
-                },
                 onDragPanel = { dx, dy ->
                     panelDragOffsetX = (panelDragOffsetX + dx).coerceIn(-maxWidthPx * 0.45f, maxWidthPx * 0.45f)
                     panelDragOffsetY = (panelDragOffsetY + dy).coerceIn(-maxHeightPx * 0.45f, maxHeightPx * 0.45f)
@@ -662,20 +644,6 @@ fun FloatingAssistantBubbleOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                if (!isExpanded) {
-                    Text(
-                        text = activeSlotBadge,
-                        style = TextStyle(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 7.sp,
-                            lineHeight = 7.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary.copy(alpha = 0.94f),
-                            shadow = subTextShadow,
-                        ),
-                        maxLines = 1,
-                    )
-                }
                 when {
                     isExpanded -> {
                         Icon(
@@ -953,13 +921,6 @@ private fun BubbleQuickControlPanel(
     useLiquidGlass: Boolean,
     backdrop: Backdrop?,
     modeBadge: String,
-    slots: List<BrowserSlotSnapshot>,
-    activatedSlotIds: Set<Int>,
-    activeSlotId: Int,
-    activeSlotBadge: String,
-    activeSlotLabel: String,
-    onSelectSlot: (Int) -> Unit,
-    onOpenHome: () -> Unit,
     onDragPanel: (Float, Float) -> Unit,
     onStartRunner: () -> Unit,
     onTogglePauseRunner: () -> Unit,
@@ -1151,7 +1112,7 @@ private fun BubbleQuickControlPanel(
                         String.format(Locale.US, " · $%.2f", it)
                     } ?: ""
                     Text(
-                        text = "$activeSlotBadge · $activeSlotLabel$userSuffix$balSuffix",
+                        text = "${runner.igUsername?.let { "@$it" } ?: "Instagram"}$balSuffix",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 10.sp,
                         color = if (useLiquidGlass) EmeraldText else TextTertiary,
@@ -1166,80 +1127,6 @@ private fun BubbleQuickControlPanel(
                         tint = TextSecondary,
                         modifier = Modifier.size(18.dp),
                     )
-                }
-            }
-
-            val visibleSlots = remember(slots, activatedSlotIds, activeSlotId) {
-                slots.filter { it.slotId in activatedSlotIds || it.isFullyConnected || it.slotId == activeSlotId }
-                    .sortedBy { it.slotId }
-                    .ifEmpty { slots.sortedBy { it.slotId }.take(1) }
-            }
-            if (visibleSlots.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    visibleSlots.forEach { slot ->
-                        val isCurrent = slot.slotId == activeSlotId
-                        val isRunningHere = isCurrent && runner.isRunning
-                        val isActivated = slot.isFullyConnected && slot.slotId in activatedSlotIds
-                        val slotAccent = try {
-                            Color(android.graphics.Color.parseColor(slot.definition.accentHex))
-                        } catch (_: Exception) {
-                            EmeraldPrimary
-                        }
-                        Surface(
-                            color = when {
-                                isCurrent -> slotAccent.copy(alpha = 0.24f)
-                                isActivated -> slotAccent.copy(alpha = 0.12f)
-                                else -> ObsidianBg.copy(alpha = 0.48f)
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(
-                                width = if (isCurrent) 1.5.dp else 1.dp,
-                                color = when {
-                                    isRunningHere -> EmeraldPrimary
-                                    isCurrent || isActivated -> slotAccent
-                                    else -> Color.White.copy(alpha = 0.16f)
-                                },
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelectSlot(slot.slotId) }
-                                .testTag("bubble_slot_${slot.slotId}"),
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                Text(
-                                    text = slot.shortCode,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isCurrent) TextPrimary else TextSecondary,
-                                    maxLines = 1,
-                                )
-                                Text(
-                                    text = when {
-                                        isRunningHere -> "● ${runner.completedInSession}"
-                                        isCurrent && runner.isPaused -> "⏸"
-                                        isActivated -> "ACTIF"
-                                        else -> "${slot.connectedCount}/2"
-                                    },
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 8.5.sp,
-                                    color = when {
-                                        isRunningHere || isActivated || slot.isFullyConnected -> EmeraldText
-                                        else -> TextTertiary
-                                    },
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
                 }
             }
 
@@ -1470,17 +1357,6 @@ private fun BubbleQuickControlPanel(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(
-                    onClick = onOpenHome,
-                    modifier = Modifier.testTag("bubble_home_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Home,
-                        contentDescription = "Accueil",
-                        tint = TextSecondary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
                 IconButton(onClick = onOpenScripts) {
                     Icon(
                         imageVector = Icons.Filled.Code,

@@ -372,7 +372,7 @@ fun ConsoleAndAccountsScreen(
                             color = TextPrimary,
                         )
                         Text(
-                            text = "Lorsque PR SRY est lancé (cycles de 45 tâches suivis d'une pause de 25 min : 5 min scroll IG + 20 min repos), un service de premier plan avec notification persistante et verrou CPU léger maintient l'exécution même écran verrouillé ou en changeant d'application.",
+                            text = "Lorsque PR SRY est lancé (cycles de 45 tâches suivis d'une pause de 25 min : 8 min scroll IG + 17 min repos), un service de premier plan avec notification persistante et verrou CPU léger maintient l'exécution même écran verrouillé ou en changeant d'application.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                         )

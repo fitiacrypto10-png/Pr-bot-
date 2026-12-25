@@ -18,10 +18,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.webkit.Profile
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
-import com.example.domain.BrowserProfileManager
 import com.example.domain.DomainWhitelist
 import com.example.domain.SiteTarget
 
@@ -196,14 +194,14 @@ object RestrictedWebViewFactory {
     private val cookieFlushExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val lastCookieFlushAtMs = java.util.concurrent.atomic.AtomicLong(0L)
 
-    private fun flushCookiesAsync(profileName: String = Profile.DEFAULT_PROFILE_NAME) {
+    private fun flushCookiesAsync() {
         val now = android.os.SystemClock.elapsedRealtime()
         val prev = lastCookieFlushAtMs.get()
         if (now - prev < 4_000L) return
         if (!lastCookieFlushAtMs.compareAndSet(prev, now)) return
         cookieFlushExecutor.execute {
             try {
-                BrowserProfileManager.flushProfileCookies(profileName)
+                CookieManager.getInstance().flush()
             } catch (_: Exception) {
                 // Safe best-effort flush
             }
@@ -221,9 +219,6 @@ object RestrictedWebViewFactory {
 
         @Volatile
         var lastPageUrl: String = ""
-
-        @Volatile
-        var boundProfileName: String = Profile.DEFAULT_PROFILE_NAME
 
         override fun onWindowVisibilityChanged(visibility: Int) {
             if (keepAwakeInBackground && visibility != View.VISIBLE) {
@@ -247,14 +242,10 @@ object RestrictedWebViewFactory {
         attachScriptBridge: Boolean,
         useSoftwareRendering: Boolean = false,
         disableDataSaver: Boolean = false,
-        profileName: String = Profile.DEFAULT_PROFILE_NAME,
         callbacks: WebViewCallbacks,
     ): KeepAliveWebView {
         return KeepAliveWebView(context).apply {
-            boundProfileName = profileName
-            // Apply Chromium profile isolation BEFORE any cookie or navigation call
-            BrowserProfileManager.applyProfile(this, profileName)
-            val cookieManager = BrowserProfileManager.getCookieManager(profileName) ?: CookieManager.getInstance()
+            val cookieManager = CookieManager.getInstance()
             try {
                 cookieManager.setAcceptCookie(true)
             } catch (_: Exception) {
@@ -495,7 +486,7 @@ object RestrictedWebViewFactory {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    flushCookiesAsync(profileName)
+                    flushCookiesAsync()
                     if (!url.isNullOrBlank() && !url.startsWith("about:")) {
                         (view as? KeepAliveWebView)?.lastPageUrl = url
                         if (!disableDataSaver && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
@@ -635,11 +626,18 @@ object RestrictedWebViewFactory {
         }
     }
 
-    fun clearProfileSessionCookies(profileName: String, onComplete: () -> Unit) {
-        BrowserProfileManager.clearProfileData(profileName, onComplete)
-    }
-
     fun clearAllSessionCookies(onComplete: () -> Unit) {
-        BrowserProfileManager.clearAllProfilesData(onComplete)
+        try {
+            val cookieManager = CookieManager.getInstance()
+            cookieManager.removeAllCookies {
+                try {
+                    cookieManager.flush()
+                } catch (_: Exception) {
+                }
+                onComplete()
+            }
+        } catch (_: Exception) {
+            onComplete()
+        }
     }
 }

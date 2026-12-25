@@ -144,7 +144,6 @@ class AutoTaskEngine(
     private var lastPauseAnchorMs: Long = 0L
     private val recentCompletedTimestampsMs = mutableListOf<Long>()
     var onPauseAnalysisChanged: ((PrPauseAnalysisSummary) -> Unit)? = null
-    var onRelayYield: ((com.example.domain.RelayYieldEvent) -> Boolean)? = null
 
     private fun pruneAndCountLocalRollingHour(nowMs: Long = System.currentTimeMillis()): Int {
         val cutoff = nowMs - 60L * 60L * 1000L
@@ -169,64 +168,6 @@ class AutoTaskEngine(
         _state.update { it.copy(pauseAnalysis = empty) }
         onPauseAnalysisChanged?.invoke(empty)
         log("INFO", "analyse", "Système", "Rapport d'analyse des pauses PR.SOCIAL réinitialisé.")
-    }
-
-    fun restoreSlotSnapshot(snapshot: com.example.domain.BrowserSlotSnapshot) {
-        val pauseSummary = PrPauseAnalysisSummary.fromJsonString(snapshot.pauseAnalysisJson)
-        triedTaskKeys.clear()
-        lastLoadedIgUrl = ""
-        tasksSinceMyTasksSync = 0
-        recentCompletedTimestampsMs.clear()
-        _state.update { current ->
-            current.copy(
-                isRunning = false,
-                isPaused = false,
-                phase = RunnerPhase.IDLE,
-                currentTargetUrl = "",
-                completedInSession = snapshot.completedInSession,
-                completedTotal = snapshot.completedTotal,
-                cycleNumber = snapshot.cycleNumber.coerceAtLeast(1),
-                cycleArmed = snapshot.cycleArmed,
-                midPauseDoneInCycle = snapshot.midPauseDoneInCycle,
-                tasksSinceLastPrPause = snapshot.tasksSinceLastPrPause,
-                waitingForPrPauseAfter50 = snapshot.waitingForPrPauseAfter50,
-                batchRestRemainingSeconds = 0,
-                igUsername = snapshot.igUsername,
-                stats = PrSocialStats(
-                    balance = snapshot.balance,
-                    todayCount = snapshot.todayCount,
-                    validated = snapshot.validated,
-                    verifying = snapshot.verifying,
-                    rejected = snapshot.rejected,
-                ),
-                lastDetail = snapshot.lastStatus.ifBlank {
-                    "Prêt · ${snapshot.displayName} · Cycle 45 tâches (pause 25 min)"
-                },
-                pauseReason = "",
-                pauseAnalysis = pauseSummary,
-            )
-        }
-    }
-
-    fun captureIntoSlotSnapshot(base: com.example.domain.BrowserSlotSnapshot): com.example.domain.BrowserSlotSnapshot {
-        val current = _state.value
-        return base.copy(
-            igUsername = current.igUsername ?: base.igUsername,
-            balance = current.stats.balance ?: base.balance,
-            todayCount = current.stats.todayCount ?: base.todayCount,
-            validated = current.stats.validated ?: base.validated,
-            verifying = current.stats.verifying ?: base.verifying,
-            rejected = current.stats.rejected ?: base.rejected,
-            completedInSession = current.completedInSession,
-            completedTotal = current.completedTotal,
-            cycleNumber = current.cycleNumber.coerceAtLeast(1),
-            cycleArmed = current.cycleArmed,
-            midPauseDoneInCycle = current.midPauseDoneInCycle,
-            tasksSinceLastPrPause = current.tasksSinceLastPrPause,
-            waitingForPrPauseAfter50 = current.waitingForPrPauseAfter50,
-            lastStatus = current.lastDetail,
-            pauseAnalysisJson = current.pauseAnalysis.toJsonString(),
-        )
     }
 
     private fun updatePauseAnalysis(transform: (PrPauseAnalysisSummary) -> PrPauseAnalysisSummary) {
@@ -457,26 +398,6 @@ class AutoTaskEngine(
         }
     }
 
-    /**
-     * Suspends the current slot loop cleanly during a Multi-Compte Relay handoff
-     * WITHOUT resetting completedInSession, cycleNumber, or live statistics.
-     */
-    fun suspendForRelay(reason: String) {
-        runnerJob?.cancel()
-        runnerJob = null
-        pausedFlow.value = false
-        _state.update {
-            it.copy(
-                isRunning = false,
-                isPaused = false,
-                phase = RunnerPhase.IDLE,
-                batchRestRemainingSeconds = 0,
-                pauseReason = "",
-                lastDetail = reason,
-            )
-        }
-    }
-
     fun stop(reason: String = "PR SRY arrêté") {
         pausedFlow.value = false
         runnerJob?.cancel()
@@ -559,7 +480,7 @@ class AutoTaskEngine(
             "INFO",
             "PR SRY",
             "Système",
-            "Démarré (mode : ${initialMode.label}) : cycles de $CYCLE_TOTAL_TASKS tâches suivis d'une pause de 25 min (5 min scroll IG + 20 min repos). Les pauses PR.SOCIAL restent respectées.",
+            "Démarré (mode : ${initialMode.label}) : cycles de $CYCLE_TOTAL_TASKS tâches suivis d'une pause de 25 min (8 min scroll IG + 17 min repos). Les pauses PR.SOCIAL restent respectées.",
         )
 
         // First peek Instagram username & snapshot baseline from /dashboard + /my-tasks (up to 5 pages max) for accurate stats
@@ -610,18 +531,9 @@ class AutoTaskEngine(
                 val allowFollow = activeMode != TaskMode.LIKE_ONLY
                 val allowLike = activeMode != TaskMode.FOLLOW_ONLY
 
-                // After 45 tasks: relay immediately if another browser is ready; otherwise run the 25-min pause here.
+                // After 45 tasks: run the mandatory 25-min pause here.
                 if (current.completedInSession >= CYCLE_TOTAL_TASKS) {
                     val finishedCycle = current.cycleNumber.coerceAtLeast(1)
-                    if (onRelayYield?.invoke(
-                            com.example.domain.RelayYieldEvent(
-                                reason = com.example.domain.RelayYieldReason.CYCLE_PAUSE,
-                                waitMs = BATCH_COOLDOWN_SECONDS * 1000L,
-                            )
-                        ) == true
-                    ) {
-                        break
-                    }
                     executeBatchCooldownWithWarmup(acc, CYCLE_TOTAL_TASKS)
                     if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
                         break
@@ -876,15 +788,6 @@ class AutoTaskEngine(
                             emptyReloadCount == 3 -> 10
                             else -> 15
                         }
-                        if (onRelayYield?.invoke(
-                                com.example.domain.RelayYieldEvent(
-                                    reason = com.example.domain.RelayYieldReason.NO_TASKS,
-                                    waitMs = backoffSec * 1000L,
-                                )
-                            ) == true
-                        ) {
-                            break
-                        }
                         log("INFO", "auto_select", "PR.SOCIAL", "Aucune tâche Instagram restante — actualisation automatique dans ${backoffSec}s.")
                         for (sec in backoffSec downTo 1) {
                             awaitIfPaused()
@@ -1016,13 +919,19 @@ class AutoTaskEngine(
                     // STEP 3: Extract Instagram URL from panel
                     updatePhase(RunnerPhase.FINDING_LINK, "Extraction du lien Instagram...")
                     var jumpedToNext = false
-                    for (attempt in 1..8) {
+                    for (attempt in 1..12) {
                         val linkRes = evalScriptJson(prView, "auto_link.js")
                         val linkCode = linkRes?.optString("r", "none") ?: "none"
                         when (linkCode) {
                             "link" -> {
-                                igUrl = linkRes?.optString("u", "")?.takeIf { it.isNotBlank() }
-                                break
+                                val candidate = linkRes?.optString("u", "")?.takeIf { it.isNotBlank() }
+                                if (candidate != null && isBlockedTargetInstagramUrl(candidate)) {
+                                    log("WARN", "auto_link", "PR.SOCIAL", "Lien PR.SOCIAL / générique ignoré ($candidate) — attente du vrai profil de la tâche...")
+                                    delay(300)
+                                } else {
+                                    igUrl = candidate
+                                    break
+                                }
                             }
                             "next_task" -> {
                                 clearLastSelectedKey(prView, lastSelectedKey)
@@ -1038,7 +947,7 @@ class AutoTaskEngine(
                                 igUrl = ""
                                 break
                             }
-                            "waiting", "none" -> delay(280)
+                            "waiting", "none" -> delay(300)
                         }
                     }
 
@@ -1074,6 +983,12 @@ class AutoTaskEngine(
                         if (!verdict.isAllowed || verdict.matchedSite != SiteTarget.INSTAGRAM) {
                             onBlockedExternal(SiteTarget.PR_SOCIAL, verdict.host, "Lien extrait hors instagram.com")
                             _state.update { it.copy(skippedInSession = it.skippedInSession + 1) }
+                            delay(400)
+                            continue
+                        }
+                        if (isBlockedTargetInstagramUrl(targetIgUrl)) {
+                            log("WARN", "auto_link", "PR.SOCIAL", "Profil PR.SOCIAL / générique bloqué : $targetIgUrl")
+                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Lien PR.SOCIAL ignoré") }
                             delay(400)
                             continue
                         }
@@ -1175,17 +1090,8 @@ class AutoTaskEngine(
                         tasksSinceMyTasksSync = 0
                     }
 
-                    // Mandatory 6-second post-task wait: relay immediately to the next ready browser if active!
+                    // Mandatory 6-second post-task wait
                     val waitSecs = _state.value.cooldownSeconds.coerceAtLeast(6)
-                    if (onRelayYield?.invoke(
-                            com.example.domain.RelayYieldEvent(
-                                reason = com.example.domain.RelayYieldReason.POST_TASK_COOLDOWN,
-                                waitMs = waitSecs * 1000L,
-                            )
-                        ) == true
-                    ) {
-                        break
-                    }
                     for (sec in waitSecs downTo 1) {
                         awaitIfPaused()
                         if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
@@ -1252,12 +1158,12 @@ class AutoTaskEngine(
 
         updatePhase(RunnerPhase.LOADING_INSTAGRAM, "Chargement : ${igUrl.removePrefix("https://www.")}")
         _state.update { it.copy(currentTargetUrl = igUrl) }
-        acc.switchVisibleSite(SiteTarget.INSTAGRAM)
 
         val isFollowTask = taskKind != "like"
         if (needLoad) {
             val tokenBeforeLoad = igPageLoadToken
             acc.loadUrl(SiteTarget.INSTAGRAM, igUrl)
+            acc.switchVisibleSite(SiteTarget.INSTAGRAM)
             var waited = 0
             while (igPageLoadToken == tokenBeforeLoad && waited < 10_000) {
                 if (waited > 0 && waited % 2_000 == 0) {
@@ -1268,6 +1174,7 @@ class AutoTaskEngine(
             }
             delay(if (isFollowTask) 650 else 1200)
         } else {
+            acc.switchVisibleSite(SiteTarget.INSTAGRAM)
             keepWebViewsAwake(prView, igView, awake = true)
             delay(if (isFollowTask) 350 else 750)
         }
@@ -1548,7 +1455,7 @@ class AutoTaskEngine(
                                 resolvedUrl = evalScriptJson(prView, "auto_link.js")
                                     ?.takeIf { it.optString("r") == "link" }
                                     ?.optString("u")
-                                    ?.takeIf { it.isNotBlank() }
+                                    ?.takeIf { it.isNotBlank() && !isBlockedTargetInstagramUrl(it) }
                             }
                             if (resolvedUrl != null && !igRetryUsed) {
                                 igRetryUsed = true
@@ -1749,16 +1656,16 @@ class AutoTaskEngine(
             tasksSinceMyTasksSync = 0
         }
 
-        val batchReason = "Cycle ($reachedTasks/$CYCLE_TOTAL_TASKS) terminé : pause de 25 min (5 min scroll Instagram anti-ban + 20 min repos)."
+        val batchReason = "Cycle ($reachedTasks/$CYCLE_TOTAL_TASKS) terminé : pause de 25 min (8 min scroll Instagram anti-ban + 17 min repos)."
         log(
             "INFO",
             "PR SRY",
             "Système",
-            "Cycle ($reachedTasks/$CYCLE_TOTAL_TASKS) atteint — pause de 25 minutes (5 min scroll Instagram anti-ban puis 20 min de repos).",
+            "Cycle ($reachedTasks/$CYCLE_TOTAL_TASKS) atteint — pause de 25 minutes (8 min scroll Instagram anti-ban puis 17 min de repos).",
         )
         onToast("$reachedTasks/$CYCLE_TOTAL_TASKS : pause 25 min")
 
-        // Phase 1 (first 5 min): gentle Instagram feed scrolling & max 1-2 spaced likes (anti-ban warmup)
+        // Phase 1 (first 8 min): gentle Instagram feed scrolling & max 1-2 spaced likes (anti-ban warmup)
         val igView = acc.getWebView(SiteTarget.INSTAGRAM)
         if (igView != null) {
             acc.switchVisibleSite(SiteTarget.INSTAGRAM)
@@ -1772,11 +1679,11 @@ class AutoTaskEngine(
                 waitedIg += 350
             }
             delay(1800)
-            log("INFO", "anti_ban", "Instagram", "Pause 25 min (phase 1/2) : Défilement humain anti-blocage sur le fil Instagram (5 min)...")
+            log("INFO", "anti_ban", "Instagram", "Pause 25 min (phase 1/2) : Défilement humain anti-blocage sur le fil Instagram (8 min)...")
         }
 
         var warmupLikesDone = 0
-        val maxWarmupLikes = Random.nextInt(1, MAX_WARMUP_LIKES + 1) // 1 to 2 likes across the 5-min warmup
+        val maxWarmupLikes = Random.nextInt(1, MAX_WARMUP_LIKES + 1) // 1 to 2 likes across the 8-min warmup
         var nextLikeEligibleSecond = WARMUP_DURATION_SECONDS - 45
         var secondsUntilNextWarmupStep = 0
         var warmupBlocked = false
@@ -1841,7 +1748,7 @@ class AutoTaskEngine(
 
         if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
 
-        // Return cleanly to PR.SOCIAL tasks page for the quiet 20-minute rest phase
+        // Return cleanly to PR.SOCIAL tasks page for the quiet 17-minute rest phase
         acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
         acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
         log(
@@ -1849,13 +1756,13 @@ class AutoTaskEngine(
             "anti_ban",
             "Système",
             if (warmupLikesDone > 0) {
-                "Scroll IG anti-ban terminé ($warmupLikesDone like(s)) — repos calme de 20 min sur PR.SOCIAL."
+                "Scroll IG anti-ban terminé ($warmupLikesDone like(s)) — repos calme de 17 min sur PR.SOCIAL."
             } else {
-                "Scroll IG anti-ban terminé — repos calme de 20 min sur PR.SOCIAL."
+                "Scroll IG anti-ban terminé — repos calme de 17 min sur PR.SOCIAL."
             },
         )
 
-        // Phase 2 (remaining 20 min): quiet rest on PR.SOCIAL (zero IG traffic, minimal data)
+        // Phase 2 (remaining 17 min): quiet rest on PR.SOCIAL (zero IG traffic, minimal data)
         var idleRemaining = IDLE_REST_DURATION_SECONDS
         while (idleRemaining > 0 && currentCoroutineContext().isActive && _state.value.isRunning) {
             awaitIfPaused()
@@ -2123,8 +2030,8 @@ class AutoTaskEngine(
         const val MY_TASKS_SYNC_INTERVAL = 10
         const val CYCLE_TOTAL_TASKS = 45
         const val CYCLE_MID_PAUSE_AT = CYCLE_TOTAL_TASKS
-        const val WARMUP_DURATION_SECONDS = 5 * 60 // first 5 min: anti-ban IG scroll
-        const val IDLE_REST_DURATION_SECONDS = 20 * 60 // remaining 20 min: quiet rest on PR.SOCIAL
+        const val WARMUP_DURATION_SECONDS = 8 * 60 // first 8 min: anti-ban IG scroll
+        const val IDLE_REST_DURATION_SECONDS = 17 * 60 // remaining 17 min: quiet rest on PR.SOCIAL
         const val BATCH_COOLDOWN_SECONDS = WARMUP_DURATION_SECONDS + IDLE_REST_DURATION_SECONDS // 25 min total
         const val MID_PAUSE_DURATION_SECONDS = BATCH_COOLDOWN_SECONDS
         const val BATCH_TASK_LIMIT = CYCLE_TOTAL_TASKS
@@ -2203,6 +2110,52 @@ class AutoTaskEngine(
             val mins = safe / 60
             val secs = safe % 60
             return "%02d:%02d".format(mins, secs)
+        }
+
+        private val BLOCKED_TARGET_IG_SEGMENTS = setOf(
+            "prsocial.app",
+            "prsocial",
+            "prsocialapp",
+            "pr_social",
+            "pr.social",
+            "prsocial_app",
+            "pr-social",
+            "accounts",
+            "legal",
+            "about",
+            "privacy",
+            "explore",
+            "terms",
+            "help",
+            "direct",
+            "developer",
+            "directory",
+            "topics",
+            "locations",
+            "web",
+            "lite",
+            "threads",
+            "api",
+            "graphql",
+            "static",
+            "stories",
+        )
+
+        fun isBlockedTargetInstagramUrl(url: String): Boolean {
+            val trimmed = url.trim().lowercase()
+            if (trimmed.isEmpty()) return true
+            val path = trimmed
+                .replace(Regex("""^https?://[^/]+"""), "")
+                .substringBefore('?')
+                .substringBefore('#')
+                .trim('/')
+            if (path.isEmpty()) return true
+            val parts = path.split('/').filter { it.isNotEmpty() }
+            if (parts.isEmpty()) return true
+            val targetSeg = if (parts[0] == "_u" && parts.size > 1) parts[1] else parts[0]
+            if (targetSeg in BLOCKED_TARGET_IG_SEGMENTS) return true
+            if (targetSeg in setOf("p", "reel", "reels", "tv") && parts.size < 2) return true
+            return false
         }
 
         /**

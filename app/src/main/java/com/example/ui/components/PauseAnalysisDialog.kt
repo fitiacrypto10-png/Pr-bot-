@@ -223,7 +223,7 @@ fun PauseAnalysisDialog(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "Aucune pause enregistrée. PR SRY enchaîne des cycles de 45 tâches suivis d'une pause de 25 min (5 min scroll IG + 20 min repos), tout en enregistrant et respectant les pauses de PR.SOCIAL.",
+                            text = "Aucune pause enregistrée. PR SRY enchaîne des cycles de 45 tâches suivis d'une pause de 25 min (8 min scroll IG + 17 min repos), tout en enregistrant et respectant les pauses de PR.SOCIAL.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextTertiary,
                             modifier = Modifier.padding(12.dp),

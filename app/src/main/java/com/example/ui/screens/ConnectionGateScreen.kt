@@ -110,9 +110,7 @@ import com.example.browser.RestrictedWebViewFactory
 import com.example.browser.WebViewCallbacks
 import com.example.domain.SiteTarget
 import com.example.ui.MainUiState
-import androidx.webkit.Profile
 import com.example.ui.components.BubbleCapabilities
-import com.example.ui.components.MultiAccountEntryCard
 import com.example.ui.components.PrSryAuroraBackdrop
 import com.example.ui.components.PrSryCtaShimmerOverlay
 import com.example.ui.components.PrSryHeroFrame
@@ -162,7 +160,6 @@ fun ConnectionGateScreen(
     isIgnoringBatteryOptimizations: Boolean = true,
     backdropEffectsEnabled: Boolean = true,
     onConnectClick: (SiteTarget) -> Unit,
-    onOpenMultiAccountHub: () -> Unit = {},
     onToggleBubbleEnabled: (Boolean) -> Unit = {},
     onRequestOverlayPermission: () -> Unit = {},
     onOpenBatterySettings: () -> Unit = {},
@@ -404,17 +401,6 @@ fun ConnectionGateScreen(
                     testTag = "connect_instagram_button",
                     modifier = Modifier.staggeredEntrance(index = 5, animateMotion = animateMotion),
                     onClick = { onConnectClick(SiteTarget.INSTAGRAM) },
-                )
-
-                Spacer(Modifier.height(12.dp))
-
-                // 03 Multi-Compte Entry Card (opens dedicated full-screen 4-browser workspace)
-                MultiAccountEntryCard(
-                    slots = uiState.slots,
-                    activatedSlotIds = uiState.activatedSlotIds,
-                    isRunnerRunning = isRunnerRunning,
-                    onOpenHub = onOpenMultiAccountHub,
-                    modifier = Modifier.staggeredEntrance(index = 6, animateMotion = animateMotion),
                 )
 
                 Spacer(Modifier.height(12.dp))
@@ -1055,9 +1041,6 @@ private fun AccountGateCard(
 fun AccountLoginModal(
     site: SiteTarget,
     isConnected: Boolean,
-    profileName: String = Profile.DEFAULT_PROFILE_NAME,
-    slotBadge: String = "N1",
-    slotLabel: String = "Navigateur 1",
     useSoftwareRendering: Boolean = false,
     lastBlockedHost: String?,
     onUrlLoaded: (SiteTarget, String) -> Unit,
@@ -1069,18 +1052,18 @@ fun AccountLoginModal(
 ) {
     BackHandler(onBack = onClose)
 
-    var currentUrl by remember(site, profileName) { mutableStateOf(site.loginUrl) }
-    var progress by remember(site, profileName) { mutableIntStateOf(0) }
-    var pageCommitted by remember(site, profileName) { mutableStateOf(false) }
-    var errorMessage by remember(site, profileName) { mutableStateOf<String?>(null) }
-    var showSlowHint by remember(site, profileName) { mutableStateOf(false) }
-    var loadAttemptToken by remember(site, profileName) { mutableIntStateOf(0) }
-    var webViewGeneration by remember(site, profileName) { mutableIntStateOf(0) }
-    var rendererDead by remember(site, profileName) { mutableStateOf(false) }
-    var rendererCrashCount by remember(site, profileName) { mutableIntStateOf(0) }
-    var pendingStartUrl by remember(site, profileName) { mutableStateOf(site.loginUrl) }
-    var webViewRef by remember(site, profileName) { mutableStateOf<WebView?>(null) }
-    var lastSoftwareMode by remember(site, profileName) { mutableStateOf(useSoftwareRendering) }
+    var currentUrl by remember(site) { mutableStateOf(site.loginUrl) }
+    var progress by remember(site) { mutableIntStateOf(0) }
+    var pageCommitted by remember(site) { mutableStateOf(false) }
+    var errorMessage by remember(site) { mutableStateOf<String?>(null) }
+    var showSlowHint by remember(site) { mutableStateOf(false) }
+    var loadAttemptToken by remember(site) { mutableIntStateOf(0) }
+    var webViewGeneration by remember(site) { mutableIntStateOf(0) }
+    var rendererDead by remember(site) { mutableStateOf(false) }
+    var rendererCrashCount by remember(site) { mutableIntStateOf(0) }
+    var pendingStartUrl by remember(site) { mutableStateOf(site.loginUrl) }
+    var webViewRef by remember(site) { mutableStateOf<WebView?>(null) }
+    var lastSoftwareMode by remember(site) { mutableStateOf(useSoftwareRendering) }
 
     val accent = if (site == SiteTarget.PR_SOCIAL) PrSocialBlue else InstagramMagenta
 
@@ -1166,32 +1149,13 @@ fun AccountLoginModal(
                     }
 
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = site.displayName,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Surface(
-                                color = accent.copy(alpha = 0.2f),
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
-                            ) {
-                                Text(
-                                    text = "$slotBadge · $slotLabel",
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
+                        Text(
+                            text = site.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Filled.Lock,
@@ -1281,7 +1245,7 @@ fun AccountLoginModal(
                 .fillMaxWidth()
                 .background(ObsidianBg),
         ) {
-            key(site, profileName, webViewGeneration) {
+            key(site, webViewGeneration) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
@@ -1341,7 +1305,6 @@ fun AccountLoginModal(
                             attachScriptBridge = false,
                             useSoftwareRendering = useSoftwareRendering,
                             disableDataSaver = true,
-                            profileName = profileName,
                             callbacks = callbacks,
                         ).also {
                             webViewRef = it

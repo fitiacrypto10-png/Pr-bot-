@@ -1,8 +1,6 @@
 package com.example.service
 
 import com.example.browser.AutoRunnerState
-import com.example.domain.BubbleSlotSummary
-import com.example.domain.SiteTarget
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -12,17 +10,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class BubbleOverlaySnapshot(
     val runner: AutoRunnerState = AutoRunnerState(),
-    val activeSite: SiteTarget = SiteTarget.PR_SOCIAL,
     val hasBlockedAlert: Boolean = false,
     val forceClassic: Boolean = false,
     val isAppInForeground: Boolean = false,
-    val activeSlotId: Int = 1,
-    val activeSlotShortCode: String = "N1",
-    val activeSlotLabel: String = "Navigateur 1",
-    val multiProfileSupported: Boolean = false,
-    val activatedCount: Int = 0,
-    val relayModeEnabled: Boolean = true,
-    val slots: List<BubbleSlotSummary> = emptyList(),
 )
 
 sealed interface BubbleOverlayCommand {
@@ -30,9 +20,6 @@ sealed interface BubbleOverlayCommand {
     data object TogglePauseRunner : BubbleOverlayCommand
     data object StopRunner : BubbleOverlayCommand
     data object HideOverlay : BubbleOverlayCommand
-    data class SelectSlot(val slotId: Int) : BubbleOverlayCommand
-    data class SwitchSite(val site: SiteTarget) : BubbleOverlayCommand
-    data object OpenHome : BubbleOverlayCommand
 }
 
 object CreatorLinks {
