@@ -47,7 +47,7 @@ object DataSaverPolicy {
     )
 
     private val LOGIN_OR_CHALLENGE_RE = Regex(
-        """/(?:accounts/login|accounts/signup|accounts/password|challenge|checkpoint|two_factor|security|captcha|recaptcha|hcaptcha|arkose)|login\b|captcha|recaptcha|hcaptcha|arkose|challenges\.cloudflare""",
+        """/(?:accounts/login|accounts/signup|accounts/password|challenge|checkpoint|two_factor|security|captcha|recaptcha|hcaptcha|arkose)|login\b|captcha|recaptcha|hcaptcha|arkose|challenges\.cloudflare|secsdk|verifycenter|puzzle""",
         RegexOption.IGNORE_CASE,
     )
 

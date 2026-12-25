@@ -115,6 +115,7 @@ import com.example.ui.components.PrSryAuroraBackdrop
 import com.example.ui.components.PrSryCtaShimmerOverlay
 import com.example.ui.components.PrSryHeroFrame
 import com.example.ui.components.PrSryMotionHeader
+import com.example.ui.components.SocialNetworksSection
 import com.example.ui.components.staggeredEntrance
 import com.example.ui.theme.BlockedRose
 import com.example.ui.theme.BlockedRoseContainer
@@ -137,6 +138,7 @@ import com.example.ui.theme.RoyaleGoldContainer
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.WarnAmber
 import com.example.ui.theme.WarnAmberContainer
 import com.kyant.backdrop.Backdrop
@@ -291,6 +293,12 @@ fun ConnectionGateScreen(
                             accent = InstagramMagenta,
                             connected = uiState.isInstagramConnected,
                         )
+                        DomainChip(
+                            backdrop = screenBackdrop,
+                            label = "tiktok.com",
+                            accent = TikTokCyan,
+                            connected = uiState.isTikTokConnected,
+                        )
                     }
                 }
 
@@ -324,7 +332,11 @@ fun ConnectionGateScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = stringResource(R.string.gate_progress_label, uiState.connectedCount),
+                            text = stringResource(
+                                R.string.gate_progress_label,
+                                uiState.connectedCount,
+                                uiState.connectedSocialCount,
+                            ),
                             style = MaterialTheme.typography.titleSmall,
                             color = if (uiState.canUnlockBrowser) EmeraldText else TextSecondary,
                         )
@@ -379,28 +391,13 @@ fun ConnectionGateScreen(
 
                 Spacer(Modifier.height(12.dp))
 
-                // Instagram Card (02)
-                AccountGateCard(
+                // Social Networks Selector Card (02): Instagram + TikTok + locked "Bientôt"
+                SocialNetworksSection(
                     backdrop = screenBackdrop,
-                    enablePressPhysics = !isNormalMode,
-                    stepNumber = stringResource(R.string.gate_step_ig),
-                    title = stringResource(R.string.gate_ig_name),
-                    domain = stringResource(R.string.gate_ig_domain),
-                    description = stringResource(R.string.gate_ig_desc),
-                    accentColor = InstagramMagenta,
-                    accentContainer = InstagramContainer,
-                    isConnected = uiState.isInstagramConnected,
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Outlined.PhotoCamera,
-                            contentDescription = null,
-                            tint = InstagramMagenta,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    },
-                    testTag = "connect_instagram_button",
+                    isInstagramConnected = uiState.isInstagramConnected,
+                    isTikTokConnected = uiState.isTikTokConnected,
+                    onConnectClick = onConnectClick,
                     modifier = Modifier.staggeredEntrance(index = 5, animateMotion = animateMotion),
-                    onClick = { onConnectClick(SiteTarget.INSTAGRAM) },
                 )
 
                 Spacer(Modifier.height(12.dp))
@@ -1065,7 +1062,11 @@ fun AccountLoginModal(
     var webViewRef by remember(site) { mutableStateOf<WebView?>(null) }
     var lastSoftwareMode by remember(site) { mutableStateOf(useSoftwareRendering) }
 
-    val accent = if (site == SiteTarget.PR_SOCIAL) PrSocialBlue else InstagramMagenta
+    val accent = when (site) {
+        SiteTarget.PR_SOCIAL -> PrSocialBlue
+        SiteTarget.INSTAGRAM -> InstagramMagenta
+        SiteTarget.TIKTOK -> TikTokCyan
+    }
 
     // Cleanly recreate WebView when toggling compatibility software rendering mode
     LaunchedEffect(useSoftwareRendering) {
@@ -1574,6 +1575,14 @@ fun AccountLoginModal(
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isConnected) EmeraldText else TextSecondary,
                 )
+                if (site == SiteTarget.TIKTOK && !isConnected) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.login_tiktok_captcha_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TikTokCyan.copy(alpha = 0.85f),
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = { onConfirmSession(site) },

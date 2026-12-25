@@ -61,9 +61,15 @@
       }
     }
 
-    var otherNetworkRe = /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
-    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏]+/i;
+    var targetNetwork = (window.__pbTargetNetwork === 'tiktok') ? 'tiktok' : 'instagram';
+    var isTiktokTarget = targetNetwork === 'tiktok';
+    var otherNetworkRe = isTiktokTarget
+      ? /\b(?:Instagram|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i
+      : /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
+    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Aimer)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏 ]+/i;
     var igTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
+    var ttTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like|S['’]abonner|Aimer)\s+(?:sur|on)\s+Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like|S['’]abonner|Aimer)/i;
+    var targetTaskTitleRe = isTiktokTarget ? ttTaskTitleRe : igTaskTitleRe;
     var screenshotTaskRe = /Ajoutez une capture d['’][ée]cran|Ajouter une capture|Upload(?: a)? screenshot|Add(?: a)? screenshot|screenshot required/i;
 
     function findSheetClose(root) {
@@ -168,10 +174,15 @@
       return best;
     }
 
-    function trySelectInstagramTab() {
-      if (window.__pbIgTabTried) return false;
+    function trySelectTargetTab() {
+      if (isTiktokTarget) {
+        if (window.__pbTtTabTried) return false;
+      } else {
+        if (window.__pbIgTabTried) return false;
+      }
       var allButtons = document.querySelectorAll('button, a, [role="tab"], [role="button"]');
       var explicitIgTab = null;
+      var explicitTtTab = null;
       var allTab = null;
       for (var i = 0; i < allButtons.length; i++) {
         var el = allButtons[i];
@@ -195,6 +206,9 @@
         if (!explicitIgTab && /instagram/i.test(meta) && txt.length <= 40) {
           explicitIgTab = el;
         }
+        if (!explicitTtTab && /tik\s*tok/i.test(meta) && txt.length <= 40) {
+          explicitTtTab = el;
+        }
         if (!allTab && /^(?:Tous|All)(?:\s+\d+)?$/i.test(txt)) {
           allTab = el;
         }
@@ -206,6 +220,22 @@
         if (/\b(?:active|selected|current)\b/.test(cls)) return true;
         return false;
       }
+
+      if (isTiktokTarget) {
+        if (explicitTtTab && !isTabActive(explicitTtTab)) {
+          window.__pbTtTabTried = 1;
+          scrollAndClick(explicitTtTab);
+          return true;
+        }
+        // Fallback: if Instagram (or another filter tab) is active without an explicit TikTok pill, switch to "Tous" so TikTok tasks show!
+        if (!explicitTtTab && allTab && !isTabActive(allTab)) {
+          window.__pbTtTabTried = 1;
+          scrollAndClick(allTab);
+          return true;
+        }
+        return false;
+      }
+
       if (explicitIgTab && !isTabActive(explicitIgTab)) {
         window.__pbIgTabTried = 1;
         scrollAndClick(explicitIgTab);
@@ -240,6 +270,10 @@
         }
       }
       return false;
+    }
+
+    function trySelectInstagramTab() {
+      return trySelectTargetTab();
     }
 
     var password = document.querySelector('input[type=password]');
@@ -279,23 +313,23 @@
       return JSON.stringify({ r: 'inprogress_alert' });
     }
 
-    // STRICT INSTAGRAM-ONLY GUARD on any already-open task panel (closes TikTok / LinkedIn / X / screenshot sheets immediately!).
+    // STRICT TARGET-NETWORK GUARD on any already-open task panel (closes wrong-network / screenshot sheets immediately!).
     var spotsTakenRe = /Toutes les places sont prises|derni[èe]re place|plus de places|aucune place|All spots (?:are )?taken|last spot|no spots? (?:left|available)/i;
     var openPanel = findOpenTaskPanel();
     if (openPanel) {
       var openHeading = headingOfPanel(openPanel);
       var openText = (openPanel.innerText || '').replace(/\s+/g, ' ').trim();
       var openIsOther = (openHeading && otherNetworkRe.test(openHeading))
-        || (openHeading && !igTaskTitleRe.test(openHeading))
-        || (!openHeading && otherNetworkRe.test(openText) && !igTaskTitleRe.test(openText))
+        || (openHeading && !targetTaskTitleRe.test(openHeading))
+        || (!openHeading && otherNetworkRe.test(openText) && !targetTaskTitleRe.test(openText))
         || screenshotTaskRe.test(openText);
       if (openIsOther) {
         var badClose = findSheetClose(openPanel);
         if (badClose) scrollAndClick(badClose);
         return JSON.stringify({ r: 'closed', wrongNetwork: true, heading: (openHeading || '').slice(0, 80) });
       }
-      // Fast chaining on Instagram sheets where all spots are already taken!
-      if (spotsTakenRe.test(openText) && igTaskTitleRe.test(openHeading || openText)) {
+      // Fast chaining on target sheets where all spots are already taken!
+      if (spotsTakenRe.test(openText) && targetTaskTitleRe.test(openHeading || openText)) {
         var nextOnFull = find(/T[âa]che suivante|Next task/i);
         if (nextOnFull && openPanel.contains(nextOnFull)) {
           scrollAndClick(nextOnFull);
@@ -316,17 +350,17 @@
       return JSON.stringify({ r: 'pending_verify', k: pendingKind });
     }
 
-    // Si une fiche Instagram est deja ouverte avec "Commencer" / "Start task", on l'analyse directement.
+    // Si une fiche cible est deja ouverte avec "Commencer" / "Start task", on l'analyse directement.
     var alreadyOpenStart = find(/(?:^|\s)(?:Commencer|D[ée]marrer|Start task|Begin task)\b|^Start$/i);
     if (alreadyOpenStart) {
       return JSON.stringify({ r: 'open_panel' });
     }
 
-    // Fiche Instagram ouverte sans Commencer ni Vérifier : enchaîner directement sur Tâche suivante si disponible.
+    // Fiche cible ouverte sans Commencer ni Vérifier : enchaîner directement sur Tâche suivante si disponible.
     if (openPanel) {
-      var nextOnOpenIg = find(/T[âa]che suivante|Next task/i);
-      if (nextOnOpenIg && openPanel.contains(nextOnOpenIg) && igTaskTitleRe.test(headingOfPanel(openPanel))) {
-        scrollAndClick(nextOnOpenIg);
+      var nextOnOpenTarget = find(/T[âa]che suivante|Next task/i);
+      if (nextOnOpenTarget && openPanel.contains(nextOnOpenTarget) && targetTaskTitleRe.test(headingOfPanel(openPanel))) {
+        scrollAndClick(nextOnOpenTarget);
         return JSON.stringify({ r: 'next_task' });
       }
     }
@@ -338,15 +372,15 @@
       return JSON.stringify({ r: 'closed' });
     }
 
-    // Force PR.SOCIAL onto the Instagram filter tab before scanning tasks or Continuer buttons!
+    // Force PR.SOCIAL onto the active target filter tab before scanning tasks or Continuer buttons!
     if (trySelectInstagramTab()) {
       window.__pbScroll = 0;
       window.__pbSorted = 0;
       window.__pbSortAttempts = 0;
-      return JSON.stringify({ r: 'scrolled', tab: 'instagram' });
+      return JSON.stringify({ r: 'scrolled', tab: targetNetwork });
     }
 
-    // Tache en cours : Continuer / Continue UNIQUEMENT si la carte appartient explicitement a Instagram (Follow/Like)!
+    // Tache en cours : Continuer / Continue UNIQUEMENT si la carte appartient explicitement au reseau cible (Follow/Like)!
     if (!window.__pbSkipContinue) {
       var allElsCont = els();
       var contAllowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !window.__pbAllowLike;
@@ -363,8 +397,12 @@
         if (otherNetworkRe.test(cTitle) || screenshotTaskRe.test(cCardText)) {
           continue; // Never reopen LinkedIn / TikTok / X / screenshot tasks!
         }
-        var cIsFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(cTitle);
-        var cIsLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(cTitle) && !cIsFollow;
+        var cIsFollow = isTiktokTarget
+          ? /(?:Abonnement|Follow|S['’]abonner)\s+(?:sur|on)\s+Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|Follow|S['’]abonner)/i.test(cTitle)
+          : /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(cTitle);
+        var cIsLike = isTiktokTarget
+          ? /(?:J['’]aime|Like|Aimer)\s+(?:sur|on)\s+Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:J['’]aime|Like|Aimer)/i.test(cTitle) && !cIsFollow
+          : /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(cTitle) && !cIsFollow;
         if ((!cIsFollow && !cIsLike) || (cIsFollow && !contAllowFollow) || (cIsLike && !contAllowLike)) {
           continue;
         }
@@ -432,10 +470,21 @@
       return /\binstagram\b|\big\b/i.test(String(raw || ''));
     }
 
+    function isTikTokText(raw) {
+      return /\btik\s*tok\b/i.test(String(raw || ''));
+    }
+
+    function isTargetPlatformText(raw) {
+      return isTiktokTarget ? isTikTokText(raw) : isInstagramText(raw);
+    }
+
     function isOtherPlatformText(raw) {
       var s = String(raw || '');
       if (!s) return false;
-      if (/\b(?:twitter|tik\s*tok|you\s*tube|face\s*book|snap\s*chat|tele\s*gram|threads|linked\s*in|reddit|pinterest|discord|spotify|twitch|vkontakte|rumble|kick)\b/i.test(s)) {
+      var namedRe = isTiktokTarget
+        ? /\b(?:instagram|twitter|you\s*tube|face\s*book|snap\s*chat|tele\s*gram|threads|linked\s*in|reddit|pinterest|discord|spotify|twitch|vkontakte|rumble|kick)\b/i
+        : /\b(?:twitter|tik\s*tok|you\s*tube|face\s*book|snap\s*chat|tele\s*gram|threads|linked\s*in|reddit|pinterest|discord|spotify|twitch|vkontakte|rumble|kick)\b/i;
+      if (namedRe.test(s)) {
         return true;
       }
       if (/𝕏/.test(s)) {
@@ -470,10 +519,14 @@
       var headlineRe = /Une pause pour prot[ée]ger vos comptes|Limite horaire atteinte|Limite journali[èe]re atteinte|pause to protect your accounts|hourly limit reached|daily limit reached/i;
       var stopExpandRe = /\$\s*\d+[.,]\d+|(?:Commentaire|Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+(?:Instagram|X|Twitter|TikTok|YouTube|Facebook|Snapchat|Telegram)|il y a\s+\d+\s*(?:min|h|heure|jour|sec)|\bago\b/i;
 
-      // Determine whether the page currently shows Instagram tasks vs only other-platform tasks.
-      var hasVisibleIgTasks = /(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment)\s+(?:sur|on)\s+Instagram/i.test(bodyTextNow);
-      var hasVisibleOtherTasks = /(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment)\s+(?:sur|on)\s+(?:X|Twitter|TikTok|YouTube|Facebook|Snapchat|Telegram|Threads|LinkedIn|Reddit|Pinterest)\b/i.test(bodyTextNow);
-      var onlyOtherPlatformFeed = hasVisibleOtherTasks && !hasVisibleIgTasks;
+      // Determine whether the page currently shows target tasks vs only other-platform tasks.
+      var hasVisibleTargetTasks = isTiktokTarget
+        ? /(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment|S['’]abonner)\s+(?:sur|on)\s+Tik\s*Tok/i.test(bodyTextNow)
+        : /(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment)\s+(?:sur|on)\s+Instagram/i.test(bodyTextNow);
+      var hasVisibleOtherTasks = isTiktokTarget
+        ? /(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment)\s+(?:sur|on)\s+(?:Instagram|X|Twitter|YouTube|Facebook|Snapchat|Telegram|Threads|LinkedIn|Reddit|Pinterest)\b/i.test(bodyTextNow)
+        : /(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment)\s+(?:sur|on)\s+(?:X|Twitter|TikTok|YouTube|Facebook|Snapchat|Telegram|Threads|LinkedIn|Reddit|Pinterest)\b/i.test(bodyTextNow);
+      var onlyOtherPlatformFeed = hasVisibleOtherTasks && !hasVisibleTargetTasks;
 
       var nodes = document.querySelectorAll('div, section, article, aside, p, span, h2, h3, h4');
       var candidates = [];
@@ -491,7 +544,7 @@
       candidates.sort(function (a, b) { return a.len - b.len; });
 
       var seenCards = [];
-      var igMatchResult = null;
+      var targetMatchResult = null;
       var genericMatchResult = null;
 
       for (var ci = 0; ci < candidates.length; ci++) {
@@ -507,30 +560,28 @@
         seenCards.push(card);
 
         var cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
-        var cardHasIg = isInstagramText(cardText);
+        var cardHasTarget = isTargetPlatformText(cardText);
         var cardHasOther = isOtherPlatformText(cardText);
 
-        // HARD FILTER: Ignore any pause banner targeting X / Twitter / TikTok / YouTube / etc.
-        if (cardHasOther && !cardHasIg) {
+        // HARD FILTER: Ignore any pause banner targeting a non-target platform.
+        if (cardHasOther && !cardHasTarget) {
           continue;
         }
 
-        // Also inspect immediate parent context (short header wrapper) for non-Instagram platform labels.
-        if (!cardHasIg && card.parentElement && card.parentElement !== document.body) {
+        // Also inspect immediate parent context (short header wrapper) for non-target platform labels.
+        if (!cardHasTarget && card.parentElement && card.parentElement !== document.body) {
           var parentTxt = (card.parentElement.innerText || '').replace(/\s+/g, ' ').trim();
-          if (parentTxt.length <= 320 && isOtherPlatformText(parentTxt) && !isInstagramText(parentTxt)) {
+          if (parentTxt.length <= 320 && isOtherPlatformText(parentTxt) && !isTargetPlatformText(parentTxt)) {
             continue;
           }
         }
 
-        // If a banner does not explicitly mention Instagram and the visible feed is strictly another platform, ignore it.
-        if (!cardHasIg && onlyOtherPlatformFeed) {
+        // If a banner does not explicitly mention target network and the visible feed is strictly another platform, ignore it.
+        if (!cardHasTarget && onlyOtherPlatformFeed) {
           continue;
         }
 
-        // If a generic banner mentions NO platform while other platforms' tasks are NOT isolated,
-        // still allow only if it looks like an actual Instagram limit banner (not mixed with X/TikTok).
-        if (!cardHasIg && cardHasOther) {
+        if (!cardHasTarget && cardHasOther) {
           continue;
         }
 
@@ -610,21 +661,21 @@
         var parsed = {
           pauseSeconds: secs,
           scope: scope,
-          platform: cardHasIg ? 'instagram' : 'generic',
+          platform: cardHasTarget ? targetNetwork : 'generic',
           durationSource: durationSource,
           durationText: durationText,
           hint: cardText.slice(0, 140)
         };
 
-        if (cardHasIg) {
-          igMatchResult = parsed;
-          break; // Highest priority: explicit Instagram pause banner
+        if (cardHasTarget) {
+          targetMatchResult = parsed;
+          break; // Highest priority: explicit target network pause banner
         } else if (!genericMatchResult) {
           genericMatchResult = parsed;
         }
       }
 
-      return igMatchResult || genericMatchResult;
+      return targetMatchResult || genericMatchResult;
     }
 
     var prPause = detectPrPauseBanner();
@@ -716,8 +767,12 @@
       window.__pbSorted = 1;
     }
 
-    var reFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i;
-    var reLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i;
+    var reFollow = isTiktokTarget
+      ? /(?:Abonnement|Follow|S['’]abonner)\s+(?:sur|on)\s+Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|Follow|S['’]abonner)/i
+      : /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i;
+    var reLike = isTiktokTarget
+      ? /(?:J['’]aime|Like|Aimer)\s+(?:sur|on)\s+Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:J['’]aime|Like|Aimer)/i
+      : /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i;
 
     var list = els();
     var newFollow = null;

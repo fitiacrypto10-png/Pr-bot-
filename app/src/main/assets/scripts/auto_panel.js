@@ -57,8 +57,12 @@
       }
     }
 
-    var otherNetworkRe = /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
-    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏]+/i;
+    var targetNetwork = (window.__pbTargetNetwork === 'tiktok') ? 'tiktok' : 'instagram';
+    var isTiktokTarget = targetNetwork === 'tiktok';
+    var otherNetworkRe = isTiktokTarget
+      ? /\b(?:Instagram|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i
+      : /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
+    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Aimer)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏 ]+/i;
     var screenshotTaskRe = /Ajoutez une capture d['’][ée]cran|Ajouter une capture|Upload(?: a)? screenshot|Add(?: a)? screenshot|screenshot required/i;
 
     function findSheetClose(root) {
@@ -209,11 +213,17 @@
     var isSpotsTaken = spotsTakenRe.test(text);
     var isExpiredOrDone = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|indisponible|plus\s+disponible|termin[ée]e|d[ée]j[àa]\s+effectu[ée]e|already\s+(?:completed|done|submitted)|no\s+longer\s+available|unavailable|expired|task\s+(?:closed|ended)/i.test(text);
 
-    // STRICT INSTAGRAM-ONLY CLASSIFICATION using the isolated sheet title first!
+    // STRICT TARGET-NETWORK CLASSIFICATION using the isolated sheet title first!
     var titleToCheck = headingText || text;
-    var isFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(titleToCheck);
-    var isLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(titleToCheck) && !isFollow;
-    var isComment = /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(titleToCheck);
+    var isFollow = isTiktokTarget
+      ? /(?:Abonnement|Follow|S['’]abonner)\s+(?:sur|on)\s+Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|Follow|S['’]abonner)/i.test(titleToCheck)
+      : /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(titleToCheck);
+    var isLike = isTiktokTarget
+      ? /(?:J['’]aime|Like|Aimer)\s+(?:sur|on)\s+Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:J['’]aime|Like|Aimer)/i.test(titleToCheck) && !isFollow
+      : /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(titleToCheck) && !isFollow;
+    var isComment = isTiktokTarget
+      ? /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Tik\s*Tok/i.test(titleToCheck)
+      : /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(titleToCheck);
     var isOtherNetwork = otherNetworkRe.test(titleToCheck);
     var isScreenshot = !!uploadShot || screenshotTaskRe.test(text);
     var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !window.__pbAllowLike;

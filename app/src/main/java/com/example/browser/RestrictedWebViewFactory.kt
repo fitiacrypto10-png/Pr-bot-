@@ -121,6 +121,14 @@ object RestrictedWebViewFactory {
             return null
         }
 
+        if (lower.startsWith("tiktok://") || lower.startsWith("snssdk1233://")) {
+            val uniqueId = Regex("""[?&]unique_id=([A-Za-z0-9_.]+)""").find(trimmed)
+            if (uniqueId != null) {
+                return "https://www.tiktok.com/@${uniqueId.groupValues[1]}"
+            }
+            return null
+        }
+
         return null
     }
 

@@ -76,6 +76,7 @@ import com.example.ui.theme.RoyaleGold
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.WarnAmber
 import com.example.ui.theme.WarnAmberContainer
 import java.text.SimpleDateFormat
@@ -213,6 +214,14 @@ fun ConsoleAndAccountsScreen(
                             accent = InstagramMagenta,
                             connected = uiState.isInstagramConnected,
                             onReconnect = { onReconnectSite(SiteTarget.INSTAGRAM) },
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        AccountStatusRow(
+                            label = "TikTok",
+                            domain = "tiktok.com",
+                            accent = TikTokCyan,
+                            connected = uiState.isTikTokConnected,
+                            onReconnect = { onReconnectSite(SiteTarget.TIKTOK) },
                         )
 
                         Spacer(Modifier.height(12.dp))

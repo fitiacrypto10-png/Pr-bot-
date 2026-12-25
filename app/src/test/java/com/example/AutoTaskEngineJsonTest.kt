@@ -4,6 +4,7 @@ import android.webkit.WebView
 import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
 import com.example.browser.BundledScripts
+import com.example.browser.NetworkPriority
 import com.example.browser.PrPauseAnalysisSummary
 import com.example.browser.PrPauseEvent
 import com.example.browser.RunnerPhase
@@ -284,9 +285,9 @@ class AutoTaskEngineJsonTest {
     }
 
     @Test
-    fun allFifteenBundledScriptsAreActiveLoadableAndClean() {
+    fun allBundledScriptsAreActiveLoadableAndClean() {
         val appContext = RuntimeEnvironment.getApplication()
-        assertEquals(15, BundledScripts.all.size)
+        assertEquals(17, BundledScripts.all.size)
         for (meta in BundledScripts.all) {
             assertTrue("${meta.filename} should be active by default", meta.enabledInQuickBar)
             val src = BundledScripts.loadSource(appContext, meta.filename)
@@ -561,8 +562,9 @@ class AutoTaskEngineJsonTest {
 
         val engine = readFile("src/main/java/com/example/browser/AutoTaskEngine.kt")
         val callCount = Regex("""cancelCurrentPrTask\(prView\)""").findAll(engine).count()
-        assertEquals("AutoTaskEngine must only cancel on unavailable (restricted/broken) and expired", 3, callCount)
+        assertEquals("AutoTaskEngine must only cancel on unavailable (restricted/broken IG/TT) and expired", 4, callCount)
         assertTrue(engine.contains("Profil Instagram restreint / limite d'âge — tâche annulée sur PR.SOCIAL."))
+        assertTrue(engine.contains("Compte ou vidéo TikTok introuvable/privée — tâche annulée sur PR.SOCIAL."))
     }
 
     @Test
@@ -594,8 +596,8 @@ class AutoTaskEngineJsonTest {
         assertTrue("auto_link must never fall back to document-wide Instagram links", !link.contains("searchScope(document)"))
         assertTrue("auto_link must block non-Instagram/screenshot modals", link.contains("wrongNetwork: true"))
         assertTrue(
-            "auto_link must only click Next task on verified Instagram spots-taken/expired sheets",
-            link.contains("igTaskTitleRe.test(modalHeading) && (spotsTakenRe.test(modal) || expiredInModal)")
+            "auto_link must only click Next task on verified target-platform spots-taken/expired sheets",
+            link.contains("targetTaskTitleRe.test(modalHeading) && (spotsTakenRe.test(modal) || expiredInModal)")
         )
 
         val verify = readFile("src/main/assets/scripts/auto_verify.js")
@@ -632,5 +634,35 @@ class AutoTaskEngineJsonTest {
         assertTrue("auto_link must reject dialogs containing 4+ task prices", link.contains("dPrices && dPrices.length >= 4"))
         assertTrue("auto_link must prefer post/reel links on Like tasks", link.contains("if (postLink) return { link: postLink, mismatch: null };"))
         assertTrue("auto_link must recognize /username/p/ and /username/reel/ URLs as posts", link.contains("segs.length >= 2 && /^(?:p|reel|reels|tv)$/.test(segs[1])"))
+        assertTrue("auto_link must extract TikTok links when __pbTargetNetwork is tiktok", link.contains("tiktokUrl") && link.contains("extractTargetLink"))
+    }
+
+    @Test
+    fun blocksPrSocialOwnTikTokAccountAndGenericUrls() {
+        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/@prsocial.app"))
+        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/prsocial"))
+        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/login"))
+        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/explore"))
+        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/foryou"))
+        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/video/"))
+        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/"))
+
+        assertFalse(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/@creator_tt"))
+        assertFalse(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/@creator_tt/video/7401234567890"))
+        assertFalse(AutoTaskEngine.isBlockedTargetTikTokUrl("https://vm.tiktok.com/ZMrAbCdEf/"))
+    }
+
+    @Test
+    fun tiktokFirstBetaDefaultsAndPlatformPauseFiltering() {
+        val defaultState = AutoRunnerState()
+        assertEquals(NetworkPriority.TIKTOK_FIRST, defaultState.networkPriority)
+        assertEquals(SiteTarget.TIKTOK, defaultState.activeTargetNetwork)
+
+        assertTrue(AutoTaskEngine.isPauseForOtherPlatform("Pause Instagram 5 min", targetNetwork = SiteTarget.TIKTOK))
+        assertFalse(AutoTaskEngine.isPauseForOtherPlatform("Pause TikTok 5 min", targetNetwork = SiteTarget.TIKTOK))
+        assertFalse(AutoTaskEngine.isPauseForOtherPlatform("Limite horaire atteinte", targetNetwork = SiteTarget.TIKTOK))
+
+        assertTrue(AutoTaskEngine.isPauseForOtherPlatform("Pause TikTok 5 min", targetNetwork = SiteTarget.INSTAGRAM))
+        assertFalse(AutoTaskEngine.isPauseForOtherPlatform("Pause Instagram 5 min", targetNetwork = SiteTarget.INSTAGRAM))
     }
 }

@@ -68,9 +68,15 @@
       }
     }
 
-    var otherNetworkRe = /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
-    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏]+/i;
+    var targetNetwork = (window.__pbTargetNetwork === 'tiktok') ? 'tiktok' : 'instagram';
+    var isTiktokTarget = targetNetwork === 'tiktok';
+    var otherNetworkRe = isTiktokTarget
+      ? /\b(?:Instagram|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i
+      : /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
+    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Aimer)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏 ]+/i;
     var igTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
+    var ttTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like|S['’]abonner|Aimer)\s+(?:sur|on)\s+Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like|S['’]abonner|Aimer)/i;
+    var targetTaskTitleRe = isTiktokTarget ? ttTaskTitleRe : igTaskTitleRe;
 
     function findPanel(anchor) {
       var dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal.show, .modal');
@@ -126,12 +132,14 @@
     if (start) {
       var panel = findPanel(start);
       var heading = headingOf(panel);
-      var isIg = !!heading && igTaskTitleRe.test(heading) && !otherNetworkRe.test(heading);
-      var isComment = /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(heading);
-      if (!isIg || isComment) {
+      var isTarget = !!heading && targetTaskTitleRe.test(heading) && !otherNetworkRe.test(heading);
+      var isComment = isTiktokTarget
+        ? /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Tik\s*Tok/i.test(heading)
+        : /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(heading);
+      if (!isTarget || isComment) {
         var closeBtn = findClose(panel);
         if (closeBtn) safeClick(closeBtn);
-        return JSON.stringify({ r: 'skipped', reason: 'non_instagram', heading: heading.slice(0, 80) });
+        return JSON.stringify({ r: 'skipped', reason: isTiktokTarget ? 'non_tiktok' : 'non_instagram', heading: heading.slice(0, 80) });
       }
       safeClick(start);
       return JSON.stringify({ r: 'started' });
@@ -143,7 +151,7 @@
       var nPanel = findPanel(nextTaskBtn);
       var nHeading = headingOf(nPanel);
       var nText = nPanel ? (nPanel.innerText || '').replace(/\s+/g, ' ').trim() : '';
-      if (nHeading && igTaskTitleRe.test(nHeading) && !otherNetworkRe.test(nHeading) && spotsTakenRe.test(nText)) {
+      if (nHeading && targetTaskTitleRe.test(nHeading) && !otherNetworkRe.test(nHeading) && spotsTakenRe.test(nText)) {
         safeClick(nextTaskBtn);
         return JSON.stringify({ r: 'next_task', spotsTaken: true });
       }

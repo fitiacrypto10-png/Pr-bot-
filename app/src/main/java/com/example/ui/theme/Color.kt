@@ -28,6 +28,10 @@ val InstagramMagenta = Color(0xFFF04E8E)
 val InstagramSunset = Color(0xFFFF7A45)
 val InstagramContainer = Color(0xFF331325)
 
+val TikTokCyan = Color(0xFF25F4EE)
+val TikTokRose = Color(0xFFFE2C55)
+val TikTokContainer = Color(0xFF10242A)
+
 val BlockedRose = Color(0xFFF43F5E)
 val BlockedRoseContainer = Color(0xFF36121C)
 

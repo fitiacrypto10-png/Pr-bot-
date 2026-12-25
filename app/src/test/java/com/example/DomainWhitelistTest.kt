@@ -76,4 +76,37 @@ class DomainWhitelistTest {
             )
         )
     }
+
+    @Test
+    fun allowsOfficialTikTokHttpsUrlsAndDetectsCookies() {
+        val tt = DomainWhitelist.validateUrl("https://www.tiktok.com/@creator")
+        assertTrue(tt.isAllowed)
+        assertEquals(SiteTarget.TIKTOK, tt.matchedSite)
+
+        val ttMobile = DomainWhitelist.validateUrl("https://m.tiktok.com/v/123456.html")
+        assertTrue(ttMobile.isAllowed)
+        assertEquals(SiteTarget.TIKTOK, ttMobile.matchedSite)
+
+        assertFalse(DomainWhitelist.validateUrl("http://www.tiktok.com/").isAllowed)
+        assertFalse(DomainWhitelist.validateUrl("https://tiktok.com.evil.com/").isAllowed)
+
+        assertTrue(
+            DomainWhitelist.detectSessionFromCookies(
+                SiteTarget.TIKTOK,
+                "ttwid=abc; sessionid_ss=xyz123"
+            )
+        )
+        assertTrue(
+            DomainWhitelist.detectSessionFromCookies(
+                SiteTarget.TIKTOK,
+                "sid_tt=token987"
+            )
+        )
+        assertFalse(
+            DomainWhitelist.detectSessionFromCookies(
+                SiteTarget.TIKTOK,
+                "ttwid=abc; tt_webid_v2=999"
+            )
+        )
+    }
 }

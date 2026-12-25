@@ -20,6 +20,10 @@ class SessionPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_IG_CONFIRMED, false)
         set(value) = prefs.edit().putBoolean(KEY_IG_CONFIRMED, value).apply()
 
+    var tiktokConfirmed: Boolean
+        get() = prefs.getBoolean(KEY_TT_CONFIRMED, false)
+        set(value) = prefs.edit().putBoolean(KEY_TT_CONFIRMED, value).apply()
+
     var bubbleEnabled: Boolean
         get() = prefs.getBoolean(KEY_BUBBLE_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_BUBBLE_ENABLED, value).apply()
@@ -96,6 +100,7 @@ class SessionPreferences(context: Context) {
     companion object {
         private const val KEY_PR_CONFIRMED = "pr_social_confirmed"
         private const val KEY_IG_CONFIRMED = "instagram_confirmed"
+        private const val KEY_TT_CONFIRMED = "tiktok_confirmed"
         private const val KEY_BUBBLE_ENABLED = "bubble_enabled"
         private const val KEY_BUBBLE_FORCE_CLASSIC = "bubble_force_classic"
         private const val KEY_WEBVIEW_SOFTWARE_MODE = "webview_software_mode"

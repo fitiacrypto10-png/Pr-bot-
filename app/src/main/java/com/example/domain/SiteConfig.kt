@@ -20,17 +20,25 @@ enum class SiteTarget(
         homeUrl = "https://www.instagram.com/",
         loginUrl = "https://www.instagram.com/",
     ),
+    TIKTOK(
+        displayName = "TikTok",
+        primaryDomain = "tiktok.com",
+        homeUrl = "https://www.tiktok.com/",
+        loginUrl = "https://www.tiktok.com/login",
+    ),
 }
 
 enum class ScriptTarget(val storageKey: String, val displayLabel: String) {
     PR_SOCIAL("PR_SOCIAL", "PR.SOCIAL"),
     INSTAGRAM("INSTAGRAM", "Instagram"),
-    BOTH("BOTH", "Les deux");
+    TIKTOK("TIKTOK", "TikTok"),
+    BOTH("BOTH", "Tous");
 
     fun matches(site: SiteTarget): Boolean = when (this) {
         BOTH -> true
         PR_SOCIAL -> site == SiteTarget.PR_SOCIAL
         INSTAGRAM -> site == SiteTarget.INSTAGRAM
+        TIKTOK -> site == SiteTarget.TIKTOK
     }
 
     companion object {
@@ -48,12 +56,13 @@ data class ValidationResult(
 
 /**
  * Strict navigation guard ensuring top-level WebView pages can ONLY load
- * HTTPS URLs belonging to pr.social or instagram.com (and their official subdomains).
+ * HTTPS URLs belonging to pr.social, instagram.com, or tiktok.com (and their official subdomains).
  */
 object DomainWhitelist {
     private val allowedDomains: Map<String, SiteTarget> = mapOf(
         "pr.social" to SiteTarget.PR_SOCIAL,
         "instagram.com" to SiteTarget.INSTAGRAM,
+        "tiktok.com" to SiteTarget.TIKTOK,
     )
 
     val allowedDomainList: List<String> = allowedDomains.keys.toList()
@@ -132,6 +141,13 @@ object DomainWhitelist {
         return when (site) {
             SiteTarget.INSTAGRAM -> {
                 pairs.containsKey("ds_user_id") || pairs.containsKey("sessionid")
+            }
+            SiteTarget.TIKTOK -> {
+                pairs.containsKey("sessionid") ||
+                    pairs.containsKey("sessionid_ss") ||
+                    pairs.containsKey("sid_tt") ||
+                    pairs.containsKey("uid_tt") ||
+                    pairs.containsKey("sid_guard")
             }
             SiteTarget.PR_SOCIAL -> {
                 pairs.keys.any { key ->

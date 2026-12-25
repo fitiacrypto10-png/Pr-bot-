@@ -9,6 +9,7 @@ import com.example.browser.AdminSecurity
 import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
 import com.example.browser.DataSaverPolicy
+import com.example.browser.NetworkPriority
 import com.example.browser.TaskMode
 import com.example.browser.UpdateAnnouncement
 import com.example.browser.UpdateChecker
@@ -74,12 +75,14 @@ data class ScriptRunEvent(
 data class MainUiState(
     val isPrSocialConnected: Boolean = false,
     val isInstagramConnected: Boolean = false,
+    val isTikTokConnected: Boolean = false,
     val isBrowserUnlocked: Boolean = false,
     val activeLoginSheet: SiteTarget? = null,
     val activeMainTab: MainTab = MainTab.BROWSER,
     val activeBrowserSite: SiteTarget = SiteTarget.PR_SOCIAL,
     val prTabState: BrowserTabState = BrowserTabState(currentUrl = SiteTarget.PR_SOCIAL.homeUrl),
     val igTabState: BrowserTabState = BrowserTabState(currentUrl = SiteTarget.INSTAGRAM.homeUrl),
+    val ttTabState: BrowserTabState = BrowserTabState(currentUrl = SiteTarget.TIKTOK.homeUrl),
     val lastBlockedBannerHost: String? = null,
     val blockedAttempts: List<BlockedAttempt> = emptyList(),
     val showBlockedSheet: Boolean = false,
@@ -101,14 +104,21 @@ data class MainUiState(
     val isCheckingUpdate: Boolean = false,
     val updateFeedUrl: String = UpdateChecker.DEFAULT_FEED_URL,
 ) {
+    val connectedSocialCount: Int
+        get() = (if (isInstagramConnected) 1 else 0) + (if (isTikTokConnected) 1 else 0)
+
     val connectedCount: Int
-        get() = (if (isPrSocialConnected) 1 else 0) + (if (isInstagramConnected) 1 else 0)
+        get() = (if (isPrSocialConnected) 1 else 0) + (if (connectedSocialCount > 0) 1 else 0)
 
     val canUnlockBrowser: Boolean
-        get() = isPrSocialConnected && isInstagramConnected
+        get() = isPrSocialConnected && (isInstagramConnected || isTikTokConnected)
 
     val activeTabState: BrowserTabState
-        get() = if (activeBrowserSite == SiteTarget.PR_SOCIAL) prTabState else igTabState
+        get() = when (activeBrowserSite) {
+            SiteTarget.PR_SOCIAL -> prTabState
+            SiteTarget.INSTAGRAM -> igTabState
+            SiteTarget.TIKTOK -> ttTabState
+        }
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -126,6 +136,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var accessorRef: WebViewAccessor? = null
     private var pendingAutoStart: Boolean = false
     private var pendingAutoStartJob: kotlinx.coroutines.Job? = null
+    private var networkPriorityManuallyChosen: Boolean = false
 
     private val _scriptRunEvents = MutableSharedFlow<ScriptRunEvent>(extraBufferCapacity = 16)
     val scriptRunEvents: SharedFlow<ScriptRunEvent> = _scriptRunEvents.asSharedFlow()
@@ -327,6 +338,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTaskMode(mode: TaskMode) {
         autoTaskEngine.setMode(mode)
+    }
+
+    fun setNetworkPriority(priority: NetworkPriority) {
+        val state = _uiState.value
+        val resolved = when (priority) {
+            NetworkPriority.TIKTOK_ONLY ->
+                if (state.isTikTokConnected) NetworkPriority.TIKTOK_ONLY else NetworkPriority.INSTAGRAM_ONLY
+            NetworkPriority.INSTAGRAM_ONLY ->
+                if (state.isInstagramConnected) NetworkPriority.INSTAGRAM_ONLY else NetworkPriority.TIKTOK_ONLY
+            NetworkPriority.TIKTOK_FIRST -> when {
+                state.isTikTokConnected && state.isInstagramConnected -> NetworkPriority.TIKTOK_FIRST
+                state.isTikTokConnected -> NetworkPriority.TIKTOK_ONLY
+                else -> NetworkPriority.INSTAGRAM_ONLY
+            }
+        }
+        networkPriorityManuallyChosen = true
+        autoTaskEngine.setNetworkPriority(resolved)
+    }
+
+    private fun syncDefaultNetworkPriority(
+        isIg: Boolean,
+        isTt: Boolean,
+        force: Boolean = false,
+    ) {
+        if (!force && networkPriorityManuallyChosen) return
+        val defaultPriority = when {
+            isTt && isIg -> NetworkPriority.TIKTOK_FIRST
+            isTt -> NetworkPriority.TIKTOK_ONLY
+            else -> NetworkPriority.INSTAGRAM_ONLY
+        }
+        autoTaskEngine.setNetworkPriority(defaultPriority)
     }
 
     fun setCooldownSeconds(seconds: Int) {
@@ -544,17 +586,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cm = try { CookieManager.getInstance() } catch (_: Throwable) { null }
         val prCookies = try { cm?.getCookie(SiteTarget.PR_SOCIAL.homeUrl) } catch (_: Exception) { null }
         val igCookies = try { cm?.getCookie(SiteTarget.INSTAGRAM.homeUrl) } catch (_: Exception) { null }
+        val ttCookies = try { cm?.getCookie(SiteTarget.TIKTOK.homeUrl) } catch (_: Exception) { null }
         val prConnected = sessionPrefs.prSocialConfirmed ||
             DomainWhitelist.detectSessionFromCookies(SiteTarget.PR_SOCIAL, prCookies)
         val igConnected = sessionPrefs.instagramConfirmed ||
             DomainWhitelist.detectSessionFromCookies(SiteTarget.INSTAGRAM, igCookies)
+        val ttConnected = sessionPrefs.tiktokConfirmed ||
+            DomainWhitelist.detectSessionFromCookies(SiteTarget.TIKTOK, ttCookies)
         sessionPrefs.prSocialConfirmed = prConnected
         sessionPrefs.instagramConfirmed = igConnected
+        sessionPrefs.tiktokConfirmed = ttConnected
 
         _uiState.update { state ->
             state.copy(
                 isPrSocialConnected = prConnected,
                 isInstagramConnected = igConnected,
+                isTikTokConnected = ttConnected,
                 bubbleEnabled = sessionPrefs.bubbleEnabled,
                 bubbleForceClassic = sessionPrefs.bubbleForceClassic,
                 webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
@@ -563,6 +610,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 updateFeedUrl = sessionPrefs.updateFeedUrl,
             )
         }
+        syncDefaultNetworkPriority(isIg = igConnected, isTt = ttConnected)
         publishOverlaySnapshot()
     }
 
@@ -589,6 +637,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 SiteTarget.INSTAGRAM -> if (!state.isInstagramConnected) {
                     confirmAccountConnected(site, autoDetected = true)
                 }
+                SiteTarget.TIKTOK -> if (!state.isTikTokConnected) {
+                    confirmAccountConnected(site, autoDetected = true)
+                }
             }
         }
     }
@@ -597,11 +648,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (site) {
             SiteTarget.PR_SOCIAL -> sessionPrefs.prSocialConfirmed = true
             SiteTarget.INSTAGRAM -> sessionPrefs.instagramConfirmed = true
+            SiteTarget.TIKTOK -> sessionPrefs.tiktokConfirmed = true
         }
         _uiState.update { state ->
             state.copy(
                 isPrSocialConnected = if (site == SiteTarget.PR_SOCIAL) true else state.isPrSocialConnected,
                 isInstagramConnected = if (site == SiteTarget.INSTAGRAM) true else state.isInstagramConnected,
+                isTikTokConnected = if (site == SiteTarget.TIKTOK) true else state.isTikTokConnected,
                 activeLoginSheet = if (autoDetected) state.activeLoginSheet else null,
                 statusToast = if (autoDetected) {
                     "Session ${site.displayName} détectée"
@@ -610,6 +663,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 },
             )
         }
+        val nextState = _uiState.value
+        syncDefaultNetworkPriority(
+            isIg = nextState.isInstagramConnected,
+            isTt = nextState.isTikTokConnected,
+        )
         publishOverlaySnapshot()
         logEvent(
             level = "INFO",
@@ -640,7 +698,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startFromGate() {
-        if (!_uiState.value.canUnlockBrowser) return
+        val snapshot = _uiState.value
+        if (!snapshot.canUnlockBrowser) return
+        syncDefaultNetworkPriority(
+            isIg = snapshot.isInstagramConnected,
+            isTt = snapshot.isTikTokConnected,
+        )
+        val priority = autoRunnerState.value.networkPriority
+        val toastText = when {
+            snapshot.isTikTokConnected && priority == NetworkPriority.TIKTOK_FIRST ->
+                "Démarrage PR SRY (Bêta TikTok d'abord)..."
+            snapshot.isTikTokConnected && priority == NetworkPriority.TIKTOK_ONLY ->
+                "Démarrage PR SRY (Bêta TikTok)..."
+            else -> "Démarrage automatique PR SRY..."
+        }
         pendingAutoStartJob?.cancel()
         pendingAutoStart = true
         _uiState.update {
@@ -648,7 +719,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isBrowserUnlocked = true,
                 activeMainTab = MainTab.BROWSER,
                 activeBrowserSite = SiteTarget.PR_SOCIAL,
-                statusToast = "Démarrage automatique PR SRY...",
+                statusToast = toastText,
             )
         }
         syncExternalOverlay()
@@ -656,18 +727,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             level = "INFO",
             source = "PR SRY",
             site = "Système",
-            message = "Démarrage lancé depuis l'accueil (tâches automatiques en arrière-plan).",
+            message = "Démarrage lancé depuis l'accueil (${priority.label}).",
         )
         pendingAutoStartJob = viewModelScope.launch {
             // Wait up to ~3.5s for WebViews to mount and pr.social to settle, then start automatically
             repeat(14) {
                 delay(250L)
                 if (!pendingAutoStart) return@launch
-                val acc = accessorRef
-                if (acc?.getWebView(SiteTarget.PR_SOCIAL) != null &&
-                    acc.getWebView(SiteTarget.INSTAGRAM) != null &&
-                    it >= 8
-                ) {
+                if (requiredWebViewsReady(accessorRef, _uiState.value) && it >= 8) {
                     triggerPendingAutoStart()
                     return@launch
                 }
@@ -678,12 +745,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun requiredWebViewsReady(acc: WebViewAccessor?, state: MainUiState): Boolean {
+        if (acc == null) return false
+        if (acc.getWebView(SiteTarget.PR_SOCIAL) == null) return false
+        if (state.isInstagramConnected && acc.getWebView(SiteTarget.INSTAGRAM) == null) return false
+        if (state.isTikTokConnected && acc.getWebView(SiteTarget.TIKTOK) == null) return false
+        return true
+    }
+
     private fun triggerPendingAutoStart() {
         if (!pendingAutoStart) return
-        val acc = accessorRef ?: return
-        if (acc.getWebView(SiteTarget.PR_SOCIAL) == null ||
-            acc.getWebView(SiteTarget.INSTAGRAM) == null
-        ) return
+        if (!requiredWebViewsReady(accessorRef, _uiState.value)) return
         pendingAutoStart = false
         pendingAutoStartJob?.cancel()
         pendingAutoStartJob = null
@@ -714,51 +786,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateUrl(site: SiteTarget, url: String) {
         _uiState.update { state ->
-            if (site == SiteTarget.PR_SOCIAL) {
-                if (state.prTabState.currentUrl == url) state
-                else state.copy(prTabState = state.prTabState.copy(currentUrl = url))
-            } else {
-                if (state.igTabState.currentUrl == url) state
-                else state.copy(igTabState = state.igTabState.copy(currentUrl = url))
+            when (site) {
+                SiteTarget.PR_SOCIAL -> {
+                    if (state.prTabState.currentUrl == url) state
+                    else state.copy(prTabState = state.prTabState.copy(currentUrl = url))
+                }
+                SiteTarget.INSTAGRAM -> {
+                    if (state.igTabState.currentUrl == url) state
+                    else state.copy(igTabState = state.igTabState.copy(currentUrl = url))
+                }
+                SiteTarget.TIKTOK -> {
+                    if (state.ttTabState.currentUrl == url) state
+                    else state.copy(ttTabState = state.ttTabState.copy(currentUrl = url))
+                }
             }
         }
     }
 
     fun updateProgress(site: SiteTarget, progress: Int) {
         _uiState.update { state ->
-            if (site == SiteTarget.PR_SOCIAL) {
-                if (state.prTabState.progress == progress) state
-                else state.copy(prTabState = state.prTabState.copy(progress = progress))
-            } else {
-                if (state.igTabState.progress == progress) state
-                else state.copy(igTabState = state.igTabState.copy(progress = progress))
+            when (site) {
+                SiteTarget.PR_SOCIAL -> {
+                    if (state.prTabState.progress == progress) state
+                    else state.copy(prTabState = state.prTabState.copy(progress = progress))
+                }
+                SiteTarget.INSTAGRAM -> {
+                    if (state.igTabState.progress == progress) state
+                    else state.copy(igTabState = state.igTabState.copy(progress = progress))
+                }
+                SiteTarget.TIKTOK -> {
+                    if (state.ttTabState.progress == progress) state
+                    else state.copy(ttTabState = state.ttTabState.copy(progress = progress))
+                }
             }
         }
     }
 
     fun updateNavState(site: SiteTarget, canGoBack: Boolean, canGoForward: Boolean) {
         _uiState.update { state ->
-            if (site == SiteTarget.PR_SOCIAL) {
-                if (state.prTabState.canGoBack == canGoBack && state.prTabState.canGoForward == canGoForward) {
-                    state
-                } else {
-                    state.copy(
-                        prTabState = state.prTabState.copy(
-                            canGoBack = canGoBack,
-                            canGoForward = canGoForward,
+            when (site) {
+                SiteTarget.PR_SOCIAL -> {
+                    if (state.prTabState.canGoBack == canGoBack && state.prTabState.canGoForward == canGoForward) {
+                        state
+                    } else {
+                        state.copy(
+                            prTabState = state.prTabState.copy(
+                                canGoBack = canGoBack,
+                                canGoForward = canGoForward,
+                            )
                         )
-                    )
+                    }
                 }
-            } else {
-                if (state.igTabState.canGoBack == canGoBack && state.igTabState.canGoForward == canGoForward) {
-                    state
-                } else {
-                    state.copy(
-                        igTabState = state.igTabState.copy(
-                            canGoBack = canGoBack,
-                            canGoForward = canGoForward,
+                SiteTarget.INSTAGRAM -> {
+                    if (state.igTabState.canGoBack == canGoBack && state.igTabState.canGoForward == canGoForward) {
+                        state
+                    } else {
+                        state.copy(
+                            igTabState = state.igTabState.copy(
+                                canGoBack = canGoBack,
+                                canGoForward = canGoForward,
+                            )
                         )
-                    )
+                    }
+                }
+                SiteTarget.TIKTOK -> {
+                    if (state.ttTabState.canGoBack == canGoBack && state.ttTabState.canGoForward == canGoForward) {
+                        state
+                    } else {
+                        state.copy(
+                            ttTabState = state.ttTabState.copy(
+                                canGoBack = canGoBack,
+                                canGoForward = canGoForward,
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -819,6 +920,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoTaskEngine.stop("Déconnexion — PR SRY arrêté")
         clearCookiesAction {
             sessionPrefs.clearAll()
+            networkPriorityManuallyChosen = false
+            syncDefaultNetworkPriority(isIg = false, isTt = false, force = true)
             _uiState.update {
                 MainUiState(
                     isBrowserUnlocked = false,
@@ -878,6 +981,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             preferredSite != null && target.matches(preferredSite) -> listOf(preferredSite)
             target == ScriptTarget.PR_SOCIAL -> listOf(SiteTarget.PR_SOCIAL)
             target == ScriptTarget.INSTAGRAM -> listOf(SiteTarget.INSTAGRAM)
+            target == ScriptTarget.TIKTOK -> listOf(SiteTarget.TIKTOK)
             else -> listOf(_uiState.value.activeBrowserSite)
         }
         // Switch user to Browser view so they can watch execution immediately

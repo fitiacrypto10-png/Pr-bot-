@@ -26,6 +26,8 @@ object BundledScripts {
         BundledScriptMeta("ig_like.js", "IG · J'aime post", ScriptTarget.INSTAGRAM, true),
         BundledScriptMeta("ig_like_state.js", "IG · État j'aime", ScriptTarget.INSTAGRAM, true),
         BundledScriptMeta("ig_whoami.js", "IG · Identifier compte", ScriptTarget.INSTAGRAM, true),
+        BundledScriptMeta("auto_tt_follow.js", "TT · Suivre profil", ScriptTarget.TIKTOK, true),
+        BundledScriptMeta("auto_tt_like.js", "TT · J'aime vidéo", ScriptTarget.TIKTOK, true),
         BundledScriptMeta("scan.js", "Outil · Scanner liens IG", ScriptTarget.BOTH, true),
         BundledScriptMeta("diagnose.js", "Outil · Diagnostic DOM", ScriptTarget.BOTH, true),
         BundledScriptMeta("stealth.js", "Option · stealth.js (manuel)", ScriptTarget.BOTH, true),
@@ -37,7 +39,7 @@ object BundledScripts {
 
     suspend fun syncMissingBundledScripts(context: Context, dao: AppDao) {
         val prefs = context.getSharedPreferences("pr_sry_bundled_sync", Context.MODE_PRIVATE)
-        val needsFullSyncAndEnable = !prefs.getBoolean("synced_all_active_v7", false)
+        val needsFullSyncAndEnable = !prefs.getBoolean("synced_all_active_v8", false)
         val existingByName = dao.getAllScripts().associateBy { it.name }
 
         for (meta in all) {
@@ -69,7 +71,7 @@ object BundledScripts {
             }
         }
         if (needsFullSyncAndEnable) {
-            prefs.edit().putBoolean("synced_all_active_v7", true).apply()
+            prefs.edit().putBoolean("synced_all_active_v8", true).apply()
         }
     }
 }

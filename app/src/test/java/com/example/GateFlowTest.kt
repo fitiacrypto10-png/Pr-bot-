@@ -35,5 +35,25 @@ class GateFlowTest {
         )
         assertTrue(bothConnected.canUnlockBrowser)
         assertFalse(bothConnected.isBrowserUnlocked)
+
+        val onlyTt = initial.copy(isTikTokConnected = true)
+        assertFalse(onlyTt.canUnlockBrowser)
+
+        val prAndTt = initial.copy(
+            isPrSocialConnected = true,
+            isTikTokConnected = true,
+        )
+        assertTrue(prAndTt.canUnlockBrowser)
+        assertEquals(1, prAndTt.connectedSocialCount)
+        assertEquals(2, prAndTt.connectedCount)
+
+        val allThree = initial.copy(
+            isPrSocialConnected = true,
+            isInstagramConnected = true,
+            isTikTokConnected = true,
+        )
+        assertTrue(allThree.canUnlockBrowser)
+        assertEquals(2, allThree.connectedSocialCount)
+        assertEquals(2, allThree.connectedCount)
     }
 }

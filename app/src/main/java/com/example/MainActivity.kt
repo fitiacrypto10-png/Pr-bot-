@@ -413,6 +413,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                             onStartRunner = startRunnerWithNotificationCheck,
                             onStopRunner = viewModel::stopAutoRunner,
                             onModeChange = viewModel::setTaskMode,
+                            onNetworkPriorityChange = viewModel::setNetworkPriority,
                             onCooldownChange = viewModel::setCooldownSeconds,
                             onToggleRunnerPanel = viewModel::toggleRunnerPanel,
                             onRefreshLiveData = viewModel::refreshLiveData,
@@ -580,9 +581,11 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             uiState.activeLoginSheet?.let { targetSite ->
                 AccountLoginModal(
                     site = targetSite,
-                    isConnected = if (targetSite == SiteTarget.PR_SOCIAL) {
-                        uiState.isPrSocialConnected
-                    } else uiState.isInstagramConnected,
+                    isConnected = when (targetSite) {
+                        SiteTarget.PR_SOCIAL -> uiState.isPrSocialConnected
+                        SiteTarget.INSTAGRAM -> uiState.isInstagramConnected
+                        SiteTarget.TIKTOK -> uiState.isTikTokConnected
+                    },
                     useSoftwareRendering = uiState.webViewSoftwareMode,
                     lastBlockedHost = uiState.lastBlockedBannerHost,
                     onUrlLoaded = viewModel::checkAutoSessionOnLoginPage,

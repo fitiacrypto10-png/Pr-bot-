@@ -137,16 +137,107 @@
       return link;
     }
 
+    var targetNetwork = (window.__pbTargetNetwork === 'tiktok') ? 'tiktok' : 'instagram';
+    var isTiktokTarget = targetNetwork === 'tiktok';
+
+    function extractTtUsernameFromUrl(link) {
+      try {
+        var path = (String(link || '').replace(/^https?:\/\/[^\/]+/i, '').split(/[?#]/)[0] || '/').toLowerCase();
+        var segs = path.replace(/^\/+|\/+$/g, '').split('/');
+        var first = segs[0] || '';
+        if (!first) return null;
+        if (/^(?:video|photo|v|t|share|embed)$/.test(first)) return null;
+        if (segs.length >= 2 && /^(?:video|photo|story)$/.test(segs[1])) return null;
+        if (first.charAt(0) === '@') return first.slice(1);
+        return null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function isGenericTtUrl(link) {
+      try {
+        var host = (String(link || '').match(/^https?:\/\/([^\/?#]+)/i) || [])[1] || '';
+        host = host.toLowerCase();
+        var path = (String(link || '').replace(/^https?:\/\/[^\/]+/i, '').split(/[?#]/)[0] || '/').toLowerCase();
+        var isShortHost = /^(?:vm|vt)\.tiktok\.com$/i.test(host);
+        if (isShortHost) {
+          return path === '' || path === '/';
+        }
+        if (path === '' || path === '/') return true;
+        if (/^\/(?:login|signup|explore|foryou|following|friends|live|messages|notifications|upload|search|discover|tag|music|channel|about|legal|privacy|terms|help|safety|business|creator|api|static|passport|verify)(?:\/|$)/.test(path)) {
+          return true;
+        }
+        if (/^\/(?:t|v|video|photo)\/?$/.test(path)) return true;
+        var first = path.replace(/^\/+|\/+$/g, '').split('/')[0] || '';
+        var cleanSeg = first.replace(/^@/, '');
+        if (isOwnPrSocialHandle(cleanSeg)) return true;
+        if (!first) return true;
+      } catch (e) {}
+      return false;
+    }
+
+    function tiktokUrl(raw) {
+      if (!raw) return null;
+      var u = String(raw);
+      if (/(?:^|\/\/)(?:t\.me|telegram\.me|telegram\.org)|^(?:tg|telegram):\/\//i.test(u)) {
+        return null;
+      }
+      try {
+        u = decodeURIComponent(u);
+      } catch (e) {
+        u = String(raw);
+      }
+      var fb = u.match(/browser_fallback_url=([^;\s]+)/);
+      if (fb && fb[1]) {
+        var fbUrl = fb[1];
+        try { fbUrl = decodeURIComponent(fbUrl); } catch (e2) {}
+        if (/tiktok\.com/i.test(fbUrl)) u = fbUrl;
+      }
+      u = u.replace(/#Intent;[\s\S]*$/i, '');
+
+      var ttDeepUser = u.match(/tiktok:\/\/(?:user\/profile\/)?@?([A-Za-z0-9._]{2,32})/i);
+      if (ttDeepUser && ttDeepUser[1] && !/^(?:aweme|feed|webview|login)$/i.test(ttDeepUser[1])) {
+        var deepLink = 'https://www.tiktok.com/@' + ttDeepUser[1];
+        return isGenericTtUrl(deepLink) ? null : deepLink;
+      }
+
+      var m = u.match(/(?:https?:\/\/)?(?:[a-z0-9-]+\.)?tiktok\.com\/[A-Za-z0-9_.\-@\/?=&%#]+/i);
+      if (!m) return null;
+      var link = m[0].replace(/[.,;:'")\]]+$/, '');
+      if (link.indexOf('http') !== 0) {
+        link = 'https://' + link;
+      }
+      if (isGenericTtUrl(link)) return null;
+      return link;
+    }
+
+    function extractTargetLink(raw) {
+      return isTiktokTarget ? tiktokUrl(raw) : insta(raw);
+    }
+
+    function isGenericTargetUrl(link) {
+      return isTiktokTarget ? isGenericTtUrl(link) : isGenericIgUrl(link);
+    }
+
+    function extractTargetUsernameFromUrl(link) {
+      return isTiktokTarget ? extractTtUsernameFromUrl(link) : extractIgUsernameFromUrl(link);
+    }
+
     function inChromeNav(el) {
       return !!(el && el.closest && el.closest('header, footer, nav'));
     }
 
-    var otherNetworkRe = /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
-    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏]+/i;
+    var otherNetworkRe = isTiktokTarget
+      ? /\b(?:Instagram|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i
+      : /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
+    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Aimer)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏 ]+/i;
     var igTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
+    var ttTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like|S['’]abonner|Aimer)\s+(?:sur|on)\s+Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like|S['’]abonner|Aimer)/i;
+    var targetTaskTitleRe = isTiktokTarget ? ttTaskTitleRe : igTaskTitleRe;
     var screenshotTaskRe = /Ajoutez une capture d['’][ée]cran|Ajouter une capture|Upload(?: a)? screenshot|Add(?: a)? screenshot/i;
     var pendingStartLinkRe = /Le lien appara[îi]t une fois la t[âa]che commenc[ée]e|The link appears once the task (?:is |has )?started|link will appear once you start/i;
-    var actionLinkTextRe = /Ouvr(?:ir|ez)\s+(?:le\s+)?(?:profil|lien|post|publication|reel)|Open\s+(?:the\s+)?(?:profile|link|post|reel|instagram)|Voir\s+(?:le\s+)?profil|View\s+profile|Aller\s+sur\s+Instagram|Go\s+to\s+Instagram|Instagram\s*[↗→]/i;
+    var actionLinkTextRe = /Ouvr(?:ir|ez)\s+(?:le\s+|la\s+)?(?:profil|lien|post|publication|reel|vid[ée]o)|Open\s+(?:the\s+)?(?:profile|link|post|reel|video|instagram|tiktok)|Voir\s+(?:le\s+|la\s+)?(?:profil|vid[ée]o)|View\s+(?:profile|video)|Aller\s+sur\s+(?:Instagram|Tik\s*Tok)|Go\s+to\s+(?:Instagram|Tik\s*Tok)|(?:Instagram|Tik\s*Tok)\s*[↗→]/i;
 
     function findModalRoot() {
       var dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal.show, .modal');
@@ -250,8 +341,8 @@
       var mismatch = null;
 
       function classify(link, el, isAnchor) {
-        if (!link || isGenericIgUrl(link)) return;
-        var user = extractIgUsernameFromUrl(link);
+        if (!link || isGenericTargetUrl(link)) return;
+        var user = extractTargetUsernameFromUrl(link);
         if (user && isOwnPrSocialHandle(user)) return;
         if (user && own && user === own && user !== expected) return;
 
@@ -292,7 +383,7 @@
       for (var i = 0; i < anchors.length; i++) {
         var a = anchors[i];
         if (!vis(a) || inChromeNav(a)) continue;
-        var l = insta(a.getAttribute('href') || a.href || '');
+        var l = extractTargetLink(a.getAttribute('href') || a.href || '');
         if (l) classify(l, a, true);
       }
 
@@ -301,7 +392,7 @@
         var e = attrs[j];
         if (!vis(e) || inChromeNav(e)) continue;
         var v = e.getAttribute('href') || e.getAttribute('data-href') || e.getAttribute('data-url') || e.getAttribute('data-link') || e.value || '';
-        var l2 = insta(v);
+        var l2 = extractTargetLink(v);
         if (l2) classify(l2, e, false);
       }
 
@@ -324,16 +415,16 @@
     var modalHeading = headingOf(modalRoot);
     var modal = modalRoot ? (modalRoot.innerText || '').replace(/\s+/g, ' ').trim() : '';
 
-    // STRICT INSTAGRAM-ONLY GUARD: immediately close any TikTok/LinkedIn/X/screenshot modal!
-    if (modalRoot && (otherNetworkRe.test(modalHeading) || screenshotTaskRe.test(modal) || (modalHeading && !igTaskTitleRe.test(modalHeading)))) {
+    // STRICT TARGET-NETWORK GUARD: immediately close any wrong-network / screenshot modal!
+    if (modalRoot && (otherNetworkRe.test(modalHeading) || screenshotTaskRe.test(modal) || (modalHeading && !targetTaskTitleRe.test(modalHeading)))) {
       closeModal(modalRoot);
       return JSON.stringify({ r: 'skipped', wrongNetwork: true });
     }
 
-    // FAST EXIT: If all spots are already taken / expired on a verified Instagram sheet, hit "Tâche suivante →" right away!
+    // FAST EXIT: If all spots are already taken / expired on a verified target sheet, hit "Tâche suivante →" right away!
     var spotsTakenRe = /Toutes les places sont prises|derni[èe]re place|plus de places|aucune place|All spots (?:are )?taken|last spot|no spots? (?:left|available)/i;
     var expiredInModal = /d[ée]j[àa]\s+(?:[ée]t[ée]\s+)?compl[ée]t[ée]|expir[ée]e|plus\s+disponible|already\s+(?:completed|done|submitted)|no\s+longer\s+available|expired/i.test(modal);
-    if (modalRoot && igTaskTitleRe.test(modalHeading) && (spotsTakenRe.test(modal) || expiredInModal)) {
+    if (modalRoot && targetTaskTitleRe.test(modalHeading) && (spotsTakenRe.test(modal) || expiredInModal)) {
       var mBtns = modalRoot.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
       for (var nb = 0; nb < mBtns.length; nb++) {
         var nbt = ((mBtns[nb].innerText || mBtns[nb].textContent || '') + ' ' + (mBtns[nb].getAttribute('aria-label') || ''))
@@ -347,16 +438,22 @@
       return JSON.stringify({ r: 'skipped', spotsTaken: true });
     }
 
-    // Never fall back to document-wide Instagram links if we couldn't isolate the open task panel!
+    // Never fall back to document-wide links if we couldn't isolate the open task panel!
     if (!modalRoot) {
       return JSON.stringify({ r: 'skipped', reason: 'no_modal' });
     }
 
     var allowLike = !!window.__pbAllowLike;
     var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !allowLike;
-    var isFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram/i.test(modalHeading);
-    var isLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram/i.test(modalHeading) && !isFollow;
-    var isComment = /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(modalHeading);
+    var isFollow = isTiktokTarget
+      ? /(?:Abonnement|Follow|S['’]abonner)\s+(?:sur|on)\s+Tik\s*Tok/i.test(modalHeading)
+      : /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram/i.test(modalHeading);
+    var isLike = isTiktokTarget
+      ? /(?:J['’]aime|Like|Aimer)\s+(?:sur|on)\s+Tik\s*Tok/i.test(modalHeading) && !isFollow
+      : /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram/i.test(modalHeading) && !isFollow;
+    var isComment = isTiktokTarget
+      ? /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Tik\s*Tok/i.test(modalHeading)
+      : /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(modalHeading);
     if (isComment || (!isFollow && !isLike) || (isLike && !allowLike) || (isFollow && !allowFollow)) {
       closeModal(modalRoot);
       return JSON.stringify({ r: 'skipped' });
@@ -371,9 +468,9 @@
 
     // Only scan modal plain text for an explicit URL when the task is already started and the URL is safe (never prsocial.app or user's own account)
     if (!waitingForStartLink) {
-      var modalTextLink = insta(modal);
+      var modalTextLink = extractTargetLink(modal);
       if (modalTextLink) {
-        var textUser = extractIgUsernameFromUrl(modalTextLink);
+        var textUser = extractTargetUsernameFromUrl(modalTextLink);
         var matchesExpected = !isFollow || !handles.expected || !textUser || textUser === handles.expected;
         var notOwnAccount = !textUser || !handles.own || textUser !== handles.own || textUser === handles.expected;
         if (matchesExpected && notOwnAccount) {
