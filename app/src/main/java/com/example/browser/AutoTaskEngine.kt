@@ -144,6 +144,7 @@ class AutoTaskEngine(
     private var lastPauseAnchorMs: Long = 0L
     private val recentCompletedTimestampsMs = mutableListOf<Long>()
     var onPauseAnalysisChanged: ((PrPauseAnalysisSummary) -> Unit)? = null
+    var onRelayYield: ((com.example.domain.RelayYieldEvent) -> Boolean)? = null
 
     private fun pruneAndCountLocalRollingHour(nowMs: Long = System.currentTimeMillis()): Int {
         val cutoff = nowMs - 60L * 60L * 1000L
@@ -168,6 +169,64 @@ class AutoTaskEngine(
         _state.update { it.copy(pauseAnalysis = empty) }
         onPauseAnalysisChanged?.invoke(empty)
         log("INFO", "analyse", "Système", "Rapport d'analyse des pauses PR.SOCIAL réinitialisé.")
+    }
+
+    fun restoreSlotSnapshot(snapshot: com.example.domain.BrowserSlotSnapshot) {
+        val pauseSummary = PrPauseAnalysisSummary.fromJsonString(snapshot.pauseAnalysisJson)
+        triedTaskKeys.clear()
+        lastLoadedIgUrl = ""
+        tasksSinceMyTasksSync = 0
+        recentCompletedTimestampsMs.clear()
+        _state.update { current ->
+            current.copy(
+                isRunning = false,
+                isPaused = false,
+                phase = RunnerPhase.IDLE,
+                currentTargetUrl = "",
+                completedInSession = snapshot.completedInSession,
+                completedTotal = snapshot.completedTotal,
+                cycleNumber = snapshot.cycleNumber.coerceAtLeast(1),
+                cycleArmed = snapshot.cycleArmed,
+                midPauseDoneInCycle = snapshot.midPauseDoneInCycle,
+                tasksSinceLastPrPause = snapshot.tasksSinceLastPrPause,
+                waitingForPrPauseAfter50 = snapshot.waitingForPrPauseAfter50,
+                batchRestRemainingSeconds = 0,
+                igUsername = snapshot.igUsername,
+                stats = PrSocialStats(
+                    balance = snapshot.balance,
+                    todayCount = snapshot.todayCount,
+                    validated = snapshot.validated,
+                    verifying = snapshot.verifying,
+                    rejected = snapshot.rejected,
+                ),
+                lastDetail = snapshot.lastStatus.ifBlank {
+                    "Prêt · ${snapshot.displayName} · Cycle 45 tâches (pause 25 min)"
+                },
+                pauseReason = "",
+                pauseAnalysis = pauseSummary,
+            )
+        }
+    }
+
+    fun captureIntoSlotSnapshot(base: com.example.domain.BrowserSlotSnapshot): com.example.domain.BrowserSlotSnapshot {
+        val current = _state.value
+        return base.copy(
+            igUsername = current.igUsername ?: base.igUsername,
+            balance = current.stats.balance ?: base.balance,
+            todayCount = current.stats.todayCount ?: base.todayCount,
+            validated = current.stats.validated ?: base.validated,
+            verifying = current.stats.verifying ?: base.verifying,
+            rejected = current.stats.rejected ?: base.rejected,
+            completedInSession = current.completedInSession,
+            completedTotal = current.completedTotal,
+            cycleNumber = current.cycleNumber.coerceAtLeast(1),
+            cycleArmed = current.cycleArmed,
+            midPauseDoneInCycle = current.midPauseDoneInCycle,
+            tasksSinceLastPrPause = current.tasksSinceLastPrPause,
+            waitingForPrPauseAfter50 = current.waitingForPrPauseAfter50,
+            lastStatus = current.lastDetail,
+            pauseAnalysisJson = current.pauseAnalysis.toJsonString(),
+        )
     }
 
     private fun updatePauseAnalysis(transform: (PrPauseAnalysisSummary) -> PrPauseAnalysisSummary) {
@@ -398,6 +457,26 @@ class AutoTaskEngine(
         }
     }
 
+    /**
+     * Suspends the current slot loop cleanly during a Multi-Compte Relay handoff
+     * WITHOUT resetting completedInSession, cycleNumber, or live statistics.
+     */
+    fun suspendForRelay(reason: String) {
+        runnerJob?.cancel()
+        runnerJob = null
+        pausedFlow.value = false
+        _state.update {
+            it.copy(
+                isRunning = false,
+                isPaused = false,
+                phase = RunnerPhase.IDLE,
+                batchRestRemainingSeconds = 0,
+                pauseReason = "",
+                lastDetail = reason,
+            )
+        }
+    }
+
     fun stop(reason: String = "PR SRY arrêté") {
         pausedFlow.value = false
         runnerJob?.cancel()
@@ -531,9 +610,18 @@ class AutoTaskEngine(
                 val allowFollow = activeMode != TaskMode.LIKE_ONLY
                 val allowLike = activeMode != TaskMode.FOLLOW_ONLY
 
-                // After 45 tasks: run the 25-minute cycle pause (5 min anti-ban IG scroll + 20 min quiet rest on PR.SOCIAL), then start next cycle.
+                // After 45 tasks: relay immediately if another browser is ready; otherwise run the 25-min pause here.
                 if (current.completedInSession >= CYCLE_TOTAL_TASKS) {
                     val finishedCycle = current.cycleNumber.coerceAtLeast(1)
+                    if (onRelayYield?.invoke(
+                            com.example.domain.RelayYieldEvent(
+                                reason = com.example.domain.RelayYieldReason.CYCLE_PAUSE,
+                                waitMs = BATCH_COOLDOWN_SECONDS * 1000L,
+                            )
+                        ) == true
+                    ) {
+                        break
+                    }
                     executeBatchCooldownWithWarmup(acc, CYCLE_TOTAL_TASKS)
                     if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
                         break
@@ -787,6 +875,15 @@ class AutoTaskEngine(
                             emptyReloadCount == 2 -> 6
                             emptyReloadCount == 3 -> 10
                             else -> 15
+                        }
+                        if (onRelayYield?.invoke(
+                                com.example.domain.RelayYieldEvent(
+                                    reason = com.example.domain.RelayYieldReason.NO_TASKS,
+                                    waitMs = backoffSec * 1000L,
+                                )
+                            ) == true
+                        ) {
+                            break
                         }
                         log("INFO", "auto_select", "PR.SOCIAL", "Aucune tâche Instagram restante — actualisation automatique dans ${backoffSec}s.")
                         for (sec in backoffSec downTo 1) {
@@ -1078,8 +1175,17 @@ class AutoTaskEngine(
                         tasksSinceMyTasksSync = 0
                     }
 
-                    // Mandatory 6-second post-task wait before starting next task
+                    // Mandatory 6-second post-task wait: relay immediately to the next ready browser if active!
                     val waitSecs = _state.value.cooldownSeconds.coerceAtLeast(6)
+                    if (onRelayYield?.invoke(
+                            com.example.domain.RelayYieldEvent(
+                                reason = com.example.domain.RelayYieldReason.POST_TASK_COOLDOWN,
+                                waitMs = waitSecs * 1000L,
+                            )
+                        ) == true
+                    ) {
+                        break
+                    }
                     for (sec in waitSecs downTo 1) {
                         awaitIfPaused()
                         if (!currentCoroutineContext().isActive || !_state.value.isRunning) break

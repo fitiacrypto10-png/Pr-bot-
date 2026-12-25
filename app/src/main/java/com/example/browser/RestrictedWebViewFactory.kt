@@ -18,8 +18,10 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.Profile
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import com.example.domain.BrowserProfileManager
 import com.example.domain.DomainWhitelist
 import com.example.domain.SiteTarget
 
@@ -194,14 +196,14 @@ object RestrictedWebViewFactory {
     private val cookieFlushExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val lastCookieFlushAtMs = java.util.concurrent.atomic.AtomicLong(0L)
 
-    private fun flushCookiesAsync() {
+    private fun flushCookiesAsync(profileName: String = Profile.DEFAULT_PROFILE_NAME) {
         val now = android.os.SystemClock.elapsedRealtime()
         val prev = lastCookieFlushAtMs.get()
         if (now - prev < 4_000L) return
         if (!lastCookieFlushAtMs.compareAndSet(prev, now)) return
         cookieFlushExecutor.execute {
             try {
-                CookieManager.getInstance().flush()
+                BrowserProfileManager.flushProfileCookies(profileName)
             } catch (_: Exception) {
                 // Safe best-effort flush
             }
@@ -219,6 +221,9 @@ object RestrictedWebViewFactory {
 
         @Volatile
         var lastPageUrl: String = ""
+
+        @Volatile
+        var boundProfileName: String = Profile.DEFAULT_PROFILE_NAME
 
         override fun onWindowVisibilityChanged(visibility: Int) {
             if (keepAwakeInBackground && visibility != View.VISIBLE) {
@@ -242,12 +247,20 @@ object RestrictedWebViewFactory {
         attachScriptBridge: Boolean,
         useSoftwareRendering: Boolean = false,
         disableDataSaver: Boolean = false,
+        profileName: String = Profile.DEFAULT_PROFILE_NAME,
         callbacks: WebViewCallbacks,
     ): KeepAliveWebView {
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.setAcceptCookie(true)
-
         return KeepAliveWebView(context).apply {
+            boundProfileName = profileName
+            // Apply Chromium profile isolation BEFORE any cookie or navigation call
+            BrowserProfileManager.applyProfile(this, profileName)
+            val cookieManager = BrowserProfileManager.getCookieManager(profileName) ?: CookieManager.getInstance()
+            try {
+                cookieManager.setAcceptCookie(true)
+            } catch (_: Exception) {
+                // Safe fallback if system WebView restricts cookie toggles
+            }
+
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -276,7 +289,11 @@ object RestrictedWebViewFactory {
             isFocusable = true
             isFocusableInTouchMode = true
 
-            cookieManager.setAcceptThirdPartyCookies(this, true)
+            try {
+                cookieManager.setAcceptThirdPartyCookies(this, true)
+            } catch (_: Exception) {
+                // Safe fallback
+            }
 
             settings.apply {
                 javaScriptEnabled = true
@@ -478,7 +495,7 @@ object RestrictedWebViewFactory {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    flushCookiesAsync()
+                    flushCookiesAsync(profileName)
                     if (!url.isNullOrBlank() && !url.startsWith("about:")) {
                         (view as? KeepAliveWebView)?.lastPageUrl = url
                         if (!disableDataSaver && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
@@ -618,11 +635,11 @@ object RestrictedWebViewFactory {
         }
     }
 
+    fun clearProfileSessionCookies(profileName: String, onComplete: () -> Unit) {
+        BrowserProfileManager.clearProfileData(profileName, onComplete)
+    }
+
     fun clearAllSessionCookies(onComplete: () -> Unit) {
-        val cm = CookieManager.getInstance()
-        cm.removeAllCookies {
-            cm.flush()
-            onComplete()
-        }
+        BrowserProfileManager.clearAllProfilesData(onComplete)
     }
 }

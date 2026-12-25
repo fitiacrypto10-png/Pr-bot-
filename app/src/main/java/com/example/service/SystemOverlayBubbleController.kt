@@ -43,6 +43,8 @@ import androidx.dynamicanimation.animation.SpringForce
 import com.example.MainActivity
 import com.example.browser.AutoTaskEngine
 import com.example.browser.RunnerPhase
+import com.example.domain.BubbleSlotSummary
+import com.example.domain.SiteTarget
 import com.example.ui.components.BubbleCapabilities
 import java.util.Locale
 import kotlin.math.abs
@@ -126,7 +128,11 @@ class SystemOverlayBubbleController(
 
     // Card view references updated live without re-adding windows
     private var cardDot: View? = null
+    private var cardTitleText: TextView? = null
     private var cardTitleCycle: TextView? = null
+    private var cardSlotButtons: List<TextView> = emptyList()
+    private var cardPrSiteBtn: TextView? = null
+    private var cardIgSiteBtn: TextView? = null
     private var kpiPaidValue: TextView? = null
     private var kpiTasksValue: TextView? = null
     private var kpiVerifValue: TextView? = null
@@ -406,7 +412,7 @@ class SystemOverlayBubbleController(
         detachView(bubbleView)
         bubbleView = null
 
-        val cardWidth = dp(250f)
+        val cardWidth = dp(268f)
         val params = WindowManager.LayoutParams(
             cardWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -467,6 +473,9 @@ class SystemOverlayBubbleController(
         val onLeft = lastX + dp(125f) < screenWidth() / 2
         detachView(cardView)
         cardView = null
+        cardSlotButtons = emptyList()
+        cardPrSiteBtn = null
+        cardIgSiteBtn = null
         creatorSupportRow = null
         isExpanded = false
         attachBubble()
@@ -590,6 +599,7 @@ class SystemOverlayBubbleController(
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setOnClickListener { openApp() }
         }
+        cardTitleText = title
 
         val cyclePill = TextView(context).apply {
             text = "Libre"
@@ -612,6 +622,10 @@ class SystemOverlayBubbleController(
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         }
 
+        val homeBtn = createHeaderIconButton("⌂") {
+            BubbleOverlayStateHub.send(BubbleOverlayCommand.OpenHome)
+            openApp()
+        }
         val minBtn = createHeaderIconButton("—") { collapseToBubble() }
         val closeBtn = createHeaderIconButton("✕") {
             BubbleOverlayStateHub.send(BubbleOverlayCommand.HideOverlay)
@@ -622,9 +636,45 @@ class SystemOverlayBubbleController(
         header.addView(title)
         header.addView(cyclePill)
         header.addView(spacer)
+        header.addView(homeBtn)
         header.addView(minBtn)
         header.addView(closeBtn)
         root.addView(header)
+
+        // Professional 4-Browser Multi-Account Switcher Bar
+        val slotsRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8f) }
+        }
+        val slotBtns = (1..com.example.domain.MULTI_SLOT_COUNT).map { slotId ->
+            TextView(context).apply {
+                text = "N$slotId"
+                gravity = Gravity.CENTER
+                maxLines = 2
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                setPadding(dp(3f), dp(6f), dp(3f), dp(6f))
+                layoutParams = LinearLayout.LayoutParams(0, dp(42f), 1f).apply {
+                    if (slotId < com.example.domain.MULTI_SLOT_COUNT) marginEnd = dp(4f)
+                }
+                tag = slotId
+                setOnClickListener { btn ->
+                    if (useLiquidGlass) {
+                        btn.animate().scaleX(0.93f).scaleY(0.93f).setDuration(65L).withEndAction {
+                            btn.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
+                        }.start()
+                    }
+                    val targetSlotId = (btn.tag as? Int) ?: slotId
+                    BubbleOverlayStateHub.send(BubbleOverlayCommand.SelectSlot(targetSlotId))
+                }
+            }
+        }
+        slotBtns.forEach { slotsRow.addView(it) }
+        cardSlotButtons = slotBtns
+        root.addView(slotsRow)
 
         // Compact 2x2 Frosted KPI Grid
         val row1 = LinearLayout(context).apply {
@@ -744,6 +794,44 @@ class SystemOverlayBubbleController(
         cardActionButton = actionBtn
         buttonsRow.addView(actionBtn)
         root.addView(buttonsRow)
+
+        // Quick PR.SOCIAL / Instagram Tab Switcher
+        val siteRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(6f) }
+        }
+        val prBtn = TextView(context).apply {
+            text = "PR.SOCIAL"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(dp(6f), dp(7f), dp(6f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(0, dp(34f), 1f).apply { marginEnd = dp(5f) }
+            setOnClickListener {
+                BubbleOverlayStateHub.send(BubbleOverlayCommand.SwitchSite(SiteTarget.PR_SOCIAL))
+                openApp()
+            }
+        }
+        val igBtn = TextView(context).apply {
+            text = "Instagram"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(dp(6f), dp(7f), dp(6f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(0, dp(34f), 1f)
+            setOnClickListener {
+                BubbleOverlayStateHub.send(BubbleOverlayCommand.SwitchSite(SiteTarget.INSTAGRAM))
+                openApp()
+            }
+        }
+        cardPrSiteBtn = prBtn
+        cardIgSiteBtn = igBtn
+        siteRow.addView(prBtn)
+        siteRow.addView(igBtn)
+        root.addView(siteRow)
 
         val supportRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -933,6 +1021,7 @@ class SystemOverlayBubbleController(
         bubbleView?.let { bv ->
             bv.setLiquidGlassEnabled(nextLiquid)
             bv.accentColor = accentColor
+            bv.slotCodeText = snapshot.activeSlotShortCode
             bv.badgeText = badgeText
             bv.subBadgeText = subBadgeText
             bv.isRunning = runner.isRunning
@@ -941,7 +1030,89 @@ class SystemOverlayBubbleController(
 
         if (isExpanded) {
             (cardDot?.background as? GradientDrawable)?.setColor(accentColor)
+            cardTitleText?.text = "PR SRY · ${snapshot.activeSlotShortCode}"
             cardTitleCycle?.text = AutoTaskEngine.formatCycleBadge(runner)
+
+            // Update dynamic switcher buttons: show only activated/ready/active slots (2, 3, or 4)
+            val visibleSlots = snapshot.slots
+                .filter { it.isActivated || it.isReady || it.isActive }
+                .sortedBy { it.id }
+                .ifEmpty { snapshot.slots.sortedBy { it.id }.take(1) }
+            cardSlotButtons.forEachIndexed { idx, tv ->
+                val s: BubbleSlotSummary? = visibleSlots.getOrNull(idx)
+                if (s == null) {
+                    tv.visibility = View.GONE
+                    return@forEachIndexed
+                }
+                tv.visibility = View.VISIBLE
+                tv.tag = s.id
+                (tv.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                    lp.marginEnd = if (idx < visibleSlots.lastIndex) dp(4f) else 0
+                    tv.layoutParams = lp
+                }
+                val isActive = s.id == snapshot.activeSlotId
+                val slotAccent = try {
+                    Color.parseColor(s.accentHex)
+                } catch (_: Exception) {
+                    Color.parseColor("#10E89F")
+                }
+                val statusLine = when {
+                    s.isRunning -> "● ${s.completedInSession}"
+                    s.isPaused -> "⏸"
+                    s.cooldownRemainingSec >= 60 -> "${s.cooldownRemainingSec / 60}m"
+                    s.cooldownRemainingSec > 0 -> "${s.cooldownRemainingSec}s"
+                    s.isActivated -> if (snapshot.relayModeEnabled && snapshot.activatedCount >= 2) "PRÊT" else "ACTIF"
+                    s.isReady -> "2/2"
+                    else -> "${(if (s.prConnected) 1 else 0) + (if (s.igConnected) 1 else 0)}/2"
+                }
+                tv.text = "${s.shortCode}\n$statusLine"
+                tv.setTextColor(
+                    when {
+                        s.isRunning -> Color.parseColor("#A7F3D0")
+                        isActive -> Color.WHITE
+                        s.isActivated || s.isReady -> Color.parseColor("#CBD5E1")
+                        else -> Color.parseColor("#94A3B8")
+                    }
+                )
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dpF(10f)
+                    setColor(
+                        when {
+                            isActive -> Color.argb(66, Color.red(slotAccent), Color.green(slotAccent), Color.blue(slotAccent))
+                            s.isActivated -> Color.argb(34, Color.red(slotAccent), Color.green(slotAccent), Color.blue(slotAccent))
+                            else -> Color.parseColor("#520F172A")
+                        }
+                    )
+                    setStroke(
+                        dp(if (isActive) 1.5f else 0.9f),
+                        when {
+                            s.isRunning -> Color.parseColor("#FF10E89F")
+                            isActive -> slotAccent
+                            s.isActivated -> slotAccent
+                            else -> Color.parseColor("#44FFFFFF")
+                        },
+                    )
+                }
+            }
+
+            // Update PR / IG quick tab pills
+            val onPr = snapshot.activeSite == SiteTarget.PR_SOCIAL
+            cardPrSiteBtn?.apply {
+                setTextColor(if (onPr) Color.WHITE else Color.parseColor("#94A3B8"))
+                background = GradientDrawable().apply {
+                    cornerRadius = dpF(9f)
+                    setColor(if (onPr) Color.parseColor("#4460A5FA") else Color.parseColor("#400F172A"))
+                    setStroke(dp(1f), if (onPr) Color.parseColor("#FF60A5FA") else Color.parseColor("#30FFFFFF"))
+                }
+            }
+            cardIgSiteBtn?.apply {
+                setTextColor(if (!onPr) Color.WHITE else Color.parseColor("#94A3B8"))
+                background = GradientDrawable().apply {
+                    cornerRadius = dpF(9f)
+                    setColor(if (!onPr) Color.parseColor("#44E1306C") else Color.parseColor("#400F172A"))
+                    setStroke(dp(1f), if (!onPr) Color.parseColor("#FFE1306C") else Color.parseColor("#30FFFFFF"))
+                }
+            }
 
             val paid = runner.stats.balance ?: runner.stats.paidTotal ?: runner.stats.todayGain
             kpiPaidValue?.text = when {
@@ -986,8 +1157,11 @@ class SystemOverlayBubbleController(
             } else {
                 "Cycle #${runner.cycleNumber.coerceAtLeast(1)} (${AutoTaskEngine.CYCLE_TOTAL_TASKS})"
             }
+            val fleetSuffix = if (snapshot.activatedCount >= 2) {
+                if (snapshot.relayModeEnabled) " · Relais (${snapshot.activatedCount})" else " · ${snapshot.activatedCount} actifs"
+            } else ""
             val balSuffix = paid?.let { String.format(Locale.US, " · $%.2f", it) } ?: ""
-            cardAccountText?.text = "$userLabel · $cycleLabel$balSuffix"
+            cardAccountText?.text = "${snapshot.activeSlotLabel} · $userLabel$fleetSuffix · $cycleLabel$balSuffix"
 
             cardPauseButton?.apply {
                 visibility = if (runner.isRunning) View.VISIBLE else View.GONE
@@ -1053,6 +1227,7 @@ class SystemOverlayBubbleController(
         private var currentShape: BubbleDockShape = BubbleDockShape.ORB
         private var liquidGlassEnabled: Boolean = true
         var accentColor: Int = Color.parseColor("#10E89F")
+        var slotCodeText: String = "N1"
         var badgeText: String = "0"
         var subBadgeText: String = "/50"
         var isRunning: Boolean = false
@@ -1484,15 +1659,22 @@ class SystemOverlayBubbleController(
         }
 
         private fun drawCounterBadge(canvas: Canvas, cx: Float, cy: Float, innerW: Float) {
-            textPaint.textSize = if (badgeText.length >= 4) dp(9.8f) else dp(13.8f)
+            if (slotCodeText.isNotBlank()) {
+                subTextPaint.textSize = dp(6.8f)
+                subTextPaint.color = Color.argb(245, 226, 232, 240)
+                val topY = cy - dp(12.2f)
+                canvas.drawText(slotCodeText, cx, topY, subTextPaint)
+            }
+            textPaint.textSize = if (badgeText.length >= 4) dp(9.5f) else dp(13.2f)
             val fm = textPaint.fontMetrics
-            val mainY = cy - dp(0.6f) - (fm.ascent + fm.descent) / 2f
+            val mainY = cy + dp(0.6f) - (fm.ascent + fm.descent) / 2f
             canvas.drawText(badgeText, cx, mainY, textPaint)
 
             if (subBadgeText.isNotEmpty()) {
-                subTextPaint.textSize = dp(7.6f)
+                subTextPaint.textSize = dp(7.4f)
+                subTextPaint.color = Color.argb(235, 241, 245, 249)
                 val sfm = subTextPaint.fontMetrics
-                val subY = cy + dp(10.0f) - (sfm.ascent + sfm.descent) / 2f
+                val subY = cy + dp(11.0f) - (sfm.ascent + sfm.descent) / 2f
                 canvas.drawText(subBadgeText, cx, subY, subTextPaint)
             }
         }

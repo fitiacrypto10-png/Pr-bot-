@@ -75,6 +75,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.components.BubbleCapabilities
 import com.example.ui.components.FloatingAssistantBubbleOverlay
 import com.example.ui.components.CreatorSupportDialog
+import com.example.ui.components.MultiAccountHubScreen
 import com.example.ui.components.UpdateAnnouncementDialog
 import com.example.ui.screens.AccountLoginModal
 import com.example.ui.screens.BlockedDomainsSheet
@@ -250,6 +251,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     BackHandler(
         enabled = autoRunnerState.isRunning &&
             !uiState.isEditorOpen &&
+            !uiState.isMultiAccountHubOpen &&
             uiState.activeLoginSheet == null &&
             (!uiState.isBrowserUnlocked || uiState.activeMainTab == MainTab.BROWSER)
     ) {
@@ -260,6 +262,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
         enabled = uiState.isBrowserUnlocked &&
             uiState.activeMainTab != MainTab.BROWSER &&
             !uiState.isEditorOpen &&
+            !uiState.isMultiAccountHubOpen &&
             uiState.activeLoginSheet == null
     ) {
         viewModel.selectMainTab(MainTab.BROWSER)
@@ -286,7 +289,10 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
         }
     }
 
-    val noModalOpen = uiState.activeLoginSheet == null && !uiState.isEditorOpen && !uiState.showBlockedSheet
+    val noModalOpen = uiState.activeLoginSheet == null &&
+        !uiState.isEditorOpen &&
+        !uiState.showBlockedSheet &&
+        !uiState.isMultiAccountHubOpen
     val isBrowserTabActive = uiState.isBrowserUnlocked && uiState.activeMainTab == MainTab.BROWSER
     val supportsAppBackdrop = BubbleCapabilities.effectiveBackdropBlur(uiState.bubbleForceClassic) &&
         uiState.bubbleEnabled &&
@@ -416,6 +422,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                             onRefreshLiveData = viewModel::refreshLiveData,
                             onClearPauseAnalysis = viewModel::clearPauseAnalysis,
                             onSelectSite = viewModel::selectBrowserSite,
+                            onSelectSlot = { slotId -> viewModel.selectBrowserSlot(slotId, unlockIfReady = false) },
                             onUrlChanged = viewModel::updateUrl,
                             onProgressChanged = viewModel::updateProgress,
                             onNavStateChanged = viewModel::updateNavState,
@@ -454,8 +461,9 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         isRunnerRunning = autoRunnerState.isRunning,
                         canDrawOverlays = canDrawOverlays,
                         isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
-                        backdropEffectsEnabled = uiState.activeLoginSheet == null,
-                        onConnectClick = viewModel::openLoginSheet,
+                        backdropEffectsEnabled = uiState.activeLoginSheet == null && !uiState.isMultiAccountHubOpen,
+                        onConnectClick = { site -> viewModel.openLoginSheet(site, uiState.activeSlotId) },
+                        onOpenMultiAccountHub = viewModel::openMultiAccountHub,
                         onToggleBubbleEnabled = { enabled ->
                             viewModel.setBubbleEnabled(enabled)
                             if (enabled && !Settings.canDrawOverlays(context)) {
@@ -538,6 +546,13 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                 forceClassic = uiState.bubbleForceClassic,
                 hasBlockedAlert = uiState.lastBlockedBannerHost != null,
                 backdrop = appBackdrop,
+                slots = uiState.slots,
+                activatedSlotIds = uiState.activatedSlotIds,
+                activeSlotId = uiState.activeSlotId,
+                activeSlotBadge = uiState.activeSlotBadge,
+                activeSlotLabel = uiState.activeSlotLabel,
+                onSelectSlot = { slotId -> viewModel.selectBrowserSlot(slotId, unlockIfReady = false) },
+                onOpenHome = viewModel::returnToGate,
                 onStartRunner = {
                     if (!uiState.isBrowserUnlocked && uiState.canUnlockBrowser) {
                         startFromGateWithNotificationCheck()
@@ -569,7 +584,46 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             )
         }
 
-        // Login WebView Modal (used on Gate step 01 / 02 and from Console → Reconnecter)
+        // Dedicated full-screen spacious Multi-Compte workspace (rendered below AccountLoginModal)
+        AnimatedVisibility(
+            visible = uiState.isMultiAccountHubOpen,
+            enter = fadeIn(androidx.compose.animation.core.tween(160)),
+            exit = fadeOut(androidx.compose.animation.core.tween(110)),
+        ) {
+            MultiAccountHubScreen(
+                slots = uiState.slots,
+                activeSlotId = uiState.activeSlotId,
+                activatedSlotIds = uiState.activatedSlotIds,
+                multiProfileSupported = uiState.multiProfileSupported,
+                isRunnerRunning = autoRunnerState.isRunning,
+                relayModeEnabled = uiState.relayModeEnabled,
+                deviceRamGb = uiState.deviceRamGb,
+                recommendedMaxSlots = uiState.recommendedMaxSlots,
+                relaySwitchCount = uiState.relaySwitchCount,
+                onToggleRelayMode = viewModel::setRelayModeEnabled,
+                onBack = viewModel::closeMultiAccountHub,
+                onSelectSlot = { slotId -> viewModel.selectBrowserSlot(slotId, unlockIfReady = false) },
+                onConnectSlotSite = { slotId, site -> viewModel.openLoginSheet(site, slotId) },
+                onOpenSlotBrowser = { slotId ->
+                    viewModel.closeMultiAccountHub()
+                    viewModel.selectBrowserSlot(slotId, unlockIfReady = true)
+                },
+                onActivateConfiguredSlots = viewModel::activateConfiguredSlots,
+                onRenameSlot = viewModel::renameSlot,
+                onResetSlot = { slotId ->
+                    viewModel.resetSlotData(slotId) { profileName, done ->
+                        RestrictedWebViewFactory.clearProfileSessionCookies(profileName) {
+                            if (slotId == uiState.activeSlotId) {
+                                webViewHolder.destroyAll()
+                            }
+                            done()
+                        }
+                    }
+                },
+            )
+        }
+
+        // Login WebView Modal (used on Gate step 01 / 02, inside Multi-Compte hub, and from Console → Reconnecter)
         AnimatedVisibility(
             visible = uiState.activeLoginSheet != null,
             enter = fadeIn(androidx.compose.animation.core.tween(160)),
@@ -581,6 +635,9 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                     isConnected = if (targetSite == SiteTarget.PR_SOCIAL) {
                         uiState.isPrSocialConnected
                     } else uiState.isInstagramConnected,
+                    profileName = uiState.activeSlotProfileName,
+                    slotBadge = uiState.activeSlotBadge,
+                    slotLabel = uiState.activeSlotLabel,
                     useSoftwareRendering = uiState.webViewSoftwareMode,
                     lastBlockedHost = uiState.lastBlockedBannerHost,
                     onUrlLoaded = viewModel::checkAutoSessionOnLoginPage,

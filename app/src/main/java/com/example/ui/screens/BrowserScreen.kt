@@ -181,6 +181,7 @@ fun BrowserWorkspace(
     onRefreshLiveData: () -> Unit,
     onClearPauseAnalysis: () -> Unit,
     onSelectSite: (SiteTarget) -> Unit,
+    onSelectSlot: (Int) -> Unit = {},
     onUrlChanged: (SiteTarget, String) -> Unit,
     onProgressChanged: (SiteTarget, Int) -> Unit,
     onNavStateChanged: (SiteTarget, Boolean, Boolean) -> Unit,
@@ -208,20 +209,32 @@ fun BrowserWorkspace(
     var showMenuSheet by remember { mutableStateOf(false) }
     var showPauseAnalysisDialog by remember { mutableStateOf(false) }
 
-    var prErrorMessage by remember { mutableStateOf<String?>(null) }
-    var igErrorMessage by remember { mutableStateOf<String?>(null) }
-    var prFrameCommitted by remember { mutableStateOf(false) }
-    var igFrameCommitted by remember { mutableStateOf(false) }
-    var prLoadToken by remember { mutableIntStateOf(0) }
-    var igLoadToken by remember { mutableIntStateOf(0) }
-    var showBlackScreenHint by remember { mutableStateOf(false) }
-    var prCrashCount by remember { mutableIntStateOf(0) }
-    var igCrashCount by remember { mutableIntStateOf(0) }
-    var prPendingUrl by remember { mutableStateOf(SiteTarget.PR_SOCIAL.homeUrl) }
-    var igPendingUrl by remember { mutableStateOf(SiteTarget.INSTAGRAM.homeUrl) }
+    var prErrorMessage by remember(uiState.activeSlotId) { mutableStateOf<String?>(null) }
+    var igErrorMessage by remember(uiState.activeSlotId) { mutableStateOf<String?>(null) }
+    var prFrameCommitted by remember(uiState.activeSlotId) { mutableStateOf(false) }
+    var igFrameCommitted by remember(uiState.activeSlotId) { mutableStateOf(false) }
+    var prLoadToken by remember(uiState.activeSlotId) { mutableIntStateOf(0) }
+    var igLoadToken by remember(uiState.activeSlotId) { mutableIntStateOf(0) }
+    var showBlackScreenHint by remember(uiState.activeSlotId) { mutableStateOf(false) }
+    var prCrashCount by remember(uiState.activeSlotId) { mutableIntStateOf(0) }
+    var igCrashCount by remember(uiState.activeSlotId) { mutableIntStateOf(0) }
+    var prPendingUrl by remember(uiState.activeSlotId) {
+        mutableStateOf(uiState.prTabState.currentUrl.ifBlank { SiteTarget.PR_SOCIAL.homeUrl })
+    }
+    var igPendingUrl by remember(uiState.activeSlotId) {
+        mutableStateOf(uiState.igTabState.currentUrl.ifBlank { SiteTarget.INSTAGRAM.homeUrl })
+    }
     var lastSoftwareMode by remember { mutableStateOf(uiState.webViewSoftwareMode) }
     var sessionSoftwareFallback by remember { mutableStateOf(false) }
     val effectiveSoftwareMode = uiState.webViewSoftwareMode || sessionSoftwareFallback
+    val activeProfileName = uiState.activeSlotProfileName
+    val activeSlotAccent = remember(uiState.activeSlotId) {
+        try {
+            Color(android.graphics.Color.parseColor(uiState.activeSlot.definition.accentHex))
+        } catch (_: Exception) {
+            EmeraldPrimary
+        }
+    }
 
     // Recreate both WebViews cleanly when toggling software rendering, keeping current URLs
     LaunchedEffect(uiState.webViewSoftwareMode) {
@@ -549,6 +562,21 @@ fun BrowserWorkspace(
                             .testTag("browser_site_title_button"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Surface(
+                            color = activeSlotAccent.copy(alpha = 0.20f),
+                            shape = RoundedCornerShape(7.dp),
+                            border = BorderStroke(1.dp, activeSlotAccent.copy(alpha = 0.55f)),
+                        ) {
+                            Text(
+                                text = uiState.activeSlotBadge,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = activeSlotAccent,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(7.dp))
                         Box(
                             modifier = Modifier
                                 .size(7.dp)
@@ -558,7 +586,7 @@ fun BrowserWorkspace(
                                     else InstagramMagenta
                                 ),
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(7.dp))
                         Text(
                             text = formatCompactAddress(tabState.currentUrl),
                             style = MaterialTheme.typography.titleSmall,
@@ -683,7 +711,7 @@ fun BrowserWorkspace(
             val igIsActive = isVisible && activeSite == SiteTarget.INSTAGRAM
             val keepBothAwake = autoRunnerState.isRunning
 
-            key(prGeneration) {
+            key(uiState.activeSlotId, prGeneration) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
@@ -692,6 +720,7 @@ fun BrowserWorkspace(
                             site = SiteTarget.PR_SOCIAL,
                             attachScriptBridge = true,
                             useSoftwareRendering = effectiveSoftwareMode,
+                            profileName = activeProfileName,
                             callbacks = callbacks,
                         ).also {
                             it.keepAwakeInBackground = keepBothAwake
@@ -731,10 +760,16 @@ fun BrowserWorkspace(
                             view.tag = desired
                         }
                     },
+                    onRelease = { view ->
+                        RestrictedWebViewFactory.safeDestroy(view)
+                        if (webViewHolder.prWebView === view) {
+                            webViewHolder.prWebView = null
+                        }
+                    },
                 )
             }
 
-            key(igGeneration) {
+            key(uiState.activeSlotId, igGeneration) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
@@ -743,6 +778,7 @@ fun BrowserWorkspace(
                             site = SiteTarget.INSTAGRAM,
                             attachScriptBridge = true,
                             useSoftwareRendering = effectiveSoftwareMode,
+                            profileName = activeProfileName,
                             callbacks = callbacks,
                         ).also {
                             it.keepAwakeInBackground = keepBothAwake
@@ -787,6 +823,12 @@ fun BrowserWorkspace(
                                 view.onPause()
                             }
                             view.tag = desired
+                        }
+                    },
+                    onRelease = { view ->
+                        RestrictedWebViewFactory.safeDestroy(view)
+                        if (webViewHolder.igWebView === view) {
+                            webViewHolder.igWebView = null
                         }
                     },
                 )
@@ -1052,6 +1094,70 @@ fun BrowserWorkspace(
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                // Multi-Compte Dynamic Switcher Strip (only activated/ready/active browsers)
+                val visibleMenuSlots = uiState.slots
+                    .filter { it.isFullyConnected || it.slotId in uiState.activatedSlotIds || it.slotId == uiState.activeSlotId }
+                    .sortedBy { it.slotId }
+                    .ifEmpty { uiState.slots.sortedBy { it.slotId }.take(1) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    visibleMenuSlots.forEach { slot ->
+                        val isCurrent = slot.slotId == uiState.activeSlotId
+                        val isActivated = slot.isFullyConnected && slot.slotId in uiState.activatedSlotIds
+                        val accent = try {
+                            Color(android.graphics.Color.parseColor(slot.definition.accentHex))
+                        } catch (_: Exception) {
+                            EmeraldPrimary
+                        }
+                        Surface(
+                            color = when {
+                                isCurrent -> accent.copy(alpha = 0.22f)
+                                isActivated -> accent.copy(alpha = 0.10f)
+                                else -> ObsidianBg
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isCurrent || isActivated) accent else ObsidianBorder,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    showMenuSheet = false
+                                    onSelectSlot(slot.slotId)
+                                }
+                                .testTag("browser_menu_slot_${slot.slotId}"),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Text(
+                                    text = slot.shortCode,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isCurrent) accent else TextPrimary,
+                                )
+                                Text(
+                                    text = when {
+                                        isActivated -> "ACTIF"
+                                        slot.isFullyConnected -> "2/2"
+                                        else -> "${slot.connectedCount}/2"
+                                    },
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isActivated || slot.isFullyConnected) EmeraldText else TextTertiary,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Switch between PR.SOCIAL and Instagram
                 Row(
                     modifier = Modifier

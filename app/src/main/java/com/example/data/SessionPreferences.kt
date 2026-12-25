@@ -71,6 +71,22 @@ class SessionPreferences(context: Context) {
         get() = prefs.getString(KEY_PAUSE_ANALYSIS_JSON, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_PAUSE_ANALYSIS_JSON, value).apply()
 
+    var activeSlotId: Int
+        get() = prefs.getInt(KEY_ACTIVE_SLOT_ID, 1).coerceIn(1, 3)
+        set(value) = prefs.edit().putInt(KEY_ACTIVE_SLOT_ID, value.coerceIn(1, 3)).apply()
+
+    var slotsStateJson: String
+        get() = prefs.getString(KEY_SLOTS_STATE_JSON, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_SLOTS_STATE_JSON, value).apply()
+
+    var activatedSlotIdsCsv: String
+        get() = prefs.getString(KEY_ACTIVATED_SLOT_IDS_CSV, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_ACTIVATED_SLOT_IDS_CSV, value).apply()
+
+    var relayModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_RELAY_MODE_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_RELAY_MODE_ENABLED, value).apply()
+
     fun clearAll() {
         val keepBubble = bubbleEnabled
         val keepClassic = bubbleForceClassic
@@ -81,6 +97,7 @@ class SessionPreferences(context: Context) {
         val keepDismissedUpdate = dismissedUpdateKey
         val keepLastSeenUpdate = lastSeenUpdateUrl
         val keepPauseAnalysis = pauseAnalysisJson
+        val keepRelayMode = relayModeEnabled
         prefs.edit().clear().apply()
         bubbleEnabled = keepBubble
         bubbleForceClassic = keepClassic
@@ -91,6 +108,10 @@ class SessionPreferences(context: Context) {
         dismissedUpdateKey = keepDismissedUpdate
         lastSeenUpdateUrl = keepLastSeenUpdate
         pauseAnalysisJson = keepPauseAnalysis
+        relayModeEnabled = keepRelayMode
+        activeSlotId = 1
+        slotsStateJson = ""
+        activatedSlotIdsCsv = ""
     }
 
     companion object {
@@ -106,5 +127,9 @@ class SessionPreferences(context: Context) {
         private const val KEY_DISMISSED_UPDATE_KEY = "dismissed_update_key"
         private const val KEY_LAST_SEEN_UPDATE_URL = "last_seen_update_url"
         private const val KEY_PAUSE_ANALYSIS_JSON = "pr_pause_analysis_json"
+        private const val KEY_ACTIVE_SLOT_ID = "multi_active_slot_id"
+        private const val KEY_SLOTS_STATE_JSON = "multi_slots_state_json"
+        private const val KEY_ACTIVATED_SLOT_IDS_CSV = "multi_activated_slot_ids_csv"
+        private const val KEY_RELAY_MODE_ENABLED = "multi_relay_mode_enabled"
     }
 }

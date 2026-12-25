@@ -1,0 +1,38 @@
+Bonne question technique — en fait le site ne bloque pas « le navigateur », il te identifie via ce qu'on appelle une empreinte (fingerprint) : principalement les **cookies / localStorage liés au domaine, et parfois l'empreinte du navigateur (user-agent,
+
+Pour avoir « plusieurs navigateurs » dans une seule application, tu
+
+1. Prof
+Chaque profil Chromium a son propre stockage (cookies, localStorage).
+
+Avec Selenium / ChromeDriver : lance le navigateur avec un --user-data-dirdifférent par compte :
+python
+
+
+
+from selenium import webdriver
+
+options = webdriver.ChromeOptions()
+options.add_argument(r"--user-data-dir=C:\profils\compte1")  # un dossier par compte
+driver = webdriver.Chrome(options=options)
+4 profils = 4 instances avec 4 dossiers différents. Pour le limiteur à
+2. C
+Comme tu dis avoir créé une application, si c'est en C#, CefSharp te permet d'embarquer plusieurs navigateurs dans ton app, chacun avec sonRequestContext(stockage isolé) :
+
+C#
+
+
+
+var settings = new RequestContextSettings { CachePath = @"C:\profils\compte1" };
+var context = new RequestContext(settings);
+var browser = new ChromiumWebBrowser("https://exemple.com", requestContext: context);
+Un contexte isolé par navigateur embarqué = cookies totalement séparés. C'est exactement le comportement « Chrome vs Brave » que tu décris.
+
+3. Autres options
+WebView2 (C#) : un CoreWebView2Environmentavec un UserDataFolderdifférent par instance.
+Firefox Multi-Account Containers : plusieurs identités de cookies dans une seule fenêtre (extension, pas embarquable facilement).
+Playwright (Python/Node) : browser.new_context()crée des contextes isolés à la volée — très pratique pour automatiser.
+Point d'attention
+Certains sites ne se basent pas que sur les cookies : ils comparent aussi l'empreinte digitale (OS, résolution, user-agent, canvas). Si c'est le cas, deux profils avec le même navigateur peuvent quand même être liés. Des outils comme Playwright avec supplément d'utilisateur
+
+Tu me dis quelle techno tu as utilisée pour ton application (C#, Python, Electron… ?) et je te donne le code exact adapté

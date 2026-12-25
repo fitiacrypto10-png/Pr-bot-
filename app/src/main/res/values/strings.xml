@@ -146,4 +146,44 @@
     <string name="blocked_sheet_empty">Aucune tentative de redirection externe bloquée.</string>
     <string name="blocked_sheet_subtitle">Seuls pr.social et instagram.com (HTTPS) sont autorisés.</string>
     <string name="hero_banner_desc">Portails sécurisés PR.SOCIAL et Instagram</string>
+
+    <!-- Multi-Compte 3 Navigateurs (optimisé 6 Go RAM) -->
+    <string name="multi_section_title">Multi-Compte · 3 Navigateurs</string>
+    <string name="multi_section_subtitle">Espace personnel isolé : chaque navigateur garde son propre compte PR.SOCIAL et Instagram.</string>
+    <string name="multi_isolation_active">Isolation active</string>
+    <string name="multi_isolation_limited">WebView limité</string>
+    <string name="multi_isolation_limited_hint">Votre Android System WebView ne prend pas encore en charge le multi-profil complet. Mettez à jour « Android System WebView » sur le Play Store pour isoler les cookies des 3 navigateurs.</string>
+    <string name="multi_active_badge">ACTIF</string>
+    <string name="multi_running_badge">EN COURS</string>
+    <string name="multi_open_slot">Ouvrir</string>
+    <string name="multi_select_slot">Activer</string>
+    <string name="multi_rename_action">Renommer</string>
+    <string name="multi_reset_action">Réinitialiser ce navigateur</string>
+    <string name="multi_rename_dialog_title">Renommer %1$s</string>
+    <string name="multi_rename_label">Nom du navigateur</string>
+    <string name="multi_save_action">Enregistrer</string>
+    <string name="multi_reset_dialog_title">Réinitialiser %1$s ?</string>
+    <string name="multi_reset_dialog_body">Seuls les cookies, la session PR.SOCIAL/Instagram et les statistiques de ce navigateur seront effacés. Les 2 autres navigateurs restent intacts.</string>
+    <string name="multi_reset_confirm">Réinitialiser</string>
+    <string name="multi_slot_profile_label">Profil isolé · %1$s</string>
+    <string name="multi_bubble_home">Accueil</string>
+    <string name="multi_engine_safety_note">Limité à 3 navigateurs (6 Go RAM mini) · 1 moteur actif à la fois avec relais instantané pour éviter les crashs mémoire.</string>
+    <string name="gate_step_multi">03</string>
+    <string name="multi_entry_title">Multi-Compte</string>
+    <string name="multi_entry_subtitle">Relais rapide · Jusqu\'à 3 navigateurs isolés</string>
+    <string name="multi_entry_cta">Entrer</string>
+    <string name="multi_hub_title">Espace Multi-Compte</string>
+    <string name="multi_hub_subtitle">Configurez PR.SOCIAL et Instagram sur 2 ou 3 navigateurs. Le relais bascule instantanément dès qu\'un navigateur attend.</string>
+    <string name="multi_slot_ready">PRÊT</string>
+    <string name="multi_slot_activated">ACTIVÉ</string>
+    <string name="multi_slot_partial">1/2 COMPTE</string>
+    <string name="multi_slot_empty">NON CONFIGURÉ</string>
+    <string name="multi_activate_empty">Connectez PR + IG sur au moins 1 navigateur</string>
+    <string name="multi_activate_single">Activer 1 navigateur (%1$s)</string>
+    <string name="multi_activate_plural">Activer les %1$d navigateurs (%2$s)</string>
+    <string name="multi_activate_hint">Seuls les navigateurs avec PR.SOCIAL et Instagram connectés sont activés (max 3).</string>
+    <string name="multi_back_desc">Retour à l\'accueil</string>
+    <string name="multi_relay_title">Relais Rapide (Bascule auto)</string>
+    <string name="multi_relay_subtitle">Dès qu\'un navigateur finit une tâche (ou attend 6s / 25 min), il passe le relais au suivant sans temps mort.</string>
+    <string name="multi_relay_badge">MAX 3 · 6 GO RAM</string>
 </resources>

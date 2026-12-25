@@ -18,6 +18,10 @@ import com.example.data.ExecutionLogEntity
 import com.example.data.ScriptEntity
 import com.example.data.ScriptRepository
 import com.example.data.SessionPreferences
+import com.example.domain.BrowserProfileManager
+import com.example.domain.BrowserProfileSlots
+import com.example.domain.BrowserSlotSnapshot
+import com.example.domain.BubbleSlotSummary
 import com.example.domain.DomainWhitelist
 import com.example.domain.ScriptTarget
 import com.example.domain.SiteTarget
@@ -100,7 +104,30 @@ data class MainUiState(
     val availableUpdate: UpdateAnnouncement? = null,
     val isCheckingUpdate: Boolean = false,
     val updateFeedUrl: String = UpdateChecker.DEFAULT_FEED_URL,
+    val activeSlotId: Int = 1,
+    val slots: List<BrowserSlotSnapshot> = BrowserProfileSlots.defaultSnapshots(),
+    val activatedSlotIds: Set<Int> = emptySet(),
+    val relayModeEnabled: Boolean = true,
+    val relayCooldownUntilMs: Map<Int, Long> = emptyMap(),
+    val relaySwitchCount: Int = 0,
+    val deviceRamGb: Double = 0.0,
+    val recommendedMaxSlots: Int = 3,
+    val isMultiAccountHubOpen: Boolean = false,
+    val multiProfileSupported: Boolean = false,
 ) {
+    val activeSlot: BrowserSlotSnapshot
+        get() = slots.firstOrNull { it.slotId == activeSlotId }
+            ?: BrowserSlotSnapshot(slotId = activeSlotId)
+
+    val activeSlotProfileName: String
+        get() = activeSlot.profileName
+
+    val activeSlotBadge: String
+        get() = activeSlot.shortCode
+
+    val activeSlotLabel: String
+        get() = activeSlot.displayName
+
     val connectedCount: Int
         get() = (if (isPrSocialConnected) 1 else 0) + (if (isInstagramConnected) 1 else 0)
 
@@ -126,6 +153,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var accessorRef: WebViewAccessor? = null
     private var pendingAutoStart: Boolean = false
     private var pendingAutoStartJob: kotlinx.coroutines.Job? = null
+    private var relayJob: kotlinx.coroutines.Job? = null
+    private var relayActive: Boolean = false
 
     private val _scriptRunEvents = MutableSharedFlow<ScriptRunEvent>(extraBufferCapacity = 16)
     val scriptRunEvents: SharedFlow<ScriptRunEvent> = _scriptRunEvents.asSharedFlow()
@@ -144,12 +173,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onBlockedExternal = { site, host, reason -> onBlockedNavigation(site, host, reason) },
             onToast = { message -> showToast(message) },
         )
-        autoTaskEngine.setPauseAnalysis(
-            com.example.browser.PrPauseAnalysisSummary.fromJsonString(sessionPrefs.pauseAnalysisJson)
+        val initialSlots = BrowserProfileSlots.fromJsonString(
+            raw = sessionPrefs.slotsStateJson,
+            fallbackSlot1PrConfirmed = sessionPrefs.prSocialConfirmed,
+            fallbackSlot1IgConfirmed = sessionPrefs.instagramConfirmed,
+            fallbackSlot1PauseAnalysisJson = sessionPrefs.pauseAnalysisJson,
         )
-        autoTaskEngine.onPauseAnalysisChanged = { summary ->
-            sessionPrefs.pauseAnalysisJson = summary.toJsonString()
+        val initialActiveId = BrowserProfileSlots.sanitizeSlotId(sessionPrefs.activeSlotId)
+        val initialActiveSlot = initialSlots.firstOrNull { it.slotId == initialActiveId } ?: initialSlots.first()
+        val initialActivated = BrowserProfileSlots.resolveActivatedIds(
+            slots = initialSlots,
+            savedActivatedIds = BrowserProfileSlots.parseActivatedSlotIds(sessionPrefs.activatedSlotIdsCsv),
+        )
+        val multiSupported = BrowserProfileManager.isMultiProfileSupported()
+        val ramInfo = readDeviceRamInfo(application)
+        _uiState.update {
+            it.copy(
+                activeSlotId = initialActiveId,
+                slots = initialSlots,
+                activatedSlotIds = initialActivated,
+                relayModeEnabled = sessionPrefs.relayModeEnabled,
+                deviceRamGb = ramInfo.totalGb,
+                recommendedMaxSlots = ramInfo.recommendedSlots,
+                multiProfileSupported = multiSupported,
+                prTabState = BrowserTabState(currentUrl = initialActiveSlot.prLastUrl),
+                igTabState = BrowserTabState(currentUrl = initialActiveSlot.igLastUrl),
+            )
         }
+        autoTaskEngine.restoreSlotSnapshot(initialActiveSlot)
+        autoTaskEngine.onPauseAnalysisChanged = { summary ->
+            val json = summary.toJsonString()
+            if (_uiState.value.activeSlotId == 1) {
+                sessionPrefs.pauseAnalysisJson = json
+            }
+            updateActiveSlotSnapshot { it.copy(pauseAnalysisJson = json) }
+        }
+        autoTaskEngine.onRelayYield = { event -> handleRelayYield(event) }
         autoRunnerState = autoTaskEngine.state
 
         scripts = repository.scripts.stateIn(
@@ -245,6 +304,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         sessionPrefs.bubbleEnabled = false
                         _uiState.update { it.copy(bubbleEnabled = false) }
                     }
+                    is BubbleOverlayCommand.SelectSlot -> {
+                        selectBrowserSlot(command.slotId, unlockIfReady = false)
+                    }
+                    is BubbleOverlayCommand.SwitchSite -> {
+                        selectBrowserSite(command.site)
+                    }
+                    BubbleOverlayCommand.OpenHome -> {
+                        returnToGate()
+                    }
                 }
             }
         }
@@ -274,6 +342,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun publishOverlaySnapshot(runner: AutoRunnerState = autoRunnerState.value) {
         val state = _uiState.value
+        val activeSlot = state.activeSlot
+        val effectiveActivated = BrowserProfileSlots.resolveActivatedIds(state.slots, state.activatedSlotIds)
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val slotSummaries = state.slots.sortedBy { it.slotId }.map { slot ->
+            val isActive = slot.slotId == state.activeSlotId
+            val prOk = if (isActive) state.isPrSocialConnected else slot.prConfirmed
+            val igOk = if (isActive) state.isInstagramConnected else slot.igConfirmed
+            val readyAt = state.relayCooldownUntilMs[slot.slotId] ?: 0L
+            val cooldownSec = ((readyAt - nowMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+            BubbleSlotSummary(
+                id = slot.slotId,
+                shortCode = slot.shortCode,
+                label = slot.displayName,
+                accentHex = slot.definition.accentHex,
+                prConnected = prOk,
+                igConnected = igOk,
+                isActive = isActive,
+                isActivated = (prOk && igOk) && slot.slotId in effectiveActivated,
+                isRunning = isActive && runner.isRunning,
+                isPaused = isActive && runner.isPaused,
+                completedInSession = if (isActive) runner.completedInSession else slot.completedInSession,
+                igUsername = if (isActive) (runner.igUsername ?: slot.igUsername) else slot.igUsername,
+                balance = if (isActive) (runner.stats.balance ?: slot.balance) else slot.balance,
+                cooldownRemainingSec = if (!isActive) cooldownSec else 0,
+            )
+        }
         BubbleOverlayStateHub.update(
             BubbleOverlaySnapshot(
                 runner = runner,
@@ -281,8 +375,368 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 hasBlockedAlert = state.lastBlockedBannerHost != null,
                 forceClassic = state.bubbleForceClassic,
                 isAppInForeground = isAppInForeground,
+                activeSlotId = state.activeSlotId,
+                activeSlotShortCode = activeSlot.shortCode,
+                activeSlotLabel = activeSlot.displayName,
+                multiProfileSupported = state.multiProfileSupported,
+                activatedCount = effectiveActivated.size,
+                relayModeEnabled = state.relayModeEnabled,
+                slots = slotSummaries,
             )
         )
+    }
+
+    private fun readDeviceRamInfo(app: Application): com.example.domain.DeviceRamInfo {
+        return try {
+            val am = app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            val memInfo = android.app.ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
+            val totalGb = if (memInfo.totalMem > 0L) memInfo.totalMem / (1024.0 * 1024.0 * 1024.0) else 0.0
+            val recommended = com.example.domain.RelayScheduler.recommendedSlotsForRamGb(totalGb)
+            com.example.domain.DeviceRamInfo(
+                totalGb = totalGb,
+                recommendedSlots = recommended,
+                isLowRam = am?.isLowRamDevice == true || (totalGb in 0.1..3.6),
+            )
+        } catch (_: Exception) {
+            com.example.domain.DeviceRamInfo(totalGb = 0.0, recommendedSlots = 2, isLowRam = false)
+        }
+    }
+
+    fun setRelayModeEnabled(enabled: Boolean) {
+        sessionPrefs.relayModeEnabled = enabled
+        _uiState.update {
+            it.copy(
+                relayModeEnabled = enabled,
+                statusToast = if (enabled) {
+                    "Relais Rapide activé (bascule auto entre navigateurs)"
+                } else {
+                    "Relais Rapide désactivé (1 navigateur fixe)"
+                },
+            )
+        }
+        publishOverlaySnapshot()
+    }
+
+    private fun handleRelayYield(event: com.example.domain.RelayYieldEvent): Boolean {
+        val state = _uiState.value
+        if (!state.relayModeEnabled) return false
+        val effectiveActivated = BrowserProfileSlots.resolveActivatedIds(state.slots, state.activatedSlotIds)
+            .filter { it in 1..com.example.domain.MULTI_SLOT_COUNT }
+            .sorted()
+        if (effectiveActivated.size < 2) return false
+
+        val fromSlotId = state.activeSlotId
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val updatedCooldowns = state.relayCooldownUntilMs.toMutableMap().apply {
+            this[fromSlotId] = nowMs + event.waitMs.coerceAtLeast(1_000L)
+        }
+        val selection = com.example.domain.RelayScheduler.pickNextSlot(
+            currentSlotId = fromSlotId,
+            activatedIds = effectiveActivated,
+            readyAtMsMap = updatedCooldowns,
+            nowMs = nowMs,
+        ) ?: return false
+
+        relayActive = true
+        relayJob?.cancel()
+        relayJob = viewModelScope.launch {
+            val fromCode = BrowserProfileSlots.definitionFor(fromSlotId).shortCode
+            val nextCode = BrowserProfileSlots.definitionFor(selection.nextSlotId).shortCode
+            autoTaskEngine.suspendForRelay("Relais $fromCode → $nextCode")
+            // Capture the slot we are leaving cleanly; advance its cycle if it just hit 45 tasks
+            val capturedRaw = autoTaskEngine.captureIntoSlotSnapshot(
+                _uiState.value.activeSlot.copy(
+                    prConfirmed = _uiState.value.isPrSocialConnected,
+                    igConfirmed = _uiState.value.isInstagramConnected,
+                    prLastUrl = _uiState.value.prTabState.currentUrl,
+                    igLastUrl = _uiState.value.igTabState.currentUrl,
+                )
+            )
+            val captured = if (event.reason == com.example.domain.RelayYieldReason.CYCLE_PAUSE) {
+                capturedRaw.copy(
+                    cycleNumber = capturedRaw.cycleNumber.coerceAtLeast(1) + 1,
+                    completedInSession = 0,
+                    midPauseDoneInCycle = false,
+                    waitingForPrPauseAfter50 = false,
+                )
+            } else {
+                capturedRaw
+            }
+            val updatedSlots = _uiState.value.slots.map { s ->
+                if (s.slotId == fromSlotId) captured else s
+            }
+            persistSlots(updatedSlots)
+            _uiState.update {
+                it.copy(
+                    slots = updatedSlots,
+                    relayCooldownUntilMs = updatedCooldowns,
+                )
+            }
+
+            // Wait only the shortest remaining cooldown if ALL activated browsers are cooling down
+            if (selection.waitMs > 0L) {
+                val targetCode = BrowserProfileSlots.definitionFor(selection.nextSlotId).shortCode
+                var remaining = selection.waitMs
+                while (remaining > 0L && relayActive) {
+                    val secs = ((remaining + 999L) / 1000L).toInt().coerceAtLeast(1)
+                    _uiState.update { it.copy(statusToast = "Relais · $targetCode prêt dans ${secs}s") }
+                    publishOverlaySnapshot()
+                    val step = minOf(remaining, 1_000L)
+                    kotlinx.coroutines.delay(step)
+                    remaining -= step
+                }
+            }
+            if (!relayActive) return@launch
+
+            logEvent(
+                level = "INFO",
+                source = "Relais Rapide",
+                site = "$fromCode→$nextCode",
+                message = "${event.reason.label} sur $fromCode — bascule instantanée vers $nextCode.",
+            )
+
+            if (selection.nextSlotId != _uiState.value.activeSlotId) {
+                switchBrowserSlotInternal(
+                    targetId = selection.nextSlotId,
+                    unlockIfReady = true,
+                    isRelayHandoff = true,
+                )
+                _uiState.update { it.copy(relaySwitchCount = it.relaySwitchCount + 1) }
+                // Give Compose AndroidView factory a short window to attach the isolated Chromium profile
+                kotlinx.coroutines.delay(450L)
+            } else {
+                // Re-clear expired cooldown when staying on the same slot
+                val cleared = _uiState.value.relayCooldownUntilMs.toMutableMap().apply { remove(selection.nextSlotId) }
+                _uiState.update { it.copy(relayCooldownUntilMs = cleared) }
+            }
+            if (!relayActive) return@launch
+            autoTaskEngine.start()
+            publishOverlaySnapshot()
+        }
+        return true
+    }
+
+    fun openMultiAccountHub() {
+        _uiState.update { it.copy(isMultiAccountHubOpen = true) }
+    }
+
+    fun closeMultiAccountHub() {
+        _uiState.update { it.copy(isMultiAccountHubOpen = false) }
+    }
+
+    fun activateConfiguredSlots() {
+        val currentState = _uiState.value
+        val readySlots = currentState.slots.filter { it.isFullyConnected }.sortedBy { it.slotId }
+        if (readySlots.isEmpty()) {
+            showToast("Connectez PR.SOCIAL et Instagram sur au moins 1 navigateur")
+            return
+        }
+        val activatedIds = readySlots.map { it.slotId }.toSet()
+        sessionPrefs.activatedSlotIdsCsv = BrowserProfileSlots.formatActivatedSlotIds(activatedIds)
+        val firstSlotId = if (currentState.activeSlotId in activatedIds) {
+            currentState.activeSlotId
+        } else {
+            readySlots.first().slotId
+        }
+        val codes = BrowserProfileSlots.formatSlotCodesList(activatedIds)
+        _uiState.update {
+            it.copy(
+                activatedSlotIds = activatedIds,
+                isMultiAccountHubOpen = false,
+                statusToast = if (activatedIds.size == 1) {
+                    "1 navigateur activé ($codes)"
+                } else {
+                    "${activatedIds.size} navigateurs activés ($codes)"
+                },
+            )
+        }
+        selectBrowserSlot(firstSlotId, unlockIfReady = true)
+        logEvent(
+            level = "INFO",
+            source = "Multi-Compte",
+            site = codes,
+            message = "${activatedIds.size} navigateur(s) activé(s) : $codes.",
+        )
+    }
+
+    private fun persistSlots(slots: List<BrowserSlotSnapshot>) {
+        sessionPrefs.slotsStateJson = BrowserProfileSlots.toJsonString(slots)
+        val slot1 = slots.firstOrNull { it.slotId == 1 }
+        if (slot1 != null) {
+            sessionPrefs.prSocialConfirmed = slot1.prConfirmed
+            sessionPrefs.instagramConfirmed = slot1.igConfirmed
+            sessionPrefs.pauseAnalysisJson = slot1.pauseAnalysisJson
+        }
+    }
+
+    private fun updateActiveSlotSnapshot(transform: (BrowserSlotSnapshot) -> BrowserSlotSnapshot) {
+        val currentState = _uiState.value
+        val updated = currentState.slots.map { slot ->
+            if (slot.slotId == currentState.activeSlotId) transform(slot) else slot
+        }
+        persistSlots(updated)
+        _uiState.update { it.copy(slots = updated) }
+    }
+
+    fun selectBrowserSlot(slotId: Int, unlockIfReady: Boolean = false) {
+        relayActive = false
+        relayJob?.cancel()
+        relayJob = null
+        switchBrowserSlotInternal(
+            targetId = BrowserProfileSlots.sanitizeSlotId(slotId),
+            unlockIfReady = unlockIfReady,
+            isRelayHandoff = false,
+        )
+    }
+
+    private fun switchBrowserSlotInternal(
+        targetId: Int,
+        unlockIfReady: Boolean,
+        isRelayHandoff: Boolean,
+    ) {
+        val currentState = _uiState.value
+        if (targetId == currentState.activeSlotId) {
+            if (unlockIfReady && currentState.canUnlockBrowser) {
+                unlockBrowser()
+            }
+            return
+        }
+
+        // Capture live state & URLs for the slot we are leaving
+        val wasRunning = autoRunnerState.value.isRunning
+        if (wasRunning && !isRelayHandoff) {
+            autoTaskEngine.stop("Bascule vers ${BrowserProfileSlots.definitionFor(targetId).shortCode}")
+        }
+        val updatedSlots = if (isRelayHandoff) {
+            currentState.slots
+        } else {
+            val currentCaptured = autoTaskEngine.captureIntoSlotSnapshot(
+                currentState.activeSlot.copy(
+                    prConfirmed = currentState.isPrSocialConnected,
+                    igConfirmed = currentState.isInstagramConnected,
+                    prLastUrl = currentState.prTabState.currentUrl,
+                    igLastUrl = currentState.igTabState.currentUrl,
+                )
+            )
+            currentState.slots.map { slot ->
+                if (slot.slotId == currentState.activeSlotId) currentCaptured else slot
+            }
+        }
+        val targetSlot = updatedSlots.firstOrNull { it.slotId == targetId } ?: BrowserSlotSnapshot(slotId = targetId)
+
+        // Probe cookies strictly inside the target slot's isolated Chromium profile
+        val cm = BrowserProfileManager.getCookieManager(targetSlot.profileName)
+        val prCookies = try { cm?.getCookie(SiteTarget.PR_SOCIAL.homeUrl) } catch (_: Exception) { null }
+        val igCookies = try { cm?.getCookie(SiteTarget.INSTAGRAM.homeUrl) } catch (_: Exception) { null }
+        val prDetected = DomainWhitelist.detectSessionFromCookies(SiteTarget.PR_SOCIAL, prCookies)
+        val igDetected = DomainWhitelist.detectSessionFromCookies(SiteTarget.INSTAGRAM, igCookies)
+        val targetPrConnected = targetSlot.prConfirmed || prDetected
+        val targetIgConnected = targetSlot.igConfirmed || igDetected
+
+        val syncedSlots = updatedSlots.map { slot ->
+            if (slot.slotId == targetId) {
+                slot.copy(prConfirmed = targetPrConnected, igConfirmed = targetIgConnected)
+            } else slot
+        }
+        persistSlots(syncedSlots)
+        sessionPrefs.activeSlotId = targetId
+
+        autoTaskEngine.restoreSlotSnapshot(targetSlot)
+
+        val shouldUnlock = if (unlockIfReady) (targetPrConnected && targetIgConnected) else currentState.isBrowserUnlocked && (targetPrConnected && targetIgConnected)
+        val refreshedActivated = if (targetPrConnected && targetIgConnected) {
+            (currentState.activatedSlotIds + targetId)
+        } else {
+            currentState.activatedSlotIds - targetId
+        }
+        val finalActivated = BrowserProfileSlots.resolveActivatedIds(syncedSlots, refreshedActivated)
+        sessionPrefs.activatedSlotIdsCsv = BrowserProfileSlots.formatActivatedSlotIds(finalActivated)
+        val clearedCooldowns = currentState.relayCooldownUntilMs.toMutableMap().apply { remove(targetId) }
+        _uiState.update { state ->
+            state.copy(
+                activeSlotId = targetId,
+                slots = syncedSlots,
+                activatedSlotIds = finalActivated,
+                relayCooldownUntilMs = clearedCooldowns,
+                isPrSocialConnected = targetPrConnected,
+                isInstagramConnected = targetIgConnected,
+                isBrowserUnlocked = shouldUnlock,
+                isMultiAccountHubOpen = if (shouldUnlock && unlockIfReady) false else state.isMultiAccountHubOpen,
+                activeBrowserSite = if (isRelayHandoff) SiteTarget.PR_SOCIAL else state.activeBrowserSite,
+                prTabState = BrowserTabState(currentUrl = targetSlot.prLastUrl),
+                igTabState = BrowserTabState(currentUrl = targetSlot.igLastUrl),
+                activeMainTab = if (shouldUnlock && unlockIfReady) MainTab.BROWSER else state.activeMainTab,
+                statusToast = when {
+                    isRelayHandoff -> "⚡ Relais → ${targetSlot.shortCode} · ${targetSlot.displayName}"
+                    wasRunning -> "Bascule vers ${targetSlot.shortCode} · ${targetSlot.displayName} (ancien mis en veille)"
+                    else -> "Navigateur actif : ${targetSlot.shortCode} · ${targetSlot.displayName}"
+                },
+            )
+        }
+        publishOverlaySnapshot()
+        if (!isRelayHandoff) {
+            logEvent(
+                level = "INFO",
+                source = "Multi-Compte",
+                site = targetSlot.shortCode,
+                message = "Bascule sur ${targetSlot.displayName} (profil isolé : ${targetSlot.profileName}).",
+            )
+        }
+    }
+
+    fun renameSlot(slotId: Int, newLabel: String) {
+        val targetId = BrowserProfileSlots.sanitizeSlotId(slotId)
+        val clean = newLabel.trim().take(24)
+        val updated = _uiState.value.slots.map { slot ->
+            if (slot.slotId == targetId) slot.copy(customLabel = clean) else slot
+        }
+        persistSlots(updated)
+        _uiState.update {
+            it.copy(
+                slots = updated,
+                statusToast = "Nom mis à jour : ${BrowserProfileSlots.definitionFor(targetId).shortCode} · ${clean.ifBlank { BrowserProfileSlots.definitionFor(targetId).defaultLabel }}",
+            )
+        }
+        publishOverlaySnapshot()
+    }
+
+    fun resetSlotData(slotId: Int, clearProfileCookiesAction: (String, () -> Unit) -> Unit) {
+        val targetId = BrowserProfileSlots.sanitizeSlotId(slotId)
+        val targetSlot = _uiState.value.slots.firstOrNull { it.slotId == targetId } ?: return
+        val isActive = targetId == _uiState.value.activeSlotId
+        if (isActive && autoRunnerState.value.isRunning) {
+            autoTaskEngine.stop("Réinitialisation de ${targetSlot.shortCode}")
+        }
+        clearProfileCookiesAction(targetSlot.profileName) {
+            val resetSlot = BrowserSlotSnapshot(
+                slotId = targetId,
+                customLabel = targetSlot.customLabel,
+            )
+            val updatedSlots = _uiState.value.slots.map { slot ->
+                if (slot.slotId == targetId) resetSlot else slot
+            }
+            val nextActivated = _uiState.value.activatedSlotIds - targetId
+            sessionPrefs.activatedSlotIdsCsv = BrowserProfileSlots.formatActivatedSlotIds(nextActivated)
+            persistSlots(updatedSlots)
+            if (isActive) {
+                autoTaskEngine.restoreSlotSnapshot(resetSlot)
+            }
+            _uiState.update { state ->
+                state.copy(
+                    slots = updatedSlots,
+                    activatedSlotIds = nextActivated,
+                    isPrSocialConnected = if (isActive) false else state.isPrSocialConnected,
+                    isInstagramConnected = if (isActive) false else state.isInstagramConnected,
+                    isBrowserUnlocked = if (isActive) false else state.isBrowserUnlocked,
+                    prTabState = if (isActive) BrowserTabState(currentUrl = SiteTarget.PR_SOCIAL.homeUrl) else state.prTabState,
+                    igTabState = if (isActive) BrowserTabState(currentUrl = SiteTarget.INSTAGRAM.homeUrl) else state.igTabState,
+                    statusToast = "${targetSlot.displayName} réinitialisé",
+                )
+            }
+            publishOverlaySnapshot()
+            logEvent("INFO", "Multi-Compte", targetSlot.shortCode, "Données isolées réinitialisées pour ${targetSlot.displayName}.")
+        }
     }
 
     fun setAppInForeground(inForeground: Boolean) {
@@ -314,7 +768,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopAutoRunner(reason: String) {
-        val wasRunning = autoRunnerState.value.isRunning
+        val wasRunning = autoRunnerState.value.isRunning || relayActive
+        relayActive = false
+        relayJob?.cancel()
+        relayJob = null
         autoTaskEngine.stop(reason)
         if (wasRunning) {
             AutoRunnerForegroundService.showCreatorSupportNotification(getApplication())
@@ -542,21 +999,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshDetectedSessions() {
-        val cm = try {
-            CookieManager.getInstance()
-        } catch (_: Exception) {
-            null
+        val stateNow = _uiState.value
+        val activeSlot = stateNow.activeSlot
+        val refreshedSlots = stateNow.slots.map { slot ->
+            val cm = BrowserProfileManager.getCookieManager(slot.profileName)
+            val prCookies = try { cm?.getCookie(SiteTarget.PR_SOCIAL.homeUrl) } catch (_: Exception) { null }
+            val igCookies = try { cm?.getCookie(SiteTarget.INSTAGRAM.homeUrl) } catch (_: Exception) { null }
+            val prDetected = DomainWhitelist.detectSessionFromCookies(SiteTarget.PR_SOCIAL, prCookies)
+            val igDetected = DomainWhitelist.detectSessionFromCookies(SiteTarget.INSTAGRAM, igCookies)
+            slot.copy(
+                prConfirmed = slot.prConfirmed || prDetected,
+                igConfirmed = slot.igConfirmed || igDetected,
+            )
         }
-        val prCookies = try { cm?.getCookie(SiteTarget.PR_SOCIAL.homeUrl) } catch (_: Exception) { null }
-        val igCookies = try { cm?.getCookie(SiteTarget.INSTAGRAM.homeUrl) } catch (_: Exception) { null }
-
-        val prDetected = DomainWhitelist.detectSessionFromCookies(SiteTarget.PR_SOCIAL, prCookies)
-        val igDetected = DomainWhitelist.detectSessionFromCookies(SiteTarget.INSTAGRAM, igCookies)
+        persistSlots(refreshedSlots)
+        val refreshedActive = refreshedSlots.firstOrNull { it.slotId == activeSlot.slotId } ?: activeSlot
 
         _uiState.update { state ->
             state.copy(
-                isPrSocialConnected = sessionPrefs.prSocialConfirmed || prDetected,
-                isInstagramConnected = sessionPrefs.instagramConfirmed || igDetected,
+                slots = refreshedSlots,
+                isPrSocialConnected = refreshedActive.prConfirmed,
+                isInstagramConnected = refreshedActive.igConfirmed,
                 bubbleEnabled = sessionPrefs.bubbleEnabled,
                 bubbleForceClassic = sessionPrefs.bubbleForceClassic,
                 webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
@@ -568,7 +1031,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         publishOverlaySnapshot()
     }
 
-    fun openLoginSheet(site: SiteTarget) {
+    fun openLoginSheet(site: SiteTarget, slotId: Int = _uiState.value.activeSlotId) {
+        if (slotId != _uiState.value.activeSlotId) {
+            selectBrowserSlot(slotId, unlockIfReady = false)
+        }
         _uiState.update { it.copy(activeLoginSheet = site) }
     }
 
@@ -577,7 +1043,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkAutoSessionOnLoginPage(site: SiteTarget, currentUrl: String) {
-        val cm = try { CookieManager.getInstance() } catch (_: Exception) { null } ?: return
+        val cm = BrowserProfileManager.getCookieManager(_uiState.value.activeSlotProfileName) ?: return
         val cookies = try { cm.getCookie(currentUrl) } catch (_: Exception) { null }
         val detected = DomainWhitelist.detectSessionFromCookies(site, cookies) &&
             !DomainWhitelist.looksLikeLoginPath(currentUrl)
@@ -595,26 +1061,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun confirmAccountConnected(site: SiteTarget, autoDetected: Boolean = false) {
-        when (site) {
-            SiteTarget.PR_SOCIAL -> sessionPrefs.prSocialConfirmed = true
-            SiteTarget.INSTAGRAM -> sessionPrefs.instagramConfirmed = true
+        val activeSlotId = _uiState.value.activeSlotId
+        val updatedSlots = _uiState.value.slots.map { slot ->
+            if (slot.slotId == activeSlotId) {
+                slot.copy(
+                    prConfirmed = if (site == SiteTarget.PR_SOCIAL) true else slot.prConfirmed,
+                    igConfirmed = if (site == SiteTarget.INSTAGRAM) true else slot.igConfirmed,
+                )
+            } else slot
         }
+        val activeNowReady = updatedSlots.firstOrNull { it.slotId == activeSlotId }?.isFullyConnected == true
+        val nextActivated = if (activeNowReady) {
+            (_uiState.value.activatedSlotIds + activeSlotId)
+        } else {
+            _uiState.value.activatedSlotIds
+        }
+        sessionPrefs.activatedSlotIdsCsv = BrowserProfileSlots.formatActivatedSlotIds(nextActivated)
+        persistSlots(updatedSlots)
         _uiState.update { state ->
             state.copy(
+                slots = updatedSlots,
+                activatedSlotIds = nextActivated,
                 isPrSocialConnected = if (site == SiteTarget.PR_SOCIAL) true else state.isPrSocialConnected,
                 isInstagramConnected = if (site == SiteTarget.INSTAGRAM) true else state.isInstagramConnected,
                 activeLoginSheet = if (autoDetected) state.activeLoginSheet else null,
                 statusToast = if (autoDetected) {
-                    "Session ${site.displayName} détectée"
+                    "Session ${site.displayName} détectée (${state.activeSlotBadge})"
                 } else {
-                    "${site.displayName} marqué comme connecté"
+                    "${site.displayName} connecté sur ${state.activeSlotBadge}"
                 },
             )
         }
+        publishOverlaySnapshot()
         logEvent(
             level = "INFO",
             source = "Session",
-            site = site.displayName,
+            site = "${_uiState.value.activeSlotBadge} · ${site.displayName}",
             message = if (autoDetected) {
                 "Connexion détectée automatiquement sur ${site.primaryDomain}."
             } else {
@@ -816,9 +1298,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pendingAutoStart = false
         pendingAutoStartJob?.cancel()
         pendingAutoStartJob = null
+        relayActive = false
+        relayJob?.cancel()
+        relayJob = null
         autoTaskEngine.stop("Déconnexion — PR SRY arrêté")
         clearCookiesAction {
             sessionPrefs.clearAll()
+            val freshSlots = BrowserProfileSlots.defaultSnapshots()
+            autoTaskEngine.restoreSlotSnapshot(freshSlots.first())
+            val ramInfo = readDeviceRamInfo(getApplication())
             _uiState.update {
                 MainUiState(
                     isBrowserUnlocked = false,
@@ -828,14 +1316,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     dataSaverEnabled = sessionPrefs.dataSaverEnabled,
                     dataSaverBlockedCount = DataSaverPolicy.blockedRequestsCount.get(),
                     updateFeedUrl = sessionPrefs.updateFeedUrl,
-                    statusToast = "Sessions déconnectées et cookies effacés",
+                    activeSlotId = 1,
+                    slots = freshSlots,
+                    relayModeEnabled = sessionPrefs.relayModeEnabled,
+                    deviceRamGb = ramInfo.totalGb,
+                    recommendedMaxSlots = ramInfo.recommendedSlots,
+                    multiProfileSupported = BrowserProfileManager.isMultiProfileSupported(),
+                    statusToast = "Sessions déconnectées et cookies effacés (3 navigateurs)",
                 )
             }
+            publishOverlaySnapshot()
             logEvent(
                 level = "INFO",
                 source = "Session",
                 site = "Système",
-                message = "Déconnexion globale effectuée.",
+                message = "Déconnexion globale effectuée sur les 3 navigateurs.",
             )
         }
     }
