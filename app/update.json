@@ -1,17 +1,14 @@
 {
-  "versionCode": 2,
-  "versionName": "2.0",
-  "title": "PR SRY V2 — Correctifs & Bilingue FR/EN",
-  "message": "Téléchargez PR SRY V2 depuis MediaFire pour profiter des correctifs de pauses, du support complet français/anglais, du cycle 45 tâches et d'une meilleure stabilité écran éteint.",
+  "versionCode": 3,
+  "versionName": "2.1",
+  "title": "PR SRY 2.1",
+  "message": "Mise à jour plus rapide avec correction des liens Instagram.",
   "changelog": [
-    "Correction des fausses pauses de 128 min / 12 h (ignore désormais les pauses X/Twitter, TikTok, YouTube, Snapchat, etc. pour ne respecter que Instagram)",
-    "Support complet bilingue Français + Anglais sur PR.SOCIAL et Instagram (correction du blocage sur Sort by / Top reward, Verify, Continue, Keep task, On review)",
-    "Nouveau cycle simple : 45 tâches puis pause de 25 min (5 min scroll Instagram anti-ban + 20 min de repos calme)",
-    "Correction de la source [fallback] et du compteur horaire bloqué à 10/h dans le rapport d'analyse des pauses",
-    "Stabilité améliorée écran éteint : renouvellement continu du verrou CPU et gestion propre de la limite Android 15+",
-    "Nouveau bouton Pause / Reprendre dans la bulle flottante et nouvelle carte « PR SRY Soutenir le créateur »"
+    "Correction du lien prsocial.app (ouvre le bon profil / post)",
+    "Bot beaucoup plus rapide sur tous les boutons",
+    "Scroll anti-ban porté à 8 min (pause totale 25 min)"
   ],
-  "downloadUrl": "https://www.mediafire.com/file/xcw09suevgeya4n/PR-SRY+(4).apk/file",
+  "downloadUrl": "https://www.mediafire.com/file/pljta4wtu0g6g38/PR-SRY+(8).apk/file",
   "mandatory": true,
-  "publishedAt": "2026-12-24"
+  "publishedAt": "2026-12-25"
 }
