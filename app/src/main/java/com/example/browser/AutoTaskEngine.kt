@@ -114,6 +114,12 @@ data class AutoRunnerState(
     val maxTasksPerSession: Int = AutoTaskEngine.CYCLE_TOTAL_TASKS,
     val activeScriptView: Boolean = false,
     val vibrationEnabled: Boolean = false,
+    val nightModeEnabled: Boolean = false,
+    val isNightModeActive: Boolean = false,
+    val nightStatusLabel: String = "Désactivé",
+    val igShieldRemainingSeconds: Int = 0,
+    val igShieldReason: String = "",
+    val followReviewRemainingSeconds: Int = 0,
     val pauseAnalysis: PrPauseAnalysisSummary = PrPauseAnalysisSummary(),
 )
 
@@ -151,6 +157,7 @@ class AutoTaskEngine(
 
     private val scriptCache = mutableMapOf<String, String>()
     private val triedTaskKeys = mutableSetOf<String>()
+    private val smartTracker = PrSmartSessionTracker()
     private var tasksSinceMyTasksSync = 0
     private val pausedFlow = MutableStateFlow(false)
     private var phaseBeforePause: RunnerPhase = RunnerPhase.SELECTING_TASK
@@ -158,6 +165,104 @@ class AutoTaskEngine(
     private var lastPauseAnchorMs: Long = 0L
     private val recentCompletedTimestampsMs = mutableListOf<Long>()
     var onPauseAnalysisChanged: ((PrPauseAnalysisSummary) -> Unit)? = null
+
+    fun reportSiteHttpAlert(site: SiteTarget, statusCode: Int, retryAfterHeader: String?) {
+        if (site == SiteTarget.INSTAGRAM && statusCode == 429) {
+            val wasActive = smartTracker.isIgShieldActive()
+            smartTracker.recordIgHttpAlert(statusCode, retryAfterHeader)
+            val rem = smartTracker.engageIgShield("http_429")
+            _state.update {
+                it.copy(
+                    igShieldRemainingSeconds = rem,
+                    igShieldReason = smartTracker.igShieldReason,
+                )
+            }
+            if (!wasActive) {
+                log("WARN", "anti_ban", "Instagram", "🛡️ Bouclier IG activé (HTTP 429) — pause Instagram ${rem / 60} min.")
+            }
+        }
+    }
+
+    fun onCookieAccountSwitched(site: SiteTarget) {
+        if (site == SiteTarget.INSTAGRAM || site == SiteTarget.PR_SOCIAL) {
+            smartTracker.clearAll()
+            triedTaskKeys.clear()
+            syncSmartTimersToState()
+        }
+    }
+
+    private fun syncSmartTimersToState() {
+        val igRem = smartTracker.igShieldRemainingSeconds()
+        val followRem = smartTracker.followReviewRemainingSeconds()
+        _state.update {
+            it.copy(
+                igShieldRemainingSeconds = igRem,
+                igShieldReason = if (igRem > 0) smartTracker.igShieldReason else "",
+                followReviewRemainingSeconds = followRem,
+            )
+        }
+    }
+
+    private suspend fun handleFollowReviewLock(prView: WebView, hint: String) {
+        val wasPaused = smartTracker.isFollowReviewPaused()
+        val rem = smartTracker.pauseFollowsForReview()
+        syncSmartTimersToState()
+        if (!wasPaused) {
+            log(
+                "WARN",
+                "auto_select",
+                "PR.SOCIAL",
+                "⏳ Vérification des abonnements en cours (${hint.take(70)}) — abonnements en pause ${rem / 60} min, bascule sur J'aime / autre réseau.",
+            )
+        }
+        evalRaw(prView, "window.__pbScroll = 0;")
+    }
+
+    private suspend fun handleRate429(waitSeconds: Int, hint: String) {
+        val safeWait = waitSeconds.coerceIn(15, 180)
+        smartTracker.engagePrRateLimit(safeWait)
+        log("WARN", "PR.SOCIAL", "PR.SOCIAL", "⏳ HTTP 429 PR.SOCIAL (${hint.take(70)}) — attente ${safeWait}s.")
+        waitSafetyCooldown(
+            seconds = safeWait,
+            prefix = "PR.SOCIAL 429 · attente",
+            reason = "PR.SOCIAL demande de patienter ${safeWait}s (Retry-After).",
+        )
+    }
+
+    private suspend fun handleIgShieldTriggered(
+        acc: WebViewAccessor,
+        blockKind: String,
+        activePriority: NetworkPriority,
+        sourceTag: String,
+    ): TaskExecutionOutcome {
+        val secs = smartTracker.engageIgShield(blockKind)
+        val reasonLabel = smartTracker.igShieldReason
+        syncSmartTimersToState()
+        val hasTtFallback = acc.getWebView(SiteTarget.TIKTOK) != null && activePriority == NetworkPriority.TIKTOK_FIRST
+        if (hasTtFallback) {
+            log(
+                "WARN",
+                sourceTag,
+                "Instagram",
+                "🛡️ Bouclier IG activé ($reasonLabel · ${secs / 60} min) — bascule automatique vers TikTok sans bloquer la session.",
+            )
+            return TaskExecutionOutcome.IG_SHIELD_FALLBACK
+        }
+        val cooldown = secs.coerceAtMost(RATE_LIMIT_COOLDOWN_SECONDS * 3)
+        log(
+            "ERROR",
+            sourceTag,
+            "Instagram",
+            "🛡️ Bouclier IG activé ($reasonLabel · ${secs / 60} min) — pause sécurité ${cooldown / 60} min.",
+        )
+        waitSafetyCooldown(
+            seconds = cooldown,
+            prefix = "Bouclier IG ($reasonLabel)",
+            reason = "Instagram a renvoyé un signal de protection ($reasonLabel) : pause sécurité automatique pour éviter toute suspension.",
+        )
+        syncSmartTimersToState()
+        return TaskExecutionOutcome.RATE_LIMITED
+    }
 
     private fun pruneAndCountLocalRollingHour(nowMs: Long = System.currentTimeMillis()): Int {
         val cutoff = nowMs - 60L * 60L * 1000L
@@ -220,6 +325,18 @@ class AutoTaskEngine(
 
     fun setVibrationEnabled(enabled: Boolean) {
         _state.update { it.copy(vibrationEnabled = enabled) }
+    }
+
+    fun setNightModeStatus(enabled: Boolean, active: Boolean, label: String) {
+        val targetBatch = if (active) NIGHT_CYCLE_TOTAL_TASKS else CYCLE_TOTAL_TASKS
+        _state.update { current ->
+            current.copy(
+                nightModeEnabled = enabled,
+                isNightModeActive = active,
+                nightStatusLabel = label,
+                maxTasksPerSession = if (current.isRunning || active) targetBatch else current.maxTasksPerSession,
+            )
+        }
     }
 
     fun onPageFinished(site: SiteTarget, url: String) {
@@ -459,6 +576,7 @@ class AutoTaskEngine(
 
     fun clearSessionCounters() {
         triedTaskKeys.clear()
+        smartTracker.clearAll()
         _state.update {
             it.copy(
                 completedInSession = 0,
@@ -471,6 +589,9 @@ class AutoTaskEngine(
                 skippedInSession = 0,
                 errorsInSession = 0,
                 batchRestRemainingSeconds = 0,
+                igShieldRemainingSeconds = 0,
+                igShieldReason = "",
+                followReviewRemainingSeconds = 0,
             )
         }
     }
@@ -480,11 +601,15 @@ class AutoTaskEngine(
         RATE_LIMITED,
         NEEDS_LOGIN,
         SKIPPED,
+        CAPTCHA_FALLBACK,
+        IG_SHIELD_FALLBACK,
     }
 
     private suspend fun runLoop(acc: WebViewAccessor) {
         val initialMode = _state.value.mode
         val initialPriority = _state.value.networkPriority
+        val initialNightActive = _state.value.isNightModeActive
+        val initialBatchLimit = if (initialNightActive) NIGHT_CYCLE_TOTAL_TASKS else CYCLE_TOTAL_TASKS
         var skipContinue = false
         tasksSinceMyTasksSync = 0
         var emptyReloadCount = 0
@@ -501,6 +626,8 @@ class AutoTaskEngine(
             NetworkPriority.INSTAGRAM_ONLY -> SiteTarget.INSTAGRAM
         }
         var igFallbackStreak = 0
+        var ttNightStreak = 0
+        var consecutiveStuckSkips = 0
         var lastAppliedPriority = initialPriority
 
         val nowStartMs = System.currentTimeMillis()
@@ -520,8 +647,12 @@ class AutoTaskEngine(
                 midPauseDoneInCycle = false,
                 tasksSinceLastPrPause = 0,
                 waitingForPrPauseAfter50 = false,
-                maxTasksPerSession = CYCLE_TOTAL_TASKS,
-                lastDetail = "Cycle #1 · lecture bilan initial (/dashboard + /my-tasks)...",
+                maxTasksPerSession = initialBatchLimit,
+                lastDetail = if (initialNightActive) {
+                    "Mode Nuit · lecture bilan initial (/dashboard + /my-tasks)..."
+                } else {
+                    "Cycle #1 · lecture bilan initial (/dashboard + /my-tasks)..."
+                },
                 currentTaskKind = if (initialMode == TaskMode.LIKE_ONLY) "like" else "follow",
             )
         }
@@ -529,7 +660,11 @@ class AutoTaskEngine(
             "INFO",
             "PR SRY",
             "Système",
-            "Démarré (mode : ${initialMode.label} · ${initialPriority.label}) : cycles de $CYCLE_TOTAL_TASKS tâches suivis d'une pause de 25 min. Les pauses PR.SOCIAL restent respectées.",
+            if (initialNightActive) {
+                "Mode Nuit démarré (${initialMode.label} · ${initialPriority.label}) : blocs de $NIGHT_CYCLE_TOTAL_TASKS tâches + pause de 11 min jusqu'à 06h00."
+            } else {
+                "Démarré (mode : ${initialMode.label} · ${initialPriority.label}) : cycles de $CYCLE_TOTAL_TASKS tâches suivis d'une pause de 25 min. Les pauses PR.SOCIAL restent respectées."
+            },
         )
 
         // First peek Instagram username & snapshot baseline from /dashboard + /my-tasks (up to 5 pages max) for accurate stats
@@ -551,16 +686,17 @@ class AutoTaskEngine(
         val lastHourDone = initStats.lastHourCount
         val todayDone = initStats.todayCount ?: 0
         _state.update {
+            val batchLimit = if (it.isNightModeActive) NIGHT_CYCLE_TOTAL_TASKS else CYCLE_TOTAL_TASKS
             it.copy(
-                maxTasksPerSession = CYCLE_TOTAL_TASKS,
+                maxTasksPerSession = batchLimit,
                 pauseReason = "",
                 lastDetail = when {
                     lastHourDone != null && lastHourDone > 0 ->
-                        "Cycle #1 (0/$CYCLE_TOTAL_TASKS) · $lastHourDone/h (scan ${initStats.lastScanPages}p)"
+                        "Cycle #1 (0/$batchLimit) · $lastHourDone/h (scan ${initStats.lastScanPages}p)"
                     todayDone > 0 ->
-                        "Cycle #1 (0/$CYCLE_TOTAL_TASKS) · $todayDone auj."
+                        "Cycle #1 (0/$batchLimit) · $todayDone auj."
                     else ->
-                        "Cycle #1 (0/$CYCLE_TOTAL_TASKS)"
+                        "Cycle #1 (0/$batchLimit)"
                 },
             )
         }
@@ -568,9 +704,15 @@ class AutoTaskEngine(
             "INFO",
             "analyse",
             "Système",
-            "Cycle #1 prêt (Aujourd'hui : $todayDone" +
-                (lastHourDone?.let { " · Dernière heure : $it" } ?: "") +
-                ") — pause de 25 min après $CYCLE_TOTAL_TASKS tâches.",
+            if (_state.value.isNightModeActive) {
+                "Mode Nuit prêt (Aujourd'hui : $todayDone" +
+                    (lastHourDone?.let { " · Dernière heure : $it" } ?: "") +
+                    ") — blocs doux de $NIGHT_CYCLE_TOTAL_TASKS tâches + pause 11 min."
+            } else {
+                "Cycle #1 prêt (Aujourd'hui : $todayDone" +
+                    (lastHourDone?.let { " · Dernière heure : $it" } ?: "") +
+                    ") — pause de 25 min après $CYCLE_TOTAL_TASKS tâches."
+            },
         )
 
         while (currentCoroutineContext().isActive) {
@@ -578,37 +720,22 @@ class AutoTaskEngine(
                 awaitIfPaused()
                 if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
                 val current = _state.value
+                val isNightActive = current.isNightModeActive
+                val activeBatchLimit = if (isNightActive) NIGHT_CYCLE_TOTAL_TASKS else CYCLE_TOTAL_TASKS
+                if (current.maxTasksPerSession != activeBatchLimit) {
+                    _state.update { it.copy(maxTasksPerSession = activeBatchLimit) }
+                }
                 val activeMode = current.mode
                 val allowFollow = activeMode != TaskMode.LIKE_ONLY
                 val allowLike = activeMode != TaskMode.FOLLOW_ONLY
 
-                // After 45 tasks: run the mandatory 25-min pause here.
-                if (current.completedInSession >= CYCLE_TOTAL_TASKS) {
-                    val finishedCycle = current.cycleNumber.coerceAtLeast(1)
-                    executeBatchCooldownWithWarmup(acc, CYCLE_TOTAL_TASKS)
-                    if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+                if (current.completedInSession >= activeBatchLimit) {
+                    if (!performCycleBatchCooldownAndReset(acc, activeBatchLimit, isNightActive)) {
                         break
                     }
-                    updatePauseAnalysis { it.copy(midPausesExecuted = it.midPausesExecuted + 1) }
-                    val nextCycle = finishedCycle + 1
-                    _state.update {
-                        it.copy(
-                            cycleArmed = true,
-                            cycleNumber = nextCycle,
-                            completedInSession = 0,
-                            midPauseDoneInCycle = false,
-                            waitingForPrPauseAfter50 = false,
-                            batchRestRemainingSeconds = 0,
-                            pauseReason = "",
-                            phase = RunnerPhase.SELECTING_TASK,
-                            lastDetail = "Reprise cycle #$nextCycle (0/$CYCLE_TOTAL_TASKS) après pause 25 min",
-                        )
-                    }
-                    val resetPrView = acc.getWebView(SiteTarget.PR_SOCIAL)
-                    if (resetPrView != null) {
-                        evalRaw(resetPrView, "window.__pbScroll = 0; window.__pbWaitInProgress = 0;")
-                    }
-                    log("INFO", "PR SRY", "Système", "Pause de 25 min terminée — démarrage du cycle #$nextCycle (0/$CYCLE_TOTAL_TASKS).")
+                    ttNightStreak = 0
+                    igFallbackStreak = 0
+                    consecutiveStuckSkips = 0
                     continue
                 }
 
@@ -620,6 +747,7 @@ class AutoTaskEngine(
                 if (configuredPriority != lastAppliedPriority) {
                     lastAppliedPriority = configuredPriority
                     igFallbackStreak = 0
+                    ttNightStreak = 0
                     activeScanNetwork = when (configuredPriority) {
                         NetworkPriority.TIKTOK_FIRST, NetworkPriority.TIKTOK_ONLY -> SiteTarget.TIKTOK
                         NetworkPriority.INSTAGRAM_ONLY -> SiteTarget.INSTAGRAM
@@ -628,15 +756,27 @@ class AutoTaskEngine(
                         evalRaw(prView, "window.__pbScroll = 0; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbIgTabTried = 0; window.__pbTtTabTried = 0;")
                     }
                 } else if (configuredPriority == NetworkPriority.TIKTOK_FIRST) {
-                    if (activeScanNetwork == SiteTarget.INSTAGRAM && ttView != null && igFallbackStreak >= 5) {
-                        activeScanNetwork = SiteTarget.TIKTOK
+                    if (isNightActive && activeScanNetwork == SiteTarget.TIKTOK && igView != null && ttNightStreak >= 10) {
+                        activeScanNetwork = SiteTarget.INSTAGRAM
+                        ttNightStreak = 0
                         igFallbackStreak = 0
                         if (prView != null) {
                             evalRaw(prView, "window.__pbScroll = 0; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbIgTabTried = 0; window.__pbTtTabTried = 0;")
                         }
-                        log("INFO", "PR SRY", "Système", "Mode Bêta TikTok d'abord — nouveau contrôle des tâches TikTok.")
-                    } else if (activeScanNetwork == SiteTarget.TIKTOK && ttView == null && igView != null) {
-                        activeScanNetwork = SiteTarget.INSTAGRAM
+                        log("INFO", "PR SRY", "Système", "Mode Nuit · rotation douce vers Instagram après 10 tâches TikTok.")
+                    } else {
+                        val igTurnThreshold = if (isNightActive) 10 else 5
+                        if (activeScanNetwork == SiteTarget.INSTAGRAM && ttView != null && igFallbackStreak >= igTurnThreshold) {
+                            activeScanNetwork = SiteTarget.TIKTOK
+                            igFallbackStreak = 0
+                            ttNightStreak = 0
+                            if (prView != null) {
+                                evalRaw(prView, "window.__pbScroll = 0; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbIgTabTried = 0; window.__pbTtTabTried = 0;")
+                            }
+                            log("INFO", "PR SRY", "Système", "Mode Bêta TikTok d'abord — nouveau contrôle des tâches TikTok.")
+                        } else if (activeScanNetwork == SiteTarget.TIKTOK && ttView == null && igView != null) {
+                            activeScanNetwork = SiteTarget.INSTAGRAM
+                        }
                     }
                 } else if (configuredPriority == NetworkPriority.TIKTOK_ONLY) {
                     activeScanNetwork = SiteTarget.TIKTOK
@@ -654,6 +794,26 @@ class AutoTaskEngine(
                     delay(1500)
                     continue
                 }
+                syncSmartTimersToState()
+                if (activeScanNetwork == SiteTarget.INSTAGRAM && smartTracker.isIgShieldActive()) {
+                    if (configuredPriority == NetworkPriority.TIKTOK_FIRST && ttView != null) {
+                        activeScanNetwork = SiteTarget.TIKTOK
+                        igFallbackStreak = 0
+                    } else {
+                        val rem = smartTracker.igShieldRemainingSeconds()
+                        updatePhase(RunnerPhase.RATE_LIMITED, "🛡️ Bouclier IG actif (${formatCountdownMmSs(rem)})")
+                        delay(5000)
+                        continue
+                    }
+                }
+                val followPausedNow = smartTracker.isFollowReviewPaused()
+                val effAllowFollow = allowFollow && !followPausedNow
+                if (!effAllowFollow && !allowLike) {
+                    val rem = smartTracker.followReviewRemainingSeconds()
+                    updatePhase(RunnerPhase.RATE_LIMITED, "⏳ Abonnements en vérif. (${formatCountdownMmSs(rem)})")
+                    delay(3000)
+                    continue
+                }
                 keepWebViewsAwake(prView, igView, ttView, awake = true)
 
                 val targetNetKey = if (activeScanNetwork == SiteTarget.TIKTOK) "tiktok" else "instagram"
@@ -663,7 +823,7 @@ class AutoTaskEngine(
                 evalRaw(
                     prView,
                     "window.__pbTargetNetwork = '$targetNetKey'; " +
-                        "window.__pbAllowFollow = ${if (allowFollow) 1 else 0}; " +
+                        "window.__pbAllowFollow = ${if (effAllowFollow) 1 else 0}; " +
                         "window.__pbAllowLike = ${if (allowLike) 1 else 0}; " +
                         "window.__pbSkipContinue = ${if (skipContinue) 1 else 0}; " +
                         "window.__pbVerifyMode = 'click';"
@@ -671,21 +831,23 @@ class AutoTaskEngine(
 
                 // STEP 1: Fast scan & priority selection on PR.SOCIAL
                 val netShort = activeScanNetwork.displayName
-                val searchLabel = when (activeMode) {
-                    TaskMode.FOLLOW_ONLY -> "Recherche Abonnement $netShort..."
-                    TaskMode.LIKE_ONLY -> "Recherche J'aime $netShort..."
-                    TaskMode.FOLLOW_THEN_LIKE -> "Recherche tâche $netShort..."
+                val searchLabel = when {
+                    !effAllowFollow && allowLike -> "Recherche J'aime $netShort..."
+                    activeMode == TaskMode.FOLLOW_ONLY -> "Recherche Abonnement $netShort..."
+                    activeMode == TaskMode.LIKE_ONLY -> "Recherche J'aime $netShort..."
+                    else -> "Recherche tâche $netShort..."
                 }
                 updatePhase(RunnerPhase.SELECTING_TASK, searchLabel)
                 acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                val triedKeysJson = JSONObject(triedTaskKeys.associateWith { 1 }).toString()
+                val combinedTried = (triedTaskKeys + smartTracker.activeTaskKeys()).associateWith { 1 }
+                val triedKeysJson = JSONObject(combinedTried).toString()
                 evalRaw(prView, "window.__pbTried = window.__pbTried || {}; window.__pbTried = Object.assign(window.__pbTried, $triedKeysJson);")
                 val selectRes = evalScriptJson(prView, "auto_select.js")
                 skipContinue = false
                 val selectCode = selectRes?.optString("r", "none") ?: "none"
 
                 var pendingDirectVerify = false
-                var taskKind = if (allowLike && !allowFollow) "like" else "follow"
+                var taskKind = if (allowLike && !effAllowFollow) "like" else "follow"
 
                 when (selectCode) {
                     "login" -> {
@@ -752,6 +914,7 @@ class AutoTaskEngine(
                             igView != null
                         ) {
                             igFallbackStreak = 0
+                            ttNightStreak = 0
                             activeScanNetwork = SiteTarget.INSTAGRAM
                             evalRaw(prView, "window.__pbScroll = 0; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbIgTabTried = 0; window.__pbTtTabTried = 0;")
                             log("INFO", "auto_select", "PR.SOCIAL", "Pause TikTok sur PR.SOCIAL — bascule temporaire sur Instagram (mode Bêta).")
@@ -759,123 +922,8 @@ class AutoTaskEngine(
                             continue
                         }
                         emptyReloadCount = 0
-                        val rawSeconds = selectRes?.optInt("pauseSeconds", 120) ?: 120
-                        val scope = selectRes?.optString("scope", "all") ?: "all"
-                        val durationSource = selectRes?.optString("durationSource", "fallback") ?: "fallback"
-                        val durationText = selectRes?.optString("durationText", "")?.takeIf { it.isNotBlank() }
-                            ?: formatCountdownMmSs(rawSeconds)
-                        val bannerHint = selectRes?.optString("hint", "")?.trim().orEmpty()
-                        val scopeLabel = when (scope) {
-                            "follow" -> "Abonnements"
-                            "like" -> "J'aime"
-                            else -> "Toutes tâches"
-                        }
-                        val bufferedSeconds = computeAntiBanPauseSeconds(rawSeconds)
-                        val hintSuffix = if (bannerHint.isNotEmpty()) " · \"${bannerHint.take(90)}\"" else ""
-                        val pauseNowMs = System.currentTimeMillis()
-                        val elapsedMin = if (lastPauseAnchorMs > 0L) {
-                            ((pauseNowMs - lastPauseAnchorMs) / 60_000L).toInt().coerceAtLeast(0)
-                        } else 0
-                        val snapshotState = _state.value
-                        val localHourCount = pruneAndCountLocalRollingHour(pauseNowMs)
-                        val bestHourCount = maxOf(snapshotState.stats.lastHourCount ?: 0, localHourCount)
-                            .takeIf { it > 0 }
-                        val recordedEvent = PrPauseEvent(
-                            index = snapshotState.pauseAnalysis.events.size + 1,
-                            timestampMs = pauseNowMs,
-                            tasksSinceLastPause = snapshotState.tasksSinceLastPrPause,
-                            totalSessionTasks = snapshotState.completedTotal,
-                            todayCountAtPause = snapshotState.stats.todayCount,
-                            lastHourCountAtPause = bestHourCount,
-                            elapsedSinceLastEventMinutes = elapsedMin,
-                            reportedDurationSeconds = rawSeconds,
-                            durationText = durationText,
-                            durationSource = durationSource,
-                            bufferedWaitSeconds = bufferedSeconds,
-                            scope = scope,
-                            rawHint = bannerHint.take(140),
-                            wasCycleArmed = snapshotState.cycleArmed,
-                            cycleNumber = snapshotState.cycleNumber,
-                        )
-                        updatePauseAnalysis { prev ->
-                            prev.copy(
-                                events = (prev.events + recordedEvent).takeLast(PrPauseAnalysisSummary.MAX_STORED_EVENTS),
-                                maxTasksWithoutPause = maxOf(prev.maxTasksWithoutPause, snapshotState.tasksSinceLastPrPause),
-                            )
-                        }
-                        val exactReason = buildString {
-                            append("Pause demandée par PR.SOCIAL ($scopeLabel · $durationText)")
-                            if (bannerHint.isNotEmpty()) append(" : « ${bannerHint.take(95)} »")
-                            append(" → majorée à ${formatCountdownMmSs(bufferedSeconds)} pour protéger votre compte.")
-                        }
-                        log(
-                            "WARN",
-                            "analyse",
-                            "PR.SOCIAL",
-                            "Analyse pause #${recordedEvent.index} : ${recordedEvent.tasksSinceLastPause} tâche(s) en ${elapsedMin} min avant pause PR.SOCIAL ($durationText [$durationSource] · $scopeLabel$hintSuffix) → attente ${formatCountdownMmSs(bufferedSeconds)}.",
-                        )
-                        waitSafetyCooldown(
-                            seconds = bufferedSeconds,
-                            prefix = "Pause PR.SOCIAL ($durationText → ${formatCountdownMmSs(bufferedSeconds)})",
-                            reason = exactReason,
-                        )
-                        if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
-                            break
-                        }
-                        // Keep the current 45-task cycle progress unless the PR.SOCIAL pause already covered the full 25 min rest.
-                        lastPauseAnchorMs = System.currentTimeMillis()
-                        val fullRestCovered = bufferedSeconds >= BATCH_COOLDOWN_SECONDS
-                        val nextCycleAfterPause = if (fullRestCovered) {
-                            _state.value.cycleNumber.coerceAtLeast(1) + 1
-                        } else {
-                            _state.value.cycleNumber.coerceAtLeast(1)
-                        }
-                        _state.update {
-                            if (fullRestCovered) {
-                                it.copy(
-                                    cycleArmed = true,
-                                    completedInSession = 0,
-                                    midPauseDoneInCycle = false,
-                                    tasksSinceLastPrPause = 0,
-                                    waitingForPrPauseAfter50 = false,
-                                    maxTasksPerSession = CYCLE_TOTAL_TASKS,
-                                    cycleNumber = nextCycleAfterPause,
-                                    batchRestRemainingSeconds = 0,
-                                    pauseReason = "",
-                                    phase = RunnerPhase.SELECTING_TASK,
-                                    lastDetail = "Reprise cycle #$nextCycleAfterPause (0/$CYCLE_TOTAL_TASKS) après longue pause PR.SOCIAL",
-                                )
-                            } else {
-                                it.copy(
-                                    cycleArmed = true,
-                                    tasksSinceLastPrPause = 0,
-                                    batchRestRemainingSeconds = 0,
-                                    pauseReason = "",
-                                    phase = RunnerPhase.SELECTING_TASK,
-                                    lastDetail = "Pause PR.SOCIAL passée — reprise cycle #${it.cycleNumber} (${it.completedInSession}/$CYCLE_TOTAL_TASKS)",
-                                )
-                            }
-                        }
-                        log(
-                            "INFO",
-                            "PR SRY",
-                            "Système",
-                            if (fullRestCovered) {
-                                "Longue pause PR.SOCIAL terminée (≥ 25 min) — nouveau cycle #$nextCycleAfterPause (0/$CYCLE_TOTAL_TASKS)."
-                            } else {
-                                "Pause PR.SOCIAL ($durationText) terminée — reprise du cycle #${_state.value.cycleNumber} (${_state.value.completedInSession}/$CYCLE_TOTAL_TASKS)."
-                            },
-                        )
-                        evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbIgTabTried = 0; window.__pbTtTabTried = 0;")
-                        val prTokenAfterPause = prPageLoadToken
-                        acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
-                        var waitedAfterPause = 0
-                        while (prPageLoadToken == prTokenAfterPause && waitedAfterPause < 6_000) {
-                            delay(250)
-                            waitedAfterPause += 250
-                        }
-                        delay(900)
-                        refreshPrStats()
+                        val keepRunning = handlePrPauseBanner(acc, prView, selectRes)
+                        if (!keepRunning) break
                         continue
                     }
                     "none" -> {
@@ -884,6 +932,7 @@ class AutoTaskEngine(
                             igView != null
                         ) {
                             igFallbackStreak = 0
+                            ttNightStreak = 0
                             activeScanNetwork = SiteTarget.INSTAGRAM
                             evalRaw(prView, "window.__pbScroll = 0; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbIgTabTried = 0; window.__pbTtTabTried = 0;")
                             log("INFO", "auto_select", "PR.SOCIAL", "Aucune tâche TikTok disponible — bascule vers Instagram.")
@@ -891,40 +940,27 @@ class AutoTaskEngine(
                             continue
                         }
                         emptyReloadCount++
-                        if (tasksSinceMyTasksSync > 0 || emptyReloadCount % 12 == 1) {
-                            syncStatsFromMyTasks(acc, prView, setAsBaseline = false)
-                            tasksSinceMyTasksSync = 0
-                            continue
-                        }
-                        val backoffSec = when {
-                            emptyReloadCount <= 1 -> 3
-                            emptyReloadCount == 2 -> 6
-                            emptyReloadCount == 3 -> 10
-                            else -> 15
-                        }
-                        log("INFO", "auto_select", "PR.SOCIAL", "Aucune tâche ${activeScanNetwork.displayName} restante — actualisation automatique dans ${backoffSec}s.")
-                        for (sec in backoffSec downTo 1) {
-                            awaitIfPaused()
-                            if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
-                            updatePhase(RunnerPhase.NO_TASKS, "Aucune tâche · nouvelle vérif. dans ${sec}s")
-                            delay(1000)
-                        }
-                        if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
+                        val keepGoing = handleEmptyTasksReload(
+                            acc = acc,
+                            prView = prView,
+                            activeNetwork = activeScanNetwork,
+                            emptyReloadCount = emptyReloadCount,
+                        )
+                        if (!keepGoing) break
                         if (configuredPriority == NetworkPriority.TIKTOK_FIRST && ttView != null) {
                             activeScanNetwork = SiteTarget.TIKTOK
                             igFallbackStreak = 0
+                            ttNightStreak = 0
                         }
-                        evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbIgTabTried = 0; window.__pbTtTabTried = 0;")
-                        updatePhase(RunnerPhase.NO_TASKS, "Aucune tâche · actualisation en cours...")
-                        val prTokenBeforeReload = prPageLoadToken
-                        acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
-                        var waitedPr = 0
-                        while (prPageLoadToken == prTokenBeforeReload && waitedPr < 6_000) {
-                            delay(250)
-                            waitedPr += 250
-                        }
-                        delay(900)
-                        refreshPrStats()
+                        continue
+                    }
+                    "follow_review_lock" -> {
+                        handleFollowReviewLock(prView, selectRes?.optString("hint", "") ?: "")
+                        delay(250)
+                        continue
+                    }
+                    "rate_429" -> {
+                        handleRate429(selectRes?.optInt("retryAfter", 30) ?: 30, selectRes?.optString("hint", "") ?: "")
                         continue
                     }
                     "clicked", "continue" -> {
@@ -932,6 +968,7 @@ class AutoTaskEngine(
                         val key = selectRes?.optString("key", "") ?: ""
                         if (key.isNotEmpty()) {
                             triedTaskKeys.add(key)
+                            smartTracker.rememberTaskKey(key)
                             while (triedTaskKeys.size > 200) {
                                 val it = triedTaskKeys.iterator()
                                 if (it.hasNext()) {
@@ -1004,6 +1041,21 @@ class AutoTaskEngine(
                             delay(150)
                             continue
                         }
+                        "follow_review_lock" -> {
+                            handleFollowReviewLock(prView, panelRes?.optString("text", "") ?: "")
+                            delay(250)
+                            continue
+                        }
+                        "rate_429" -> {
+                            handleRate429(panelRes?.optInt("retryAfter", 30) ?: 30, panelRes?.optString("text", "") ?: "")
+                            continue
+                        }
+                        "conflict_409" -> {
+                            clearLastSelectedKey(prView, lastSelectedKey)
+                            lastSelectedKey = null
+                            delay(200)
+                            continue
+                        }
                         "start" -> {
                             updatePhase(RunnerPhase.STARTING_TASK, "Clic sur Commencer...")
                             val startRes = evalScriptJson(prView, "auto_start.js")
@@ -1023,6 +1075,21 @@ class AutoTaskEngine(
                                     delay(100)
                                     continue
                                 }
+                                "follow_review_lock" -> {
+                                    handleFollowReviewLock(prView, startRes.optString("hint", ""))
+                                    delay(250)
+                                    continue
+                                }
+                                "rate_429" -> {
+                                    handleRate429(startRes.optInt("retryAfter", 30), startRes.optString("hint", ""))
+                                    continue
+                                }
+                                "conflict_409" -> {
+                                    clearLastSelectedKey(prView, lastSelectedKey)
+                                    lastSelectedKey = null
+                                    delay(200)
+                                    continue
+                                }
                             }
                             delay(150)
                         }
@@ -1035,50 +1102,14 @@ class AutoTaskEngine(
                     _state.update { it.copy(currentTaskKind = taskKind) }
 
                     // STEP 3: Extract target URL from panel (Instagram or TikTok)
-                    updatePhase(RunnerPhase.FINDING_LINK, "Extraction du lien ${activeScanNetwork.displayName}...")
-                    var jumpedToNext = false
-                    for (attempt in 1..12) {
-                        val linkRes = evalScriptJson(prView, "auto_link.js")
-                        val linkCode = linkRes?.optString("r", "none") ?: "none"
-                        when (linkCode) {
-                            "link" -> {
-                                val candidate = linkRes?.optString("u", "")?.takeIf { it.isNotBlank() }
-                                val isBlockedCandidate = candidate != null && if (activeScanNetwork == SiteTarget.TIKTOK) {
-                                    isBlockedTargetTikTokUrl(candidate)
-                                } else {
-                                    isBlockedTargetInstagramUrl(candidate)
-                                }
-                                if (isBlockedCandidate) {
-                                    log("WARN", "auto_link", "PR.SOCIAL", "Lien PR.SOCIAL / générique ignoré ($candidate) — attente du vrai profil de la tâche...")
-                                    delay(150)
-                                } else {
-                                    targetUrl = candidate
-                                    break
-                                }
-                            }
-                            "next_task" -> {
-                                clearLastSelectedKey(prView, lastSelectedKey)
-                                lastSelectedKey = null
-                                _state.update { it.copy(lastDetail = "Places prises · Tâche suivante") }
-                                log("INFO", "auto_link", "PR.SOCIAL", "Toutes les places prises — passage rapide sur Tâche suivante.")
-                                jumpedToNext = true
-                                break
-                            }
-                            "skipped" -> {
-                                _state.update { it.copy(skippedInSession = it.skippedInSession + 1) }
-                                log("INFO", "auto_link", "PR.SOCIAL", "Tâche ignorée lors de la recherche du lien.")
-                                targetUrl = ""
-                                break
-                            }
-                            "waiting", "none" -> delay(150)
-                        }
-                    }
-
-                    if (jumpedToNext) {
+                    val extractRes = extractTaskTargetUrl(prView, activeScanNetwork)
+                    if (extractRes.jumpedToNext) {
+                        clearLastSelectedKey(prView, lastSelectedKey)
+                        lastSelectedKey = null
                         delay(100)
                         continue
                     }
-
+                    targetUrl = extractRes.url
                     if (targetUrl == "") {
                         delay(120)
                         continue
@@ -1102,66 +1133,45 @@ class AutoTaskEngine(
 
                     val resolvedTargetUrl = targetUrl
                     if (!pendingDirectVerify && resolvedTargetUrl != null) {
-                        val verdict = DomainWhitelist.validateUrl(resolvedTargetUrl)
-                        if (!verdict.isAllowed || verdict.matchedSite != activeScanNetwork) {
-                            onBlockedExternal(SiteTarget.PR_SOCIAL, verdict.host, "Lien extrait hors ${activeScanNetwork.primaryDomain}")
-                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1) }
-                            delay(150)
-                            continue
-                        }
-                        val blockedUrl = if (activeScanNetwork == SiteTarget.TIKTOK) {
-                            isBlockedTargetTikTokUrl(resolvedTargetUrl)
-                        } else {
-                            isBlockedTargetInstagramUrl(resolvedTargetUrl)
-                        }
-                        if (blockedUrl) {
-                            log("WARN", "auto_link", "PR.SOCIAL", "Profil PR.SOCIAL / générique bloqué : $resolvedTargetUrl")
-                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Lien PR.SOCIAL ignoré") }
-                            delay(150)
-                            continue
-                        }
-
-                        awaitIfPaused()
-                        if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
-
-                        // STEP 4 & 5: Load Instagram or TikTok URL and execute action
-                        val outcome = if (activeScanNetwork == SiteTarget.TIKTOK) {
-                            performTikTokTaskAction(
-                                acc = acc,
-                                prView = prView,
-                                ttView = ttView!!,
-                                ttUrl = resolvedTargetUrl,
-                                taskKind = taskKind,
-                                forceReload = true,
-                            )
-                        } else {
-                            performInstagramTaskAction(
-                                acc = acc,
-                                prView = prView,
-                                igView = igView!!,
-                                igUrl = resolvedTargetUrl,
-                                taskKind = taskKind,
-                                forceReload = true,
-                            )
-                        }
-                        when (outcome) {
-                            TaskExecutionOutcome.SUCCESS -> {
-                                skippedRetryCountByUrl.remove(resolvedTargetUrl)
-                            }
-                            TaskExecutionOutcome.SKIPPED -> {
-                                val tries = (skippedRetryCountByUrl[resolvedTargetUrl] ?: 0) + 1
-                                skippedRetryCountByUrl[resolvedTargetUrl] = tries
-                                if (tries >= 2) {
-                                    skipContinue = true
-                                    log("INFO", "PR SRY", "PR.SOCIAL", "Tâche ignorée après $tries tentatives — passage à une autre tâche sans annuler.")
-                                }
+                        val branchResult = runResolvedTargetBranch(
+                            acc = acc,
+                            prView = prView,
+                            igView = igView,
+                            ttView = ttView,
+                            activeScanNetwork = activeScanNetwork,
+                            resolvedTargetUrl = resolvedTargetUrl,
+                            taskKind = taskKind,
+                            configuredPriority = configuredPriority,
+                            skippedRetryCountByUrl = skippedRetryCountByUrl,
+                        )
+                        if (!branchResult.proceedToVerify) {
+                            if (branchResult.resetConsecutiveSkips) consecutiveStuckSkips = 0
+                            if (branchResult.incrementSkip) {
+                                consecutiveStuckSkips++
                                 if (activeScanNetwork == SiteTarget.INSTAGRAM && configuredPriority == NetworkPriority.TIKTOK_FIRST) {
                                     igFallbackStreak++
                                 }
-                                continue
                             }
-                            TaskExecutionOutcome.RATE_LIMITED,
-                            TaskExecutionOutcome.NEEDS_LOGIN -> continue
+                            if (branchResult.requestSkipContinue) skipContinue = true
+                            branchResult.switchNetworkTo?.let { nextNet ->
+                                activeScanNetwork = nextNet
+                                ttNightStreak = 0
+                                igFallbackStreak = 0
+                                evalRaw(prView, "window.__pbScroll = 0; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbIgTabTried = 0; window.__pbTtTabTried = 0;")
+                            }
+                            if (consecutiveStuckSkips >= 4) {
+                                consecutiveStuckSkips = 0
+                                skipContinue = true
+                                if (configuredPriority == NetworkPriority.TIKTOK_FIRST && igView != null && ttView != null) {
+                                    activeScanNetwork = if (activeScanNetwork == SiteTarget.TIKTOK) SiteTarget.INSTAGRAM else SiteTarget.TIKTOK
+                                }
+                                evalRaw(prView, "window.__pbScroll = 0; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbForceCancel = 0; window.__pbIgTabTried = 0; window.__pbTtTabTried = 0;")
+                                acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
+                                delay(1500)
+                                log("INFO", "PR SRY", "PR.SOCIAL", "Anti-blocage : rechargement PR.SOCIAL après 4 tâches ignorées.")
+                            }
+                            if (branchResult.shouldBreak) break
+                            continue
                         }
                     }
                 }
@@ -1184,69 +1194,16 @@ class AutoTaskEngine(
 
                 if (activeScanNetwork == SiteTarget.INSTAGRAM && configuredPriority == NetworkPriority.TIKTOK_FIRST) {
                     igFallbackStreak++
+                } else if (activeScanNetwork == SiteTarget.TIKTOK && verified) {
+                    ttNightStreak++
                 }
 
                 if (verified) {
-                    tasksSinceMyTasksSync++
+                    consecutiveStuckSkips = 0
                     lastSelectedKey = null
-                    if (_state.value.vibrationEnabled) {
-                        try {
-                            val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                vibrator?.vibrate(android.os.VibrationEffect.createOneShot(70, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
-                            } else {
-                                @Suppress("DEPRECATION")
-                                vibrator?.vibrate(70L)
-                            }
-                        } catch (_: Exception) {}
-                    }
-
-                    val verifiedNowMs = System.currentTimeMillis()
-                    recentCompletedTimestampsMs.add(verifiedNowMs)
-                    val localHourNow = pruneAndCountLocalRollingHour(verifiedNowMs)
-
-                    _state.update {
-                        val nextCompleted = it.completedInSession + 1
-                        val nextSincePause = it.tasksSinceLastPrPause + 1
-                        val detail = "Cycle #${it.cycleNumber} · $nextCompleted/$CYCLE_TOTAL_TASKS validée"
-                        it.copy(
-                            completedInSession = nextCompleted,
-                            completedTotal = it.completedTotal + 1,
-                            tasksSinceLastPrPause = nextSincePause,
-                            stats = it.stats.copy(
-                                lastHourCount = maxOf(it.stats.lastHourCount ?: 0, localHourNow),
-                            ),
-                            lastDetail = detail,
-                            currentTargetUrl = "",
-                        )
-                    }
-                    val postState = _state.value
-                    if (postState.tasksSinceLastPrPause > postState.pauseAnalysis.maxTasksWithoutPause) {
-                        updatePauseAnalysis {
-                            it.copy(maxTasksWithoutPause = maxOf(it.maxTasksWithoutPause, postState.tasksSinceLastPrPause))
-                        }
-                    }
-                    log(
-                        "INFO",
-                        "auto_verify",
-                        "PR.SOCIAL",
-                        "Tâche validée ! Cycle #${postState.cycleNumber} : ${formatCycleBadge(postState)} (${postState.tasksSinceLastPrPause} depuis la dernière pause PR.SOCIAL).",
-                    )
-                    refreshPrStats()
-                    if (tasksSinceMyTasksSync >= MY_TASKS_SYNC_INTERVAL) {
-                        syncStatsFromMyTasks(acc, prView, setAsBaseline = false)
-                        tasksSinceMyTasksSync = 0
-                    }
-
-                    // Mandatory 6-second post-task wait
-                    val waitSecs = _state.value.cooldownSeconds.coerceAtLeast(6)
-                    for (sec in waitSecs downTo 1) {
-                        awaitIfPaused()
-                        if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
-                        updatePhase(RunnerPhase.COOLDOWN, "Prochaine tâche dans ${sec}s...")
-                        delay(1000)
-                    }
+                    handleVerifiedTaskCompletion(acc, prView)
                 } else {
+                    consecutiveStuckSkips++
                     _state.update {
                         it.copy(
                             skippedInSession = it.skippedInSession + 1,
@@ -1255,7 +1212,19 @@ class AutoTaskEngine(
                         )
                     }
                     log("INFO", "auto_verify", "PR.SOCIAL", "Fiche ignorée ou passée à Tâche suivante.")
-                    delay(120)
+                    if (consecutiveStuckSkips >= 4) {
+                        consecutiveStuckSkips = 0
+                        skipContinue = true
+                        if (configuredPriority == NetworkPriority.TIKTOK_FIRST && igView != null && ttView != null) {
+                            activeScanNetwork = if (activeScanNetwork == SiteTarget.TIKTOK) SiteTarget.INSTAGRAM else SiteTarget.TIKTOK
+                        }
+                        evalRaw(prView, "window.__pbScroll = 0; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbForceCancel = 0; window.__pbIgTabTried = 0; window.__pbTtTabTried = 0;")
+                        acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
+                        delay(1500)
+                        log("INFO", "PR SRY", "PR.SOCIAL", "Anti-blocage : rechargement PR.SOCIAL après 4 vérifications ignorées.")
+                    } else {
+                        delay(120)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1270,6 +1239,420 @@ class AutoTaskEngine(
                 delay(4000)
             }
         }
+    }
+
+    private data class ExtractUrlResult(
+        val url: String?,
+        val jumpedToNext: Boolean,
+    )
+
+    private data class TargetBranchResult(
+        val proceedToVerify: Boolean = false,
+        val shouldBreak: Boolean = false,
+        val incrementSkip: Boolean = false,
+        val resetConsecutiveSkips: Boolean = false,
+        val requestSkipContinue: Boolean = false,
+        val switchNetworkTo: SiteTarget? = null,
+    )
+
+    private suspend fun performCycleBatchCooldownAndReset(
+        acc: WebViewAccessor,
+        activeBatchLimit: Int,
+        isNightActive: Boolean,
+    ): Boolean {
+        val finishedCycle = _state.value.cycleNumber.coerceAtLeast(1)
+        val pauseMinutesLabel = if (isNightActive) "11 min" else "25 min"
+        executeBatchCooldownWithWarmup(acc, activeBatchLimit, isNightMode = isNightActive)
+        if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+            return false
+        }
+        updatePauseAnalysis { it.copy(midPausesExecuted = it.midPausesExecuted + 1) }
+        val nextCycle = finishedCycle + 1
+        val postPauseNight = _state.value.isNightModeActive
+        val nextBatchLimit = if (postPauseNight) NIGHT_CYCLE_TOTAL_TASKS else CYCLE_TOTAL_TASKS
+        _state.update {
+            it.copy(
+                cycleArmed = true,
+                cycleNumber = nextCycle,
+                completedInSession = 0,
+                maxTasksPerSession = nextBatchLimit,
+                midPauseDoneInCycle = false,
+                waitingForPrPauseAfter50 = false,
+                batchRestRemainingSeconds = 0,
+                pauseReason = "",
+                phase = RunnerPhase.SELECTING_TASK,
+                lastDetail = "Reprise cycle #$nextCycle (0/$nextBatchLimit) après pause $pauseMinutesLabel",
+            )
+        }
+        val resetPrView = acc.getWebView(SiteTarget.PR_SOCIAL)
+        if (resetPrView != null) {
+            evalRaw(resetPrView, "window.__pbScroll = 0; window.__pbWaitInProgress = 0;")
+        }
+        log("INFO", "PR SRY", "Système", "Pause de $pauseMinutesLabel terminée — démarrage du cycle #$nextCycle (0/$nextBatchLimit).")
+        return true
+    }
+
+    private suspend fun extractTaskTargetUrl(
+        prView: WebView,
+        activeScanNetwork: SiteTarget,
+    ): ExtractUrlResult {
+        updatePhase(RunnerPhase.FINDING_LINK, "Extraction du lien ${activeScanNetwork.displayName}...")
+        var targetUrl: String? = null
+        for (attempt in 1..12) {
+            val linkRes = evalScriptJson(prView, "auto_link.js")
+            when (linkRes?.optString("r", "none") ?: "none") {
+                "link" -> {
+                    val candidate = linkRes?.optString("u", "")?.takeIf { it.isNotBlank() }
+                    val isBlockedCandidate = candidate != null && if (activeScanNetwork == SiteTarget.TIKTOK) {
+                        isBlockedTargetTikTokUrl(candidate)
+                    } else {
+                        isBlockedTargetInstagramUrl(candidate)
+                    }
+                    if (isBlockedCandidate) {
+                        log("WARN", "auto_link", "PR.SOCIAL", "Lien PR.SOCIAL / générique ignoré ($candidate) — attente du vrai profil de la tâche...")
+                        delay(150)
+                    } else {
+                        targetUrl = candidate
+                        break
+                    }
+                }
+                "next_task" -> {
+                    _state.update { it.copy(lastDetail = "Places prises · Tâche suivante") }
+                    log("INFO", "auto_link", "PR.SOCIAL", "Toutes les places prises — passage rapide sur Tâche suivante.")
+                    return ExtractUrlResult(url = null, jumpedToNext = true)
+                }
+                "skipped" -> {
+                    _state.update { it.copy(skippedInSession = it.skippedInSession + 1) }
+                    log("INFO", "auto_link", "PR.SOCIAL", "Tâche ignorée lors de la recherche du lien.")
+                    return ExtractUrlResult(url = "", jumpedToNext = false)
+                }
+                "waiting", "none" -> delay(150)
+            }
+        }
+        return ExtractUrlResult(url = targetUrl, jumpedToNext = false)
+    }
+
+    private suspend fun runResolvedTargetBranch(
+        acc: WebViewAccessor,
+        prView: WebView,
+        igView: WebView?,
+        ttView: WebView?,
+        activeScanNetwork: SiteTarget,
+        resolvedTargetUrl: String,
+        taskKind: String,
+        configuredPriority: NetworkPriority,
+        skippedRetryCountByUrl: MutableMap<String, Int>,
+    ): TargetBranchResult {
+        val verdict = DomainWhitelist.validateUrl(resolvedTargetUrl)
+        if (!verdict.isAllowed || verdict.matchedSite != activeScanNetwork) {
+            onBlockedExternal(SiteTarget.PR_SOCIAL, verdict.host, "Lien extrait hors ${activeScanNetwork.primaryDomain}")
+            _state.update { it.copy(skippedInSession = it.skippedInSession + 1) }
+            delay(150)
+            return TargetBranchResult()
+        }
+        val blockedUrl = if (activeScanNetwork == SiteTarget.TIKTOK) {
+            isBlockedTargetTikTokUrl(resolvedTargetUrl)
+        } else {
+            isBlockedTargetInstagramUrl(resolvedTargetUrl)
+        }
+        if (blockedUrl) {
+            log("WARN", "auto_link", "PR.SOCIAL", "Profil PR.SOCIAL / générique bloqué : $resolvedTargetUrl")
+            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Lien PR.SOCIAL ignoré") }
+            delay(150)
+            return TargetBranchResult()
+        }
+
+        awaitIfPaused()
+        if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+            return TargetBranchResult(shouldBreak = true)
+        }
+
+        val outcome = if (activeScanNetwork == SiteTarget.TIKTOK) {
+            performTikTokTaskAction(
+                acc = acc,
+                prView = prView,
+                ttView = ttView!!,
+                ttUrl = resolvedTargetUrl,
+                taskKind = taskKind,
+                forceReload = true,
+            )
+        } else {
+            performInstagramTaskAction(
+                acc = acc,
+                prView = prView,
+                igView = igView!!,
+                igUrl = resolvedTargetUrl,
+                taskKind = taskKind,
+                forceReload = true,
+            )
+        }
+        return when (outcome) {
+            TaskExecutionOutcome.SUCCESS -> {
+                skippedRetryCountByUrl.remove(resolvedTargetUrl)
+                TargetBranchResult(proceedToVerify = true)
+            }
+            TaskExecutionOutcome.CAPTCHA_FALLBACK -> {
+                val nextNet = if (igView != null && configuredPriority == NetworkPriority.TIKTOK_FIRST) {
+                    log("INFO", "PR SRY", "Système", "Mode Nuit : bascule automatique sur Instagram suite à un captcha TikTok.")
+                    SiteTarget.INSTAGRAM
+                } else null
+                TargetBranchResult(switchNetworkTo = nextNet)
+            }
+            TaskExecutionOutcome.IG_SHIELD_FALLBACK -> {
+                val nextNet = if (ttView != null && configuredPriority == NetworkPriority.TIKTOK_FIRST) {
+                    log("INFO", "PR SRY", "Système", "Bouclier IG actif — bascule automatique vers TikTok.")
+                    SiteTarget.TIKTOK
+                } else null
+                TargetBranchResult(switchNetworkTo = nextNet)
+            }
+            TaskExecutionOutcome.SKIPPED -> {
+                val tries = (skippedRetryCountByUrl[resolvedTargetUrl] ?: 0) + 1
+                skippedRetryCountByUrl[resolvedTargetUrl] = tries
+                val reqSkip = tries >= 2
+                if (reqSkip) {
+                    log("INFO", "PR SRY", "PR.SOCIAL", "Tâche ignorée après $tries tentatives — passage à une autre tâche sans annuler.")
+                }
+                TargetBranchResult(incrementSkip = true, requestSkipContinue = reqSkip)
+            }
+            TaskExecutionOutcome.RATE_LIMITED,
+            TaskExecutionOutcome.NEEDS_LOGIN -> TargetBranchResult(resetConsecutiveSkips = true)
+        }
+    }
+
+    private suspend fun handleVerifiedTaskCompletion(
+        acc: WebViewAccessor,
+        prView: WebView,
+    ) {
+        tasksSinceMyTasksSync++
+        if (_state.value.vibrationEnabled) {
+            try {
+                val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator?.vibrate(android.os.VibrationEffect.createOneShot(70, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator?.vibrate(70L)
+                }
+            } catch (_: Exception) {}
+        }
+
+        val verifiedNowMs = System.currentTimeMillis()
+        recentCompletedTimestampsMs.add(verifiedNowMs)
+        val localHourNow = pruneAndCountLocalRollingHour(verifiedNowMs)
+
+        _state.update {
+            val batchCap = if (it.isNightModeActive) NIGHT_CYCLE_TOTAL_TASKS else CYCLE_TOTAL_TASKS
+            val nextCompleted = it.completedInSession + 1
+            val nextSincePause = it.tasksSinceLastPrPause + 1
+            val detail = "Cycle #${it.cycleNumber} · $nextCompleted/$batchCap validée"
+            it.copy(
+                completedInSession = nextCompleted,
+                completedTotal = it.completedTotal + 1,
+                tasksSinceLastPrPause = nextSincePause,
+                maxTasksPerSession = batchCap,
+                stats = it.stats.copy(
+                    lastHourCount = maxOf(it.stats.lastHourCount ?: 0, localHourNow),
+                ),
+                lastDetail = detail,
+                currentTargetUrl = "",
+            )
+        }
+        val postState = _state.value
+        if (postState.tasksSinceLastPrPause > postState.pauseAnalysis.maxTasksWithoutPause) {
+            updatePauseAnalysis {
+                it.copy(maxTasksWithoutPause = maxOf(it.maxTasksWithoutPause, postState.tasksSinceLastPrPause))
+            }
+        }
+        log(
+            "INFO",
+            "auto_verify",
+            "PR.SOCIAL",
+            "Tâche validée ! Cycle #${postState.cycleNumber} : ${formatCycleBadge(postState)} (${postState.tasksSinceLastPrPause} depuis la dernière pause PR.SOCIAL).",
+        )
+        refreshPrStats()
+        if (tasksSinceMyTasksSync >= MY_TASKS_SYNC_INTERVAL) {
+            syncStatsFromMyTasks(acc, prView, setAsBaseline = false)
+            tasksSinceMyTasksSync = 0
+        }
+
+        val waitSecs = if (_state.value.isNightModeActive) {
+            _state.value.cooldownSeconds.coerceAtLeast(8) + Random.nextInt(0, 4)
+        } else {
+            _state.value.cooldownSeconds.coerceAtLeast(6)
+        }
+        for (sec in waitSecs downTo 1) {
+            awaitIfPaused()
+            if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
+            updatePhase(RunnerPhase.COOLDOWN, "Prochaine tâche dans ${sec}s...")
+            delay(1000)
+        }
+    }
+
+    private suspend fun handlePrPauseBanner(
+        acc: WebViewAccessor,
+        prView: WebView,
+        selectRes: JSONObject?,
+    ): Boolean {
+        val rawSeconds = selectRes?.optInt("pauseSeconds", 120) ?: 120
+        val scope = selectRes?.optString("scope", "all") ?: "all"
+        val durationSource = selectRes?.optString("durationSource", "fallback") ?: "fallback"
+        val durationText = selectRes?.optString("durationText", "")?.takeIf { it.isNotBlank() }
+            ?: formatCountdownMmSs(rawSeconds)
+        val bannerHint = selectRes?.optString("hint", "")?.trim().orEmpty()
+        val scopeLabel = when (scope) {
+            "follow" -> "Abonnements"
+            "like" -> "J'aime"
+            else -> "Toutes tâches"
+        }
+        val bufferedSeconds = computeAntiBanPauseSeconds(rawSeconds)
+        val hintSuffix = if (bannerHint.isNotEmpty()) " · \"${bannerHint.take(90)}\"" else ""
+        val pauseNowMs = System.currentTimeMillis()
+        val elapsedMin = if (lastPauseAnchorMs > 0L) {
+            ((pauseNowMs - lastPauseAnchorMs) / 60_000L).toInt().coerceAtLeast(0)
+        } else 0
+        val snapshotState = _state.value
+        val localHourCount = pruneAndCountLocalRollingHour(pauseNowMs)
+        val bestHourCount = maxOf(snapshotState.stats.lastHourCount ?: 0, localHourCount)
+            .takeIf { it > 0 }
+        val recordedEvent = PrPauseEvent(
+            index = snapshotState.pauseAnalysis.events.size + 1,
+            timestampMs = pauseNowMs,
+            tasksSinceLastPause = snapshotState.tasksSinceLastPrPause,
+            totalSessionTasks = snapshotState.completedTotal,
+            todayCountAtPause = snapshotState.stats.todayCount,
+            lastHourCountAtPause = bestHourCount,
+            elapsedSinceLastEventMinutes = elapsedMin,
+            reportedDurationSeconds = rawSeconds,
+            durationText = durationText,
+            durationSource = durationSource,
+            bufferedWaitSeconds = bufferedSeconds,
+            scope = scope,
+            rawHint = bannerHint.take(140),
+            wasCycleArmed = snapshotState.cycleArmed,
+            cycleNumber = snapshotState.cycleNumber,
+        )
+        updatePauseAnalysis { prev ->
+            prev.copy(
+                events = (prev.events + recordedEvent).takeLast(PrPauseAnalysisSummary.MAX_STORED_EVENTS),
+                maxTasksWithoutPause = maxOf(prev.maxTasksWithoutPause, snapshotState.tasksSinceLastPrPause),
+            )
+        }
+        val exactReason = buildString {
+            append("Pause demandée par PR.SOCIAL ($scopeLabel · $durationText)")
+            if (bannerHint.isNotEmpty()) append(" : « ${bannerHint.take(95)} »")
+            append(" → majorée à ${formatCountdownMmSs(bufferedSeconds)} pour protéger votre compte.")
+        }
+        log(
+            "WARN",
+            "analyse",
+            "PR.SOCIAL",
+            "Analyse pause #${recordedEvent.index} : ${recordedEvent.tasksSinceLastPause} tâche(s) en ${elapsedMin} min avant pause PR.SOCIAL ($durationText [$durationSource] · $scopeLabel$hintSuffix) → attente ${formatCountdownMmSs(bufferedSeconds)}.",
+        )
+        waitSafetyCooldown(
+            seconds = bufferedSeconds,
+            prefix = "Pause PR.SOCIAL ($durationText → ${formatCountdownMmSs(bufferedSeconds)})",
+            reason = exactReason,
+        )
+        if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+            return false
+        }
+        lastPauseAnchorMs = System.currentTimeMillis()
+        val isNightActive = _state.value.isNightModeActive
+        val activeBatchLimit = if (isNightActive) NIGHT_CYCLE_TOTAL_TASKS else CYCLE_TOTAL_TASKS
+        val requiredFullRest = if (isNightActive) NIGHT_BATCH_COOLDOWN_SECONDS else BATCH_COOLDOWN_SECONDS
+        val fullRestCovered = bufferedSeconds >= requiredFullRest
+        val nextCycleAfterPause = if (fullRestCovered) {
+            _state.value.cycleNumber.coerceAtLeast(1) + 1
+        } else {
+            _state.value.cycleNumber.coerceAtLeast(1)
+        }
+        _state.update {
+            if (fullRestCovered) {
+                it.copy(
+                    cycleArmed = true,
+                    completedInSession = 0,
+                    midPauseDoneInCycle = false,
+                    tasksSinceLastPrPause = 0,
+                    waitingForPrPauseAfter50 = false,
+                    maxTasksPerSession = activeBatchLimit,
+                    cycleNumber = nextCycleAfterPause,
+                    batchRestRemainingSeconds = 0,
+                    pauseReason = "",
+                    phase = RunnerPhase.SELECTING_TASK,
+                    lastDetail = "Reprise cycle #$nextCycleAfterPause (0/$activeBatchLimit) après longue pause PR.SOCIAL",
+                )
+            } else {
+                it.copy(
+                    cycleArmed = true,
+                    tasksSinceLastPrPause = 0,
+                    maxTasksPerSession = activeBatchLimit,
+                    batchRestRemainingSeconds = 0,
+                    pauseReason = "",
+                    phase = RunnerPhase.SELECTING_TASK,
+                    lastDetail = "Pause PR.SOCIAL passée — reprise cycle #${it.cycleNumber} (${it.completedInSession}/$activeBatchLimit)",
+                )
+            }
+        }
+        log(
+            "INFO",
+            "PR SRY",
+            "Système",
+            if (fullRestCovered) {
+                "Longue pause PR.SOCIAL terminée — nouveau cycle #$nextCycleAfterPause (0/$activeBatchLimit)."
+            } else {
+                "Pause PR.SOCIAL ($durationText) terminée — reprise du cycle #${_state.value.cycleNumber} (${_state.value.completedInSession}/$activeBatchLimit)."
+            },
+        )
+        evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbIgTabTried = 0; window.__pbTtTabTried = 0;")
+        val prTokenAfterPause = prPageLoadToken
+        acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
+        var waitedAfterPause = 0
+        while (prPageLoadToken == prTokenAfterPause && waitedAfterPause < 6_000) {
+            delay(250)
+            waitedAfterPause += 250
+        }
+        delay(900)
+        refreshPrStats()
+        return true
+    }
+
+    private suspend fun handleEmptyTasksReload(
+        acc: WebViewAccessor,
+        prView: WebView,
+        activeNetwork: SiteTarget,
+        emptyReloadCount: Int,
+    ): Boolean {
+        if (tasksSinceMyTasksSync > 0 || emptyReloadCount % 12 == 1) {
+            syncStatsFromMyTasks(acc, prView, setAsBaseline = false)
+            tasksSinceMyTasksSync = 0
+            return currentCoroutineContext().isActive && _state.value.isRunning
+        }
+        val backoffSec = when {
+            emptyReloadCount <= 1 -> 3
+            emptyReloadCount == 2 -> 6
+            emptyReloadCount == 3 -> 10
+            else -> 15
+        }
+        log("INFO", "auto_select", "PR.SOCIAL", "Aucune tâche ${activeNetwork.displayName} restante — actualisation automatique dans ${backoffSec}s.")
+        for (sec in backoffSec downTo 1) {
+            awaitIfPaused()
+            if (!currentCoroutineContext().isActive || !_state.value.isRunning) return false
+            updatePhase(RunnerPhase.NO_TASKS, "Aucune tâche · nouvelle vérif. dans ${sec}s")
+            delay(1000)
+        }
+        if (!currentCoroutineContext().isActive || !_state.value.isRunning) return false
+        evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbIgTabTried = 0; window.__pbTtTabTried = 0;")
+        updatePhase(RunnerPhase.NO_TASKS, "Aucune tâche · actualisation en cours...")
+        val prTokenBeforeReload = prPageLoadToken
+        acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
+        var waitedPr = 0
+        while (prPageLoadToken == prTokenBeforeReload && waitedPr < 6_000) {
+            delay(250)
+            waitedPr += 250
+        }
+        delay(900)
+        refreshPrStats()
+        return currentCoroutineContext().isActive && _state.value.isRunning
     }
 
     private suspend fun clearLastSelectedKey(prView: WebView, key: String?) {
@@ -1352,14 +1735,23 @@ class AutoTaskEngine(
             rateLimited = actionRes?.optBoolean("rate", false) == true
         }
 
-        if (rateLimited) {
-            log("ERROR", actionScript, "Instagram", "Limite Instagram détectée — pause sécurité 5 min.")
-            waitSafetyCooldown(
-                seconds = RATE_LIMIT_COOLDOWN_SECONDS,
-                prefix = "Limite IG · pause",
-                reason = "Instagram a affiché un avertissement de limite d'actions : pause sécurité de 5 min pour éviter un blocage.",
+        smartTracker.consumePendingIgHttpAlert()?.let { (code, retrySecs) ->
+            return handleIgShieldTriggered(
+                acc = acc,
+                blockKind = "http_$code",
+                activePriority = _state.value.networkPriority,
+                sourceTag = "WebView",
             )
-            return TaskExecutionOutcome.RATE_LIMITED
+        }
+
+        if (rateLimited) {
+            val blockKind = actionRes?.optString("blockKind", "feedback_required").orEmpty().ifBlank { "feedback_required" }
+            return handleIgShieldTriggered(
+                acc = acc,
+                blockKind = blockKind,
+                activePriority = _state.value.networkPriority,
+                sourceTag = actionScript,
+            )
         }
 
         when (actionCode) {
@@ -1411,13 +1803,13 @@ class AutoTaskEngine(
                 delay(500)
                 var confirmRes = evalScriptJson(igView, stateScript)
                 if (confirmRes?.optBoolean("rate", false) == true) {
-                    log("ERROR", stateScript, "Instagram", "Limite détectée après clic — pause sécurité 5 min.")
-                    waitSafetyCooldown(
-                        seconds = RATE_LIMIT_COOLDOWN_SECONDS,
-                        prefix = "Limite IG · pause",
-                        reason = "Instagram a affiché une limite juste après l'action : pause sécurité de 5 min pour protéger le compte.",
+                    val blockKind = confirmRes.optString("blockKind", "feedback_required").ifBlank { "feedback_required" }
+                    return handleIgShieldTriggered(
+                        acc = acc,
+                        blockKind = blockKind,
+                        activePriority = _state.value.networkPriority,
+                        sourceTag = stateScript,
                     )
-                    return TaskExecutionOutcome.RATE_LIMITED
                 }
                 var confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
 
@@ -1442,13 +1834,13 @@ class AutoTaskEngine(
                             delay(500)
                             confirmRes = evalScriptJson(igView, stateScript)
                             if (confirmRes?.optBoolean("rate", false) == true) {
-                                log("ERROR", stateScript, "Instagram", "Limite détectée — pause sécurité 5 min.")
-                                waitSafetyCooldown(
-                                    seconds = RATE_LIMIT_COOLDOWN_SECONDS,
-                                    prefix = "Limite IG · pause",
-                                    reason = "Instagram a affiché une limite lors de la confirmation : pause sécurité de 5 min pour protéger le compte.",
+                                val blockKind = confirmRes.optString("blockKind", "feedback_required").ifBlank { "feedback_required" }
+                                return handleIgShieldTriggered(
+                                    acc = acc,
+                                    blockKind = blockKind,
+                                    activePriority = _state.value.networkPriority,
+                                    sourceTag = stateScript,
                                 )
-                                return TaskExecutionOutcome.RATE_LIMITED
                             }
                             confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
                         }
@@ -1540,6 +1932,21 @@ class AutoTaskEngine(
         }
 
         if (actionStatus == "CAPTCHA") {
+            if (_state.value.isNightModeActive) {
+                val hasIgFallback = acc.getWebView(SiteTarget.INSTAGRAM) != null &&
+                    _state.value.networkPriority == NetworkPriority.TIKTOK_FIRST
+                if (hasIgFallback) {
+                    log("WARN", actionScript, "TikTok", "Mode Nuit : Captcha TikTok détecté — bascule automatique vers Instagram sans bloquer la nuit.")
+                    return TaskExecutionOutcome.CAPTCHA_FALLBACK
+                }
+                log("WARN", actionScript, "TikTok", "Mode Nuit : Captcha TikTok détecté — pause sécurité 5 min avant nouvelle tentative.")
+                waitSafetyCooldown(
+                    seconds = RATE_LIMIT_COOLDOWN_SECONDS,
+                    prefix = "Mode Nuit · Captcha TikTok",
+                    reason = "Captcha TikTok rencontré en Mode Nuit : attente calme de 5 min pour ne pas figer la session.",
+                )
+                return TaskExecutionOutcome.RATE_LIMITED
+            }
             acc.switchVisibleSite(SiteTarget.TIKTOK)
             log("WARN", actionScript, "TikTok", "Captcha / puzzle TikTok détecté — résolution manuelle requise.")
             onToast("Captcha TikTok : résolvez le puzzle puis appuyez sur Reprendre")
@@ -1837,6 +2244,18 @@ class AutoTaskEngine(
                             cancelCurrentPrTask(prView)
                             return false
                         }
+                        "follow_review_lock" -> {
+                            handleFollowReviewLock(prView, hint)
+                            return false
+                        }
+                        "rate_429" -> {
+                            handleRate429(waitSecsFromJs.takeIf { it > 0 } ?: 30, hint)
+                            return false
+                        }
+                        "conflict_409" -> {
+                            delay(250)
+                            return false
+                        }
                         "rate" -> {
                             delay(4000)
                         }
@@ -1864,6 +2283,15 @@ class AutoTaskEngine(
                     when (obstacle) {
                         "expired" -> {
                             cancelCurrentPrTask(prView)
+                            return false
+                        }
+                        "follow_review_lock" -> {
+                            handleFollowReviewLock(prView, hint)
+                            return false
+                        }
+                        "rate_429" -> {
+                            val retry = verifyRes?.optInt("waitSeconds", 30) ?: 30
+                            handleRate429(retry, hint)
                             return false
                         }
                         "too_fast", "wait_retry", "rate" -> delay(3000)
@@ -1998,7 +2426,11 @@ class AutoTaskEngine(
         } ?: false
     }
 
-    private suspend fun executeBatchCooldownWithWarmup(acc: WebViewAccessor, reachedTasks: Int) {
+    private suspend fun executeBatchCooldownWithWarmup(
+        acc: WebViewAccessor,
+        reachedTasks: Int,
+        isNightMode: Boolean = false,
+    ) {
         val cooldownPrView = acc.getWebView(SiteTarget.PR_SOCIAL)
         if (cooldownPrView != null && tasksSinceMyTasksSync > 0) {
             syncStatsFromMyTasks(acc, cooldownPrView, setAsBaseline = false)
@@ -2007,18 +2439,23 @@ class AutoTaskEngine(
 
         val igView = acc.getWebView(SiteTarget.INSTAGRAM)
         val allowIgWarmup = igView != null && _state.value.networkPriority != NetworkPriority.TIKTOK_ONLY
+        val warmupSecs = if (isNightMode) NIGHT_WARMUP_DURATION_SECONDS else WARMUP_DURATION_SECONDS
+        val idleRestSecs = if (isNightMode) NIGHT_IDLE_REST_DURATION_SECONDS else IDLE_REST_DURATION_SECONDS
+        val totalBatchPauseSecs = warmupSecs + idleRestSecs
+        val pauseLabel = if (isNightMode) "11 min (Mode Nuit)" else "25 min"
+        val shortPauseLabel = if (isNightMode) "Pause Nuit 11 min" else "Pause 25 min"
 
         if (!allowIgWarmup) {
             log(
                 "INFO",
                 "PR SRY",
                 "Système",
-                "Cycle ($reachedTasks/$CYCLE_TOTAL_TASKS) atteint — repos calme de 25 minutes sur PR.SOCIAL.",
+                "Cycle ($reachedTasks/$reachedTasks) atteint — repos calme de $pauseLabel sur PR.SOCIAL.",
             )
-            onToast("$reachedTasks/$CYCLE_TOTAL_TASKS : pause 25 min")
+            onToast("$reachedTasks/$reachedTasks : pause $pauseLabel")
             acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
             acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
-            var totalRest = BATCH_COOLDOWN_SECONDS
+            var totalRest = totalBatchPauseSecs
             while (totalRest > 0 && currentCoroutineContext().isActive && _state.value.isRunning) {
                 awaitIfPaused()
                 if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
@@ -2030,8 +2467,8 @@ class AutoTaskEngine(
                         it.copy(
                             phase = RunnerPhase.BATCH_COOLDOWN,
                             batchRestRemainingSeconds = totalRest,
-                            pauseReason = "Pause de 25 min (cycle $reachedTasks/$CYCLE_TOTAL_TASKS) : repos calme avant le cycle suivant.",
-                            lastDetail = "Pause 25 min · Repos calme (${formatCountdownMmSs(totalRest)})",
+                            pauseReason = "Pause de $pauseLabel (cycle $reachedTasks/$reachedTasks) : repos calme avant le cycle suivant.",
+                            lastDetail = "$shortPauseLabel · Repos calme (${formatCountdownMmSs(totalRest)})",
                             currentTargetUrl = "",
                         )
                     }
@@ -2039,20 +2476,22 @@ class AutoTaskEngine(
                 delay(1000)
                 totalRest--
             }
-            log("INFO", "PR SRY", "Système", "Pause de 25 min terminée — retour PR.SOCIAL.")
+            log("INFO", "PR SRY", "Système", "Pause de $pauseLabel terminée — retour PR.SOCIAL.")
             return
         }
 
-        val batchReason = "Cycle ($reachedTasks/$CYCLE_TOTAL_TASKS) terminé : pause de 25 min (8 min scroll Instagram anti-ban + 17 min repos)."
+        val warmupMin = warmupSecs / 60
+        val idleMin = idleRestSecs / 60
+        val batchReason = "Cycle ($reachedTasks/$reachedTasks) terminé : pause de $pauseLabel ($warmupMin min scroll Instagram anti-ban + $idleMin min repos)."
         log(
             "INFO",
             "PR SRY",
             "Système",
-            "Cycle ($reachedTasks/$CYCLE_TOTAL_TASKS) atteint — pause de 25 minutes (8 min scroll Instagram anti-ban puis 17 min de repos).",
+            "Cycle ($reachedTasks/$reachedTasks) atteint — pause de $pauseLabel ($warmupMin min scroll Instagram anti-ban puis $idleMin min de repos).",
         )
-        onToast("$reachedTasks/$CYCLE_TOTAL_TASKS : pause 25 min")
+        onToast("$reachedTasks/$reachedTasks : pause $pauseLabel")
 
-        // Phase 1 (first 8 min): gentle Instagram feed scrolling & max 1-2 spaced likes (anti-ban warmup)
+        // Phase 1: gentle Instagram feed scrolling & max 1-2 spaced likes (anti-ban warmup)
         acc.switchVisibleSite(SiteTarget.INSTAGRAM)
         val tokenBeforeWarmup = igPageLoadToken
         acc.loadUrl(SiteTarget.INSTAGRAM, "https://www.instagram.com/")
@@ -2064,19 +2503,19 @@ class AutoTaskEngine(
             waitedIg += 350
         }
         delay(1800)
-        log("INFO", "anti_ban", "Instagram", "Pause 25 min (phase 1/2) : Défilement humain anti-blocage sur le fil Instagram (8 min)...")
+        log("INFO", "anti_ban", "Instagram", "$shortPauseLabel (phase 1/2) : Défilement humain anti-blocage sur le fil Instagram ($warmupMin min)...")
 
         var warmupLikesDone = 0
-        val maxWarmupLikes = Random.nextInt(1, MAX_WARMUP_LIKES + 1) // 1 to 2 likes across the 8-min warmup
-        var nextLikeEligibleSecond = WARMUP_DURATION_SECONDS - 45
+        val maxWarmupLikes = if (isNightMode) 1 else Random.nextInt(1, MAX_WARMUP_LIKES + 1)
+        var nextLikeEligibleSecond = (warmupSecs - 45).coerceAtLeast(30)
         var secondsUntilNextWarmupStep = 0
         var warmupBlocked = false
 
-        var warmupRemaining = WARMUP_DURATION_SECONDS
+        var warmupRemaining = warmupSecs
         while (warmupRemaining > 0 && currentCoroutineContext().isActive && _state.value.isRunning) {
             awaitIfPaused()
             if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
-            val totalRemaining = warmupRemaining + IDLE_REST_DURATION_SECONDS
+            val totalRemaining = warmupRemaining + idleRestSecs
             val activeIg = acc.getWebView(SiteTarget.INSTAGRAM)
             if (warmupRemaining % 5 == 0) {
                 keepWebViewsAwake(acc.getWebView(SiteTarget.PR_SOCIAL), activeIg, acc.getWebView(SiteTarget.TIKTOK), awake = true)
@@ -2107,9 +2546,9 @@ class AutoTaskEngine(
 
             val likeSummary = if (warmupLikesDone > 0) " · $warmupLikesDone like(s)" else ""
             val detail = if (warmupBlocked) {
-                "Pause 25 min · Repos silencieux (${formatCountdownMmSs(totalRemaining)})"
+                "$shortPauseLabel · Repos silencieux (${formatCountdownMmSs(totalRemaining)})"
             } else {
-                "Pause 25 min · Scroll IG (${formatCountdownMmSs(totalRemaining)})$likeSummary"
+                "$shortPauseLabel · Scroll IG (${formatCountdownMmSs(totalRemaining)})$likeSummary"
             }
             if (!pausedFlow.value) {
                 _state.update {
@@ -2117,7 +2556,7 @@ class AutoTaskEngine(
                         phase = RunnerPhase.BATCH_COOLDOWN,
                         batchRestRemainingSeconds = totalRemaining,
                         pauseReason = if (warmupBlocked) {
-                            "Cycle ($reachedTasks/$CYCLE_TOTAL_TASKS) + avertissement Instagram : fin de la pause de 25 min en repos silencieux."
+                            "Cycle ($reachedTasks/$reachedTasks) + avertissement Instagram : fin de la pause de $pauseLabel en repos silencieux."
                         } else batchReason,
                         lastDetail = detail,
                         currentTargetUrl = "",
@@ -2132,7 +2571,7 @@ class AutoTaskEngine(
 
         if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
 
-        // Return cleanly to PR.SOCIAL tasks page for the quiet 17-minute rest phase
+        // Return cleanly to PR.SOCIAL tasks page for the quiet rest phase
         acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
         acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
         log(
@@ -2140,14 +2579,14 @@ class AutoTaskEngine(
             "anti_ban",
             "Système",
             if (warmupLikesDone > 0) {
-                "Scroll IG anti-ban terminé ($warmupLikesDone like(s)) — repos calme de 17 min sur PR.SOCIAL."
+                "Scroll IG anti-ban terminé ($warmupLikesDone like(s)) — repos calme de $idleMin min sur PR.SOCIAL."
             } else {
-                "Scroll IG anti-ban terminé — repos calme de 17 min sur PR.SOCIAL."
+                "Scroll IG anti-ban terminé — repos calme de $idleMin min sur PR.SOCIAL."
             },
         )
 
-        // Phase 2 (remaining 17 min): quiet rest on PR.SOCIAL (zero IG traffic, minimal data)
-        var idleRemaining = IDLE_REST_DURATION_SECONDS
+        // Phase 2: quiet rest on PR.SOCIAL (zero IG traffic, minimal data)
+        var idleRemaining = idleRestSecs
         while (idleRemaining > 0 && currentCoroutineContext().isActive && _state.value.isRunning) {
             awaitIfPaused()
             if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
@@ -2159,8 +2598,8 @@ class AutoTaskEngine(
                     it.copy(
                         phase = RunnerPhase.BATCH_COOLDOWN,
                         batchRestRemainingSeconds = idleRemaining,
-                        pauseReason = "Pause de 25 min (cycle $reachedTasks/$CYCLE_TOTAL_TASKS) : repos calme avant le cycle suivant.",
-                        lastDetail = "Pause 25 min · Repos calme (${formatCountdownMmSs(idleRemaining)})",
+                        pauseReason = "Pause de $pauseLabel (cycle $reachedTasks/$reachedTasks) : repos calme avant le cycle suivant.",
+                        lastDetail = "$shortPauseLabel · Repos calme (${formatCountdownMmSs(idleRemaining)})",
                         currentTargetUrl = "",
                     )
                 }
@@ -2169,7 +2608,7 @@ class AutoTaskEngine(
             idleRemaining--
         }
 
-        log("INFO", "PR SRY", "Système", "Pause de 25 min terminée — retour PR.SOCIAL.")
+        log("INFO", "PR SRY", "Système", "Pause de $pauseLabel terminée — retour PR.SOCIAL.")
     }
 
     private suspend fun syncStatsFromMyTasks(
@@ -2418,6 +2857,10 @@ class AutoTaskEngine(
         const val IDLE_REST_DURATION_SECONDS = 17 * 60 // remaining 17 min: quiet rest on PR.SOCIAL
         const val BATCH_COOLDOWN_SECONDS = WARMUP_DURATION_SECONDS + IDLE_REST_DURATION_SECONDS // 25 min total
         const val MID_PAUSE_DURATION_SECONDS = BATCH_COOLDOWN_SECONDS
+        const val NIGHT_CYCLE_TOTAL_TASKS = 20 // Night Mode: gentle 20-task bursts (~60-65 tasks/h -> ~$1+/night)
+        const val NIGHT_WARMUP_DURATION_SECONDS = 4 * 60 // first 4 min: anti-ban IG scroll
+        const val NIGHT_IDLE_REST_DURATION_SECONDS = 7 * 60 // remaining 7 min: quiet rest (11 min total)
+        const val NIGHT_BATCH_COOLDOWN_SECONDS = NIGHT_WARMUP_DURATION_SECONDS + NIGHT_IDLE_REST_DURATION_SECONDS
         const val BATCH_TASK_LIMIT = CYCLE_TOTAL_TASKS
         const val MAX_WARMUP_LIKES = 2 // Max 1-2 likes spaced out during warmup
         const val RATE_LIMIT_COOLDOWN_SECONDS = 5 * 60 // 5 minutes safety cooldown
@@ -2427,9 +2870,14 @@ class AutoTaskEngine(
                 state.batchRestRemainingSeconds > 0 ->
                 formatCountdownMmSs(state.batchRestRemainingSeconds)
             !state.cycleArmed -> "Libre · ${state.completedInSession}"
-            state.waitingForPrPauseAfter50 || state.completedInSession > CYCLE_TOTAL_TASKS ->
-                "${state.completedInSession}/$CYCLE_TOTAL_TASKS+"
-            else -> "${state.completedInSession}/$CYCLE_TOTAL_TASKS"
+            else -> {
+                val limit = state.maxTasksPerSession.coerceAtLeast(1)
+                if (state.waitingForPrPauseAfter50 || state.completedInSession > limit) {
+                    "${state.completedInSession}/$limit+"
+                } else {
+                    "${state.completedInSession}/$limit"
+                }
+            }
         }
 
         fun countTasksInLastHour(taskAgesMinutes: List<Int>): Int {

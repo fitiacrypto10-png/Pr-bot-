@@ -59,6 +59,18 @@
 
     var alertEl = document.querySelector('[role="alert"]');
     var alertText = alertEl && vis(alertEl) ? (alertEl.innerText || '').replace(/\s+/g, ' ').trim() : '';
+    var apiSnap = window.__pbLastPrApi;
+    var apiFresh = apiSnap && (Date.now() - Number(apiSnap.ts || 0)) < 10000 ? apiSnap : null;
+    var followLockRe = /follows?\s+(?:are|currently)\s+(?:being\s+)?checked|abonnements?\s+(?:sont\s+)?en\s+cours\s+de\s+v[ée]rification/i;
+    if ((apiFresh && apiFresh.followLock) || followLockRe.test(alertText)) {
+      return JSON.stringify({ r: 'follow_review_lock', hint: (alertText || (apiFresh && apiFresh.msg) || 'Follows under review').slice(0, 140) });
+    }
+    if (apiFresh && apiFresh.status === 429) {
+      return JSON.stringify({ r: 'rate_429', retryAfter: apiFresh.retryAfter || 30, hint: (apiFresh.msg || 'HTTP 429').slice(0, 140) });
+    }
+    if (apiFresh && apiFresh.status === 409) {
+      return JSON.stringify({ r: 'conflict_409', hint: (apiFresh.msg || alertText || '409').slice(0, 140) });
+    }
     var inProgressRe = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress|cannot start task|task already in progress/i;
     if (inProgressRe.test(alertText)) {
       var nextTask = find(/T[âa]che suivante|Next task/i);

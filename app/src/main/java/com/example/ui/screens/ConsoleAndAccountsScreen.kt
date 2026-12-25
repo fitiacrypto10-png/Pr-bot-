@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Shield
@@ -91,6 +92,7 @@ fun ConsoleAndAccountsScreen(
     onFilterChange: (LogFilter) -> Unit,
     onClearLogs: () -> Unit,
     onReconnectSite: (SiteTarget) -> Unit,
+    onOpenCookieManager: (SiteTarget) -> Unit = {},
     onToggleBubbleEnabled: (Boolean) -> Unit,
     onToggleBubbleForceClassic: (Boolean) -> Unit,
     onOpenBatterySettings: () -> Unit = {},
@@ -248,6 +250,35 @@ fun ConsoleAndAccountsScreen(
                         }
 
                         Spacer(Modifier.height(12.dp))
+
+                        OutlinedButton(
+                            onClick = { onOpenCookieManager(SiteTarget.INSTAGRAM) },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("console_cookie_manager_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Key,
+                                contentDescription = null,
+                                tint = RoyaleGold,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (uiState.savedCookieProfileCount > 0) {
+                                    "Changer de compte par Cookie (${uiState.savedCookieProfileCount})"
+                                } else {
+                                    "Gérer / Importer des comptes par Cookie"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextPrimary,
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
 
                         OutlinedButton(
                             onClick = onRequestDisconnectAll,

@@ -35,6 +35,7 @@ data class WebViewCallbacks(
     val onPageError: (SiteTarget, String) -> Unit = { _, _ -> },
     val onRendererGone: (SiteTarget, Boolean) -> Unit = { _, _ -> },
     val onRouteToSite: ((SiteTarget, String) -> Boolean)? = null,
+    val onSiteApiAlert: (SiteTarget, Int, String?) -> Unit = { _, _, _ -> },
 )
 
 internal enum class NavigationDecision {
@@ -485,6 +486,11 @@ object RestrictedWebViewFactory {
                     super.onPageCommitVisible(view, url)
                     if (!url.isNullOrBlank() && !url.startsWith("about:")) {
                         (view as? KeepAliveWebView)?.lastPageUrl = url
+                        when (site) {
+                            SiteTarget.INSTAGRAM -> view?.evaluateJavascript(WebViewApiHooks.IG_SHIELD_HOOK_JS, null)
+                            SiteTarget.PR_SOCIAL -> view?.evaluateJavascript(WebViewApiHooks.PR_API_HOOK_JS, null)
+                            SiteTarget.TIKTOK -> Unit
+                        }
                         if (!disableDataSaver && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
                             view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)
                         }
@@ -497,6 +503,11 @@ object RestrictedWebViewFactory {
                     flushCookiesAsync()
                     if (!url.isNullOrBlank() && !url.startsWith("about:")) {
                         (view as? KeepAliveWebView)?.lastPageUrl = url
+                        when (site) {
+                            SiteTarget.INSTAGRAM -> view?.evaluateJavascript(WebViewApiHooks.IG_SHIELD_HOOK_JS, null)
+                            SiteTarget.PR_SOCIAL -> view?.evaluateJavascript(WebViewApiHooks.PR_API_HOOK_JS, null)
+                            SiteTarget.TIKTOK -> Unit
+                        }
                         if (!disableDataSaver && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
                             view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)
                         }
@@ -539,8 +550,13 @@ object RestrictedWebViewFactory {
                     errorResponse: WebResourceResponse?,
                 ) {
                     super.onReceivedHttpError(view, request, errorResponse)
+                    val status = errorResponse?.statusCode ?: 0
+                    if (site == SiteTarget.INSTAGRAM && status == 429) {
+                        val retryHeader = errorResponse?.responseHeaders?.get("Retry-After")
+                            ?: errorResponse?.responseHeaders?.get("retry-after")
+                        callbacks.onSiteApiAlert(site, 429, retryHeader)
+                    }
                     if (request?.isForMainFrame == true) {
-                        val status = errorResponse?.statusCode ?: 0
                         if (status >= 400) {
                             val reason = errorResponse?.reasonPhrase?.takeIf { it.isNotBlank() } ?: "Erreur HTTP"
                             val logMsg = "HTTP $status ($reason) sur ${request.url?.host ?: site.primaryDomain}"

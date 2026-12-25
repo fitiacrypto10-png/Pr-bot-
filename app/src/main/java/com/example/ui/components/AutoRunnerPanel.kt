@@ -154,7 +154,7 @@ fun AutoRunnerBar(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = runner.phase.label,
+                        text = if (runner.isNightModeActive) "Nuit · ${runner.phase.label}" else runner.phase.label,
                         style = MaterialTheme.typography.titleSmall,
                         color = if (isAlertPhase) BlockedRose else TextPrimary,
                         maxLines = 1,
@@ -285,7 +285,13 @@ fun AutoRunnerBar(
                                 "${runner.stats.validated ?: "—"}"
                             },
                             accent = PrSocialBlue,
-                            modifier = Modifier.weight(1.1f),
+                            modifier = Modifier.weight(1.05f),
+                        )
+                        StatChip(
+                            label = "En vérif.",
+                            value = runner.stats.verifying?.toString() ?: "—",
+                            accent = WarnAmber,
+                            modifier = Modifier.weight(0.9f),
                         )
                         StatChip(
                             label = "Rejetées",
@@ -295,19 +301,63 @@ fun AutoRunnerBar(
                                 runner.stats.rejected?.toString() ?: "—"
                             },
                             accent = BlockedRose,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(0.95f),
                         )
                         val isTikTokActive = runner.activeTargetNetwork == SiteTarget.TIKTOK
                         StatChip(
                             label = if (isTikTokActive) "Réseau" else "IG",
                             value = if (isTikTokActive) {
-                                "TikTok Bêta"
+                                "TikTok"
                             } else {
-                                runner.igUsername?.let { "@${it.take(10)}" } ?: "—"
+                                runner.igUsername?.let { "@${it.take(9)}" } ?: "—"
                             },
                             accent = if (isTikTokActive) TikTokCyan else InstagramMagenta,
-                            modifier = Modifier.weight(1.15f),
+                            modifier = Modifier.weight(1.05f),
                         )
+                    }
+
+                    if (runner.igShieldRemainingSeconds > 0 || runner.followReviewRemainingSeconds > 0) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (runner.igShieldRemainingSeconds > 0) {
+                                Surface(
+                                    color = BlockedRoseContainer,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, BlockedRose.copy(alpha = 0.45f)),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = "🛡️ Bouclier IG : ${AutoTaskEngine.formatCountdownMmSs(runner.igShieldRemainingSeconds)}",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = BlockedRose,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                            if (runner.followReviewRemainingSeconds > 0) {
+                                Surface(
+                                    color = WarnAmberContainer,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, WarnAmber.copy(alpha = 0.45f)),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = "⏳ Abo en vérif : ${AutoTaskEngine.formatCountdownMmSs(runner.followReviewRemainingSeconds)}",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = WarnAmber,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     // Mode selector + refresh stats button

@@ -37,8 +37,10 @@
     }
 
     var bodyTxt = (document.body ? (document.body.innerText || '') : '');
-    if (/R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Merci de patienter|Please wait a few minutes/i.test(bodyTxt)) {
-      return JSON.stringify({ r: 'rate', rate: true });
+    var apiFlag = (window.__pbIgBlockFlag && (Date.now() - (window.__pbIgBlockFlag.ts || 0)) < 180000) ? window.__pbIgBlockFlag : null;
+    if (apiFlag) window.__pbIgBlockFlag = null;
+    if (apiFlag || /(feedback_required|checkpoint_required|challenge_required|sentry_block_restriction)/i.test(bodyTxt) || /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Merci de patienter|Please wait a few minutes/i.test(bodyTxt)) {
+      return JSON.stringify({ r: 'rate', rate: true, blockKind: apiFlag ? String(apiFlag.kind || 'rate') : 'rate' });
     }
     if (document.querySelector('input[name="password"]')) {
       return JSON.stringify({ r: 'login', rate: false });

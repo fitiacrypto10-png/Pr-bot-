@@ -190,6 +190,19 @@
     // Scope alert checks to modal/alert first so background list text does not cause false positives
     var alertEl = document.querySelector('[role="alert"]');
     var alertText = alertEl && vis(alertEl) ? (alertEl.innerText || '').replace(/\s+/g, ' ').trim() : '';
+    var apiSnap = window.__pbLastPrApi;
+    var apiFresh = apiSnap && (Date.now() - Number(apiSnap.ts || 0)) < 10000 ? apiSnap : null;
+    var followLockRe = /follows?\s+(?:are|currently)\s+(?:being\s+)?checked|abonnements?\s+(?:sont\s+)?en\s+cours\s+de\s+v[ée]rification/i;
+    if ((apiFresh && apiFresh.followLock) || followLockRe.test(alertText) || (text && followLockRe.test(text))) {
+      if (close) scrollAndClick(close);
+      return JSON.stringify({ r: 'follow_review_lock', text: (alertText || (apiFresh && apiFresh.msg) || text).slice(0, 140) });
+    }
+    if (apiFresh && apiFresh.status === 429) {
+      return JSON.stringify({ r: 'rate_429', retryAfter: apiFresh.retryAfter || 30, text: (apiFresh.msg || 'HTTP 429').slice(0, 140) });
+    }
+    if (apiFresh && apiFresh.status === 409) {
+      return JSON.stringify({ r: 'conflict_409', text: (apiFresh.msg || alertText || '409').slice(0, 140) });
+    }
     var inProgressRe = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress|cannot start task/i;
     if ((text && inProgressRe.test(text)) || inProgressRe.test(alertText)) {
       var okAlert = find(/^(?:OK|Compris|Got it|Understood|Dismiss)$/i) || close;

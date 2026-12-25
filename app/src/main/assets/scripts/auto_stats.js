@@ -61,6 +61,80 @@
     var text = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
     var out = { r: 'none', source: source };
 
+    // 0. Structured <script id="cab-data"> JSON parser (exact status, balance, pagination & timestamps)
+    try {
+      var cabNode = document.getElementById('cab-data');
+      if (cabNode && cabNode.textContent) {
+        var cab = JSON.parse(cabNode.textContent);
+        var balRaw = cab && (cab.balance !== undefined ? cab.balance : (cab.user && cab.user.balance));
+        if (balRaw !== undefined && balRaw !== null && isFinite(Number(balRaw))) {
+          out.balance = Number(balRaw);
+        }
+        var summaryObj = (cab && (cab.counts || cab.summary || cab.stats)) || null;
+        if (summaryObj) {
+          var sVer = summaryObj.pending_review !== undefined ? summaryObj.pending_review
+            : (summaryObj.on_review !== undefined ? summaryObj.on_review
+              : (summaryObj.verifying !== undefined ? summaryObj.verifying : summaryObj.pending));
+          var sApp = summaryObj.approved !== undefined ? summaryObj.approved
+            : (summaryObj.paid !== undefined ? summaryObj.paid : summaryObj.validated);
+          var sRej = summaryObj.rejected !== undefined ? summaryObj.rejected : summaryObj.declined;
+          var sIp = summaryObj.in_progress !== undefined ? summaryObj.in_progress : summaryObj.active;
+          if (isFinite(Number(sVer))) out.verifying = Number(sVer);
+          if (isFinite(Number(sApp))) out.validated = Number(sApp);
+          if (isFinite(Number(sRej))) out.rejected = Number(sRej);
+          if (isFinite(Number(sIp))) out.in_progress = Number(sIp);
+        }
+        var listObj = (cab && cab.page && cab.page.list) || (cab && cab.list) || null;
+        var rows = (listObj && Array.isArray(listObj.rows)) ? listObj.rows : (cab && Array.isArray(cab.rows) ? cab.rows : null);
+        if (rows && rows.length > 0 && isMyTasks) {
+          var cabAges = [];
+          var rowVerif = 0;
+          var rowApp = 0;
+          var rowRej = 0;
+          var nowMs = Date.now();
+          for (var ri = 0; ri < rows.length; ri++) {
+            var row = rows[ri];
+            if (!row) continue;
+            var st = String(row.status || '').toLowerCase();
+            if (/^(?:pending_review|pending|checking|in_review|review|on_review|verifying)$/.test(st)) rowVerif++;
+            else if (/^(?:approved|paid|completed|done|validated)$/.test(st)) rowApp++;
+            else if (/^(?:rejected|declined|failed|canceled|cancelled|expired)$/.test(st)) rowRej++;
+            var tsRaw = row.updated_at || row.created_at || row.ts || row.date;
+            if (tsRaw !== undefined && tsRaw !== null) {
+              var tsMs = NaN;
+              if (typeof tsRaw === 'number' || /^\d+$/.test(String(tsRaw))) {
+                var numTs = Number(tsRaw);
+                tsMs = numTs < 1e12 ? numTs * 1000 : numTs;
+              } else {
+                tsMs = Date.parse(String(tsRaw));
+              }
+              if (isFinite(tsMs) && tsMs > 0) {
+                var diffMin = Math.max(0, Math.floor((nowMs - tsMs) / 60000));
+                cabAges.push(diffMin);
+              }
+            }
+          }
+          if (cabAges.length > 0) out.task_ages_min = cabAges;
+          if (out.verifying === undefined && rowVerif > 0) out.verifying = rowVerif;
+          if (out.validated === undefined && rowApp > 0) out.validated = rowApp;
+          if (out.rejected === undefined && rowRej > 0) out.rejected = rowRej;
+          if (listObj && isFinite(Number(listObj.total))) {
+            var total = Number(listObj.total);
+            var perPage = Number(listObj.per_page || listObj.limit || rows.length || 10);
+            var pg = Number(listObj.page || listObj.current_page || 1);
+            var fromIdx = (pg - 1) * perPage + 1;
+            var toIdx = Math.min(total, fromIdx + rows.length - 1);
+            out.page_from = fromIdx;
+            out.page_to = toIdx;
+            out.page_total = total;
+            out.page_sig = fromIdx + '-' + toIdx + '/' + total;
+            out.has_next = toIdx < total;
+          }
+          out.cab_data = true;
+        }
+      }
+    } catch (cabErr) {}
+
     // 1. Live header balance pill / Dashboard SOLDE card
     var dashBal = isDashboard ? text.match(/\b(?:SOLDE|BALANCE)\b[^\d$]{0,60}\$\s*(\d+(?:[.,]\d{1,4}))/i) : null;
     if (dashBal) {
@@ -179,7 +253,7 @@
           ages.push(mins);
         }
       }
-      if (ages.length > 0) {
+      if (!out.task_ages_min && ages.length > 0) {
         out.task_ages_min = ages;
       }
 

@@ -46,18 +46,25 @@
     }
 
     var body = document.body ? document.body.innerText : '';
-    var rate = /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Please wait a few minutes/i.test(body);
+    var apiFlag = (window.__pbIgBlockFlag && (Date.now() - (window.__pbIgBlockFlag.ts || 0)) < 180000) ? window.__pbIgBlockFlag : null;
+    if (apiFlag) window.__pbIgBlockFlag = null;
+    var shieldMatch = body.match(/(feedback_required|checkpoint_required|challenge_required|sentry_block_restriction|comportement inhabituel|suspicious login|confirmer qu.?il s.?agit bien de vous|votre compte a [ée]t[ée] bloqu[ée])/i);
+    var blockKind = apiFlag ? String(apiFlag.kind || 'rate') : (shieldMatch ? shieldMatch[1].toLowerCase() : '');
+    var rate = !!apiFlag || !!shieldMatch || /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Please wait a few minutes/i.test(body);
     var ageRestricted = /profil\s+restreint|compte\s+restreint|contenu\s+restreint|restriction\s+d['’][âa]ge|limite\s+d['’][âa]ge|vous\s+devez\s+avoir\s+(?:au\s+moins|plus\s+de)\s+\d+\s*ans|vous\s+devez\s+[êe]tre\s+[âa]g[ée]e?\s+d['’]au\s+moins\s+\d+\s*ans|r[ée]serv[ée]\s+aux\s+personnes\s+de\s+\d+\s*ans|restricted\s+profile|restricted\s+account|age[\s-]?restricted|you\s+must\s+be\s+(?:at\s+least\s+|over\s+)?\d+(?:\s+years?\s+old|\+)?\s*(?:or\s+older\s+)?to\s+(?:see|view|access)\s+this\s+(?:profile|account|post|page|content)|content\s+unavailable\s+in\s+your/i.test(body);
     var pageUnavailable = /Cette page n['’]est malheureusement pas disponible|Sorry, this page isn['’]t available|The link you followed may be broken|Page introuvable|Lien cass[ée]|compte\s+(?:d[ée]sactiv[ée]|suspendu)|account\s+(?:suspended|disabled|deleted)/i.test(body);
 
+    if (rate && blockKind) {
+      return JSON.stringify({ r: 'rate', rate: true, blockKind: blockKind });
+    }
     if (document.querySelector('input[name="password"]')) {
-      return JSON.stringify({ r: 'login', rate: rate });
+      return JSON.stringify({ r: 'login', rate: rate, blockKind: blockKind });
     }
     if (ageRestricted) {
-      return JSON.stringify({ r: 'unavailable', reason: 'restricted', rate: rate });
+      return JSON.stringify({ r: 'unavailable', reason: 'restricted', rate: rate, blockKind: blockKind });
     }
     if (pageUnavailable) {
-      return JSON.stringify({ r: 'unavailable', reason: 'broken', rate: rate });
+      return JSON.stringify({ r: 'unavailable', reason: 'broken', rate: rate, blockKind: blockKind });
     }
 
     var vh = window.innerHeight || document.documentElement.clientHeight || 800;

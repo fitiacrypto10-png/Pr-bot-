@@ -53,8 +53,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
@@ -162,7 +164,9 @@ fun ConnectionGateScreen(
     isIgnoringBatteryOptimizations: Boolean = true,
     backdropEffectsEnabled: Boolean = true,
     onConnectClick: (SiteTarget) -> Unit,
+    onOpenCookieManager: (SiteTarget) -> Unit = {},
     onToggleBubbleEnabled: (Boolean) -> Unit = {},
+    onToggleNightMode: (Boolean) -> Unit = {},
     onRequestOverlayPermission: () -> Unit = {},
     onOpenBatterySettings: () -> Unit = {},
     onStartFromGate: () -> Unit,
@@ -400,6 +404,35 @@ fun ConnectionGateScreen(
                     modifier = Modifier.staggeredEntrance(index = 5, animateMotion = animateMotion),
                 )
 
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = { onOpenCookieManager(SiteTarget.INSTAGRAM) },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("gate_cookie_manager_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Key,
+                        contentDescription = null,
+                        tint = RoyaleGoldBright,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (uiState.savedCookieProfileCount > 0) {
+                            "Cookies / Multi-compte (${uiState.savedCookieProfileCount})"
+                        } else {
+                            "Connexion rapide par Cookie / Multi-compte"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                }
+
                 Spacer(Modifier.height(12.dp))
 
                 // Visible Floating Bubble Activation Card right from first launch (never buried in 3-dot menu)
@@ -497,6 +530,70 @@ fun ConnectionGateScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Night Mode Auto Card (starts 23:00 if online 22:00-01:00, ends 06:00)
+                Surface(
+                    color = ObsidianSurface,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.nightModeEnabled) RoyaleGold.copy(alpha = 0.55f) else ObsidianBorder,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(if (uiState.nightModeEnabled) RoyaleGoldContainer else ObsidianSurfaceElevated),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Bedtime,
+                                contentDescription = null,
+                                tint = if (uiState.nightModeEnabled) RoyaleGoldBright else TextTertiary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Mode Nuit auto (23h → 06h)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = if (uiState.nightModeEnabled) {
+                                    "${uiState.nightStatusLabel} · Blocs 20 / pause 11 min"
+                                } else {
+                                    "Démarre à 23h (si en ligne 22h–01h) · arrêt 06h"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (uiState.nightModeEnabled) RoyaleGoldBright else TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = uiState.nightModeEnabled,
+                            onCheckedChange = onToggleNightMode,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = ObsidianBg,
+                                checkedTrackColor = RoyaleGold,
+                            ),
+                            modifier = Modifier.testTag("gate_night_mode_switch"),
+                        )
                     }
                 }
 
@@ -1044,6 +1141,7 @@ fun AccountLoginModal(
     onBlocked: (SiteTarget, String, String) -> Unit,
     onConsoleLog: (String, String, SiteTarget, String) -> Unit = { _, _, _, _ -> },
     onToggleSoftwareMode: (Boolean) -> Unit = {},
+    onOpenCookieManager: (SiteTarget) -> Unit = {},
     onConfirmSession: (SiteTarget) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -1584,28 +1682,55 @@ fun AccountLoginModal(
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = { onConfirmSession(site) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("confirm_session_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isConnected) EmeraldPrimary else accent,
-                        contentColor = if (isConnected) EmeraldOnPrimary else TextPrimary,
-                    ),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.action_verify_session),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                    OutlinedButton(
+                        onClick = { onOpenCookieManager(site) },
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.55f)),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier
+                            .height(50.dp)
+                            .testTag("login_import_cookie_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Key,
+                            contentDescription = "Importer cookie",
+                            tint = RoyaleGoldBright,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Cookie",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                        )
+                    }
+                    Button(
+                        onClick = { onConfirmSession(site) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("confirm_session_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isConnected) EmeraldPrimary else accent,
+                            contentColor = if (isConnected) EmeraldOnPrimary else TextPrimary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.action_verify_session),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
             }
         }

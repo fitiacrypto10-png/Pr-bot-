@@ -151,6 +151,13 @@
     var alertBox = document.querySelector('[role="alert"]');
     var alertText = alertBox && vis(alertBox) ? (alertBox.innerText || '').replace(/\s+/g, ' ').trim() : '';
 
+    var apiSnap = window.__pbLastPrApi;
+    var apiFresh = apiSnap && (Date.now() - Number(apiSnap.ts || 0)) < 10000 ? apiSnap : null;
+    var followLockRe = /follows?\s+(?:are|currently)\s+(?:being\s+)?checked|abonnements?\s+(?:sont\s+)?en\s+cours\s+de\s+v[ée]rification/i;
+    var followLock = (apiFresh && apiFresh.followLock) || followLockRe.test(diagText + ' ' + alertText);
+    var apiRate429 = apiFresh && apiFresh.status === 429;
+    var apiConflict409 = apiFresh && apiFresh.status === 409;
+
     var alreadyInProgress = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress|cannot start task|task already in progress/i.test(alertText || fullText);
     var tooFast = !!reverifyCountdownBtn
       || /un peu trop vite|trop vite|veuillez patienter quelques secondes|puis v[ée]rifiez de nouveau|too fast|wait a (?:few seconds|moment)|try again in|rev[ée]rifier dans|re-?verify in|verify in \d+\s*s/i.test(diagText + ' ' + alertText);
@@ -164,7 +171,10 @@
     var verifyingInFlight = !!find(/^V[ée]rification(?:\.\.\.|…)?$|^Verifying(?:\.\.\.|…)?$/i);
 
     var obstacle = 'none';
-    if (alreadyInProgress && !check && !reverifyCountdownBtn) obstacle = 'already_in_progress';
+    if (followLock) obstacle = 'follow_review_lock';
+    else if (apiRate429) obstacle = 'rate_429';
+    else if (apiConflict409 && !check) obstacle = 'conflict_409';
+    else if (alreadyInProgress && !check && !reverifyCountdownBtn) obstacle = 'already_in_progress';
     else if (tooFast) obstacle = 'too_fast';
     else if (notDone) obstacle = 'not_done';
     else if (expired) obstacle = 'expired';
@@ -181,24 +191,27 @@
 
     // CHECK-ONLY MODE: Confirm whether the prior Verify click actually succeeded
     if (mode === 'check_only') {
+      var apiEligibleConfirmed = !!(apiFresh && /\/api-check/i.test(apiFresh.url) && apiFresh.ok && apiFresh.eligible === true);
       var hasAnyPendingUi = !!check || !!reverifyCountdownBtn || verifyingInFlight || tooFast || notDone || alreadyInProgress || !!keepTask;
       var isConfirmed = !hasAnyPendingUi && (
         (!close)
         || confirmedToast
         || !!nextTask
+        || apiEligibleConfirmed
       );
       if (isConfirmed) {
         return JSON.stringify({
           r: 'confirmed',
           hasContinue: !!cont,
           hasNextTask: !!nextTask,
+          viaApi: apiEligibleConfirmed,
           obstacle: 'none'
         });
       }
       return JSON.stringify({
         r: 'still_pending',
         obstacle: obstacle,
-        waitSeconds: countdownSecs > 0 ? countdownSecs : (tooFast ? 3 : 0),
+        waitSeconds: apiRate429 ? (apiFresh.retryAfter || 30) : (countdownSecs > 0 ? countdownSecs : (tooFast ? 3 : 0)),
         hasCheck: !!check,
         hasCountdown: !!reverifyCountdownBtn,
         verifyingInFlight: verifyingInFlight,
@@ -206,7 +219,7 @@
         hasClose: !!close,
         hasNextTask: !!nextTask,
         hasPopup: !!(popupClose && vis(popupClose)),
-        hint: diagText.slice(0, 140)
+        hint: (apiFresh && apiFresh.msg ? apiFresh.msg : diagText).slice(0, 140)
       });
     }
 
@@ -219,6 +232,22 @@
     if (confirmCancel && window.__pbForceCancel) {
       safeClick(confirmCancel);
       return JSON.stringify({ r: 'obstacle', obstacle: 'cancel_prompt', hint: 'Confirmation annulation' });
+    }
+
+    if (followLock) {
+      return JSON.stringify({
+        r: 'obstacle',
+        obstacle: 'follow_review_lock',
+        hint: (apiFresh && apiFresh.msg ? apiFresh.msg : diagText).slice(0, 140)
+      });
+    }
+    if (apiRate429) {
+      return JSON.stringify({
+        r: 'obstacle',
+        obstacle: 'rate_429',
+        waitSeconds: apiFresh.retryAfter || 30,
+        hint: (apiFresh.msg || 'HTTP 429').slice(0, 140)
+      });
     }
 
     // If countdown button "Revérifier dans Xs" is active, wait cleanly on PR.SOCIAL (never reload Instagram!)

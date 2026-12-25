@@ -29,15 +29,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -128,6 +132,9 @@ import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.PrSocialBlue
+import com.example.ui.theme.RoyaleGold
+import com.example.ui.theme.RoyaleGoldBright
+import com.example.ui.theme.RoyaleGoldContainer
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
@@ -200,10 +207,13 @@ fun BrowserWorkspace(
     onToggleBubbleEnabled: (Boolean) -> Unit,
     onVibrationChange: (Boolean) -> Unit,
     onToggleDataSaver: (Boolean) -> Unit,
+    onToggleNightMode: (Boolean) -> Unit,
     onToggleWebViewSoftwareMode: (Boolean) -> Unit,
     onReturnToGate: () -> Unit,
     onOpenScriptsTab: () -> Unit,
     onOpenConsoleTab: () -> Unit,
+    onOpenCookieManager: (SiteTarget) -> Unit = {},
+    onSiteApiAlert: (SiteTarget, Int, String?) -> Unit = { _, _, _ -> },
     onDismissBlockedBanner: () -> Unit,
     onOpenBlockedSheet: () -> Unit,
     onCheckUpdates: () -> Unit,
@@ -414,6 +424,7 @@ fun BrowserWorkspace(
                 }
                 true
             },
+            onSiteApiAlert = onSiteApiAlert,
         )
     }
 
@@ -1231,6 +1242,7 @@ fun BrowserWorkspace(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp)
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1301,6 +1313,8 @@ fun BrowserWorkspace(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = when {
+                                        autoRunnerState.isRunning && autoRunnerState.isNightModeActive ->
+                                            "PR SRY Nuit · Cycle #${autoRunnerState.cycleNumber.coerceAtLeast(1)}"
                                         autoRunnerState.isRunning -> "PR SRY · Cycle #${autoRunnerState.cycleNumber.coerceAtLeast(1)}"
                                         uiState.isTikTokConnected -> "PR SRY · Bêta ${autoRunnerState.networkPriority.label}"
                                         else -> "PR SRY · Cycle 45 → Pause 25 min"
@@ -1312,7 +1326,7 @@ fun BrowserWorkspace(
                                     text = when {
                                         autoRunnerState.phase == RunnerPhase.BATCH_COOLDOWN &&
                                             autoRunnerState.batchRestRemainingSeconds > 0 ->
-                                            "Pause 25 min · ${AutoTaskEngine.formatCountdownMmSs(autoRunnerState.batchRestRemainingSeconds)}"
+                                            "${if (autoRunnerState.isNightModeActive) "Pause Nuit 11 min" else "Pause 25 min"} · ${AutoTaskEngine.formatCountdownMmSs(autoRunnerState.batchRestRemainingSeconds)}"
                                         autoRunnerState.isRunning ->
                                             "${autoRunnerState.phase.label} · ${AutoTaskEngine.formatCycleBadge(autoRunnerState)}"
                                         uiState.isTikTokConnected && uiState.isInstagramConnected ->
@@ -1474,6 +1488,59 @@ fun BrowserWorkspace(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                    }
+                }
+
+                // Night Mode Auto Switch (23:00 start if online 22:00-01:00, stops at 06:00)
+                Surface(
+                    color = ObsidianSurfaceElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.nightModeEnabled) RoyaleGold.copy(alpha = 0.55f) else ObsidianBorder,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Bedtime,
+                            contentDescription = null,
+                            tint = if (uiState.nightModeEnabled) RoyaleGoldBright else TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Mode Nuit auto (23h → 06h)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = if (uiState.nightModeEnabled) {
+                                    "${uiState.nightStatusLabel} · Blocs 20 / pause 11 min"
+                                } else {
+                                    "Démarre à 23h (si en ligne 22h–01h) · arrêt 06h"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (uiState.nightModeEnabled) RoyaleGoldBright else TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Switch(
+                            checked = uiState.nightModeEnabled,
+                            onCheckedChange = onToggleNightMode,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = ObsidianBg,
+                                checkedTrackColor = RoyaleGold,
+                            ),
+                            modifier = Modifier.testTag("menu_night_mode_switch"),
+                        )
                     }
                 }
 
@@ -1652,6 +1719,39 @@ fun BrowserWorkspace(
                             modifier = Modifier.testTag("menu_compat_mode_switch"),
                         )
                     }
+                }
+
+                // Cookie multi-account import/export & 1-tap switcher
+                OutlinedButton(
+                    onClick = {
+                        showMenuSheet = false
+                        onOpenCookieManager(activeSite)
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("menu_cookie_manager_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Key,
+                        contentDescription = null,
+                        tint = RoyaleGoldBright,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (uiState.savedCookieProfileCount > 0) {
+                            "Comptes & Cookies · ${uiState.savedCookieProfileCount} enregistré(s)"
+                        } else {
+                            "Comptes & Cookies (Importer / Switcher)"
+                        },
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
 
                 // Check for updates (GitHub -> MediaFire announcement)

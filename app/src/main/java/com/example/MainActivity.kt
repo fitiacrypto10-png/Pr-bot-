@@ -73,6 +73,7 @@ import com.example.service.CreatorLinks
 import com.example.ui.MainTab
 import com.example.ui.MainViewModel
 import com.example.ui.components.BubbleCapabilities
+import com.example.ui.components.CookieManagerSheet
 import com.example.ui.components.FloatingAssistantBubbleOverlay
 import com.example.ui.components.CreatorSupportDialog
 import com.example.ui.components.UpdateAnnouncementDialog
@@ -117,6 +118,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val autoRunnerState by viewModel.autoRunnerState.collectAsStateWithLifecycle()
     val scripts by viewModel.scripts.collectAsStateWithLifecycle()
+    val savedCookieProfiles by viewModel.savedCookieProfiles.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val webViewHolder = remember { DualWebViewHolder() }
     val context = LocalContext.current
@@ -251,6 +253,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
         enabled = autoRunnerState.isRunning &&
             !uiState.isEditorOpen &&
             uiState.activeLoginSheet == null &&
+            !uiState.showCookieManager &&
             (!uiState.isBrowserUnlocked || uiState.activeMainTab == MainTab.BROWSER)
     ) {
         (context as? Activity)?.moveTaskToBack(true)
@@ -260,7 +263,8 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
         enabled = uiState.isBrowserUnlocked &&
             uiState.activeMainTab != MainTab.BROWSER &&
             !uiState.isEditorOpen &&
-            uiState.activeLoginSheet == null
+            uiState.activeLoginSheet == null &&
+            !uiState.showCookieManager
     ) {
         viewModel.selectMainTab(MainTab.BROWSER)
     }
@@ -288,7 +292,8 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
 
     val noModalOpen = uiState.activeLoginSheet == null &&
         !uiState.isEditorOpen &&
-        !uiState.showBlockedSheet
+        !uiState.showBlockedSheet &&
+        !uiState.showCookieManager
     val isBrowserTabActive = uiState.isBrowserUnlocked && uiState.activeMainTab == MainTab.BROWSER
     val supportsAppBackdrop = BubbleCapabilities.effectiveBackdropBlur(uiState.bubbleForceClassic) &&
         uiState.bubbleEnabled &&
@@ -438,10 +443,13 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                             },
                             onVibrationChange = viewModel::setVibrationEnabled,
                             onToggleDataSaver = viewModel::setDataSaverEnabled,
+                            onToggleNightMode = viewModel::setNightModeEnabled,
                             onToggleWebViewSoftwareMode = viewModel::setWebViewSoftwareMode,
                             onReturnToGate = viewModel::returnToGate,
                             onOpenScriptsTab = { viewModel.selectMainTab(MainTab.SCRIPTS) },
                             onOpenConsoleTab = { viewModel.selectMainTab(MainTab.CONSOLE) },
+                            onOpenCookieManager = viewModel::openCookieManager,
+                            onSiteApiAlert = viewModel::reportSiteHttpAlert,
                             onDismissBlockedBanner = viewModel::dismissBlockedBanner,
                             onOpenBlockedSheet = viewModel::openBlockedSheet,
                             onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
@@ -457,14 +465,16 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         isRunnerRunning = autoRunnerState.isRunning,
                         canDrawOverlays = canDrawOverlays,
                         isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
-                        backdropEffectsEnabled = uiState.activeLoginSheet == null,
+                        backdropEffectsEnabled = uiState.activeLoginSheet == null && !uiState.showCookieManager,
                         onConnectClick = viewModel::openLoginSheet,
+                        onOpenCookieManager = viewModel::openCookieManager,
                         onToggleBubbleEnabled = { enabled ->
                             viewModel.setBubbleEnabled(enabled)
                             if (enabled && !Settings.canDrawOverlays(context)) {
                                 requestOverlayPermission()
                             }
                         },
+                        onToggleNightMode = viewModel::setNightModeEnabled,
                         onRequestOverlayPermission = requestOverlayPermission,
                         onOpenBatterySettings = openBatterySettings,
                         onStartFromGate = startFromGateWithNotificationCheck,
@@ -499,6 +509,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         onFilterChange = viewModel::setLogFilter,
                         onClearLogs = viewModel::clearLogs,
                         onReconnectSite = viewModel::openLoginSheet,
+                        onOpenCookieManager = viewModel::openCookieManager,
                         onToggleBubbleEnabled = { enabled ->
                             if (enabled && !Settings.canDrawOverlays(context)) {
                                 requestOverlayPermission()
@@ -594,6 +605,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         viewModel.logEvent(level, source, site.displayName, message)
                     },
                     onToggleSoftwareMode = viewModel::setWebViewSoftwareMode,
+                    onOpenCookieManager = viewModel::openCookieManager,
                     onConfirmSession = { site ->
                         viewModel.confirmAccountConnected(site, autoDetected = false)
                     },
@@ -623,6 +635,31 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             BlockedDomainsSheet(
                 attempts = uiState.blockedAttempts,
                 onDismiss = viewModel::closeBlockedSheet,
+            )
+        }
+
+        // Cookie Import / Export & Multi-Account Switcher Sheet
+        if (uiState.showCookieManager) {
+            CookieManagerSheet(
+                initialSite = uiState.cookieManagerSite,
+                profiles = savedCookieProfiles,
+                onExportSiteCookies = viewModel::exportLiveCookiesForSite,
+                onImportAndConnectCookie = { site, label, raw, save ->
+                    viewModel.importAndApplyCookies(site, label, raw, save) { reloadedSite, url ->
+                        webViewHolder.get(reloadedSite)?.post {
+                            webViewHolder.get(reloadedSite)?.loadUrl(url)
+                        }
+                    }
+                },
+                onActivateProfile = { profile ->
+                    viewModel.activateSavedCookieProfile(profile) { reloadedSite, url ->
+                        webViewHolder.get(reloadedSite)?.post {
+                            webViewHolder.get(reloadedSite)?.loadUrl(url)
+                        }
+                    }
+                },
+                onDeleteProfile = viewModel::deleteSavedCookieProfile,
+                onDismiss = viewModel::closeCookieManager,
             )
         }
 

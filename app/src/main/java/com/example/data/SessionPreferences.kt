@@ -75,6 +75,22 @@ class SessionPreferences(context: Context) {
         get() = prefs.getString(KEY_PAUSE_ANALYSIS_JSON, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_PAUSE_ANALYSIS_JSON, value).apply()
 
+    var nightModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_NIGHT_MODE_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_NIGHT_MODE_ENABLED, value).apply()
+
+    var nightActivatedKey: String
+        get() = prefs.getString(KEY_NIGHT_ACTIVATED_KEY, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_NIGHT_ACTIVATED_KEY, value).apply()
+
+    var nightStoppedKey: String
+        get() = prefs.getString(KEY_NIGHT_STOPPED_KEY, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_NIGHT_STOPPED_KEY, value).apply()
+
+    var nightOnlineWindowKey: String
+        get() = prefs.getString(KEY_NIGHT_ONLINE_WINDOW_KEY, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_NIGHT_ONLINE_WINDOW_KEY, value).apply()
+
     fun clearAll() {
         val keepBubble = bubbleEnabled
         val keepClassic = bubbleForceClassic
@@ -85,6 +101,7 @@ class SessionPreferences(context: Context) {
         val keepDismissedUpdate = dismissedUpdateKey
         val keepLastSeenUpdate = lastSeenUpdateUrl
         val keepPauseAnalysis = pauseAnalysisJson
+        val keepNightMode = nightModeEnabled
         prefs.edit().clear().apply()
         bubbleEnabled = keepBubble
         bubbleForceClassic = keepClassic
@@ -95,6 +112,7 @@ class SessionPreferences(context: Context) {
         dismissedUpdateKey = keepDismissedUpdate
         lastSeenUpdateUrl = keepLastSeenUpdate
         pauseAnalysisJson = keepPauseAnalysis
+        nightModeEnabled = keepNightMode
     }
 
     companion object {
@@ -111,5 +129,9 @@ class SessionPreferences(context: Context) {
         private const val KEY_DISMISSED_UPDATE_KEY = "dismissed_update_key"
         private const val KEY_LAST_SEEN_UPDATE_URL = "last_seen_update_url"
         private const val KEY_PAUSE_ANALYSIS_JSON = "pr_pause_analysis_json"
+        private const val KEY_NIGHT_MODE_ENABLED = "night_mode_enabled"
+        private const val KEY_NIGHT_ACTIVATED_KEY = "night_activated_key"
+        private const val KEY_NIGHT_STOPPED_KEY = "night_stopped_key"
+        private const val KEY_NIGHT_ONLINE_WINDOW_KEY = "night_online_window_key"
     }
 }

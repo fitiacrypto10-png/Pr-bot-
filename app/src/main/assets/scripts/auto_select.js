@@ -289,9 +289,19 @@
     window.__pbTried = window.__pbTried || {};
     window.__pbKnownTasks = window.__pbKnownTasks || {};
 
+    var apiSnap = window.__pbLastPrApi;
+    var apiFresh = apiSnap && (Date.now() - Number(apiSnap.ts || 0)) < 12000 ? apiSnap : null;
+    var followLockRe = /follows?\s+(?:are|currently)\s+(?:being\s+)?checked|abonnements?\s+(?:sont\s+)?en\s+cours\s+de\s+v[ée]rification/i;
+
     var alertBox = document.querySelector('[role="alert"], [role="dialog"], .modal.show, .modal');
     var alertText = alertBox && vis(alertBox) ? (alertBox.innerText || '').replace(/\s+/g, ' ').trim() : '';
     var bodyTextNow = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
+    if (apiFresh && apiFresh.status === 429) {
+      return JSON.stringify({ r: 'rate_429', retryAfter: apiFresh.retryAfter || 30, hint: (apiFresh.msg || 'HTTP 429').slice(0, 140) });
+    }
+    if ((apiFresh && apiFresh.followLock) || followLockRe.test(alertText) || followLockRe.test(bodyTextNow)) {
+      return JSON.stringify({ r: 'follow_review_lock', hint: (alertText || (apiFresh && apiFresh.msg) || 'Follows under review').slice(0, 140) });
+    }
     var inProgressRe = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress|cannot start task/i;
     if (inProgressRe.test(alertText) || inProgressRe.test(bodyTextNow)) {
       var nextOnAlert = find(/T[âa]che suivante|Next task/i);
@@ -808,37 +818,41 @@
       if ((cardTitleMatch && otherNetworkRe.test(cardTitleMatch[0])) || screenshotTaskRe.test(cardText)) {
         continue;
       }
-      var priceMatch = cardText.match(/\$\s*\d+[.,]\d+/);
-      var priceStr = priceMatch ? priceMatch[0].replace(/\s+/g, '') : '';
-      var igMatch = cardText.match(/@[A-Za-z0-9_.]+/);
-      var igHandle = igMatch ? igMatch[0] : '';
+      var priceMatch = cardText.match(/\$\s*(\d+[.,]\d+)/);
+      var priceStr = priceMatch ? ('$' + priceMatch[1]) : '';
       var linkEl = card && card.querySelector ? card.querySelector('a[href]') : null;
       var taskHref = linkEl ? (linkEl.getAttribute('href') || linkEl.href || '') : '';
       var dataId = (b.getAttribute && (b.getAttribute('data-id') || b.getAttribute('data-task-id') || b.id))
         || (card && card.getAttribute ? (card.getAttribute('data-id') || card.getAttribute('data-task-id') || card.id || '') : '');
+      var cachedTask = (dataId && window.__pbPrTaskCache) ? window.__pbPrTaskCache[String(dataId)] : null;
+      var rewardNum = priceMatch ? (parseFloat(priceMatch[1].replace(',', '.')) || 0) : (cachedTask ? Number(cachedTask.reward || 0) : 0);
+      var igMatch = cardText.match(/@[A-Za-z0-9_.]+/);
+      var igHandle = igMatch ? igMatch[0] : '';
       // Unique key combines id, type, handle, price, target URL, and card text snippet
       var uniqueKey = [dataId, isFollow ? 'F' : 'L', igHandle, priceStr, taskHref.slice(0, 80), cardText.slice(0, 60)].join('|');
 
-      if (window.__pbTried[uniqueKey] || (b.getAttribute && b.getAttribute('data-pb-tried'))) {
+      if (window.__pbTried[uniqueKey] || (dataId && window.__pbTried[String(dataId)]) || (b.getAttribute && b.getAttribute('data-pb-tried'))) {
         continue;
       }
 
       var isBrandNew = !window.__pbKnownTasks[uniqueKey];
       window.__pbKnownTasks[uniqueKey] = 1;
 
+      var cand = { el: b, key: uniqueKey, dataId: dataId, reward: rewardNum, label: t, kind: isFollow ? 'follow' : 'like' };
       if (isBrandNew) {
-        if (isFollow && !newFollow) newFollow = { el: b, key: uniqueKey, label: t, kind: 'follow' };
-        else if (isLike && !newLike) newLike = { el: b, key: uniqueKey, label: t, kind: 'like' };
+        if (isFollow && (!newFollow || cand.reward > newFollow.reward)) newFollow = cand;
+        else if (isLike && (!newLike || cand.reward > newLike.reward)) newLike = cand;
       } else {
-        if (isFollow && !oldFollow) oldFollow = { el: b, key: uniqueKey, label: t, kind: 'follow' };
-        else if (isLike && !oldLike) oldLike = { el: b, key: uniqueKey, label: t, kind: 'like' };
+        if (isFollow && (!oldFollow || cand.reward > oldFollow.reward)) oldFollow = cand;
+        else if (isLike && (!oldLike || cand.reward > oldLike.reward)) oldLike = cand;
       }
     }
 
-    // Priorite absolue aux nouvelles taches qui viennent d'apparaitre (Follow puis Like).
+    // Priorite absolue aux nouvelles taches les mieux payees (Follow puis Like).
     var chosen = newFollow || newLike || oldFollow || oldLike;
     if (chosen) {
       window.__pbTried[chosen.key] = 1;
+      if (chosen.dataId) window.__pbTried[String(chosen.dataId)] = 1;
       if (chosen.el.setAttribute) chosen.el.setAttribute('data-pb-tried', '1');
       scrollAndClick(chosen.el);
       return JSON.stringify({
@@ -846,6 +860,7 @@
         t: chosen.label.slice(0, 140),
         k: chosen.kind,
         key: chosen.key,
+        reward: chosen.reward,
         isNew: !!(newFollow || newLike)
       });
     }

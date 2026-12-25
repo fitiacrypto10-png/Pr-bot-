@@ -15,7 +15,11 @@
     }
 
     var body = document.body ? document.body.innerText : '';
-    var rate = /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Please wait a few minutes/i.test(body);
+    var apiFlag = (window.__pbIgBlockFlag && (Date.now() - (window.__pbIgBlockFlag.ts || 0)) < 180000) ? window.__pbIgBlockFlag : null;
+    if (apiFlag) window.__pbIgBlockFlag = null;
+    var shieldMatch = body.match(/(feedback_required|checkpoint_required|challenge_required|sentry_block_restriction)/i);
+    var blockKind = apiFlag ? String(apiFlag.kind || 'rate') : (shieldMatch ? shieldMatch[1].toLowerCase() : '');
+    var rate = !!apiFlag || !!shieldMatch || /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Please wait a few minutes/i.test(body);
 
     var vh = window.innerHeight || document.documentElement.clientHeight || 800;
     var els = document.querySelectorAll('button, div[role="button"], a[role="button"]');
@@ -47,8 +51,8 @@
       state = 'following';
     }
 
-    return JSON.stringify({ r: state, rate: rate });
+    return JSON.stringify({ r: state, rate: rate, blockKind: blockKind });
   } catch (err) {
-    return JSON.stringify({ r: 'unknown', rate: false });
+    return JSON.stringify({ r: 'unknown', rate: false, blockKind: '' });
   }
 })()

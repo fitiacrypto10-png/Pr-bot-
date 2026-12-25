@@ -1,0 +1,25 @@
+{
+    "assets": {
+        "requirements-arm64-v8a.imy": "b04f3ee8f5e43fa3b162981b50bb72fe1acabb33",
+        "bootstrap-native/arm64-v8a/_bz2.cpython-312.so": "9cf582ca2767bffcc75d95ba53029cc9631f5bed",
+        "bootstrap-native/arm64-v8a/java/chaquopy.so": "48a9d48969def636ac00b7723c77fa0565a92b74",
+        "bootstrap.imy": "88ceccfca2ef769ea9155dc1d65790ceda40903c",
+        "bootstrap-native/arm64-v8a/_sha2.cpython-312.so": "6675de805e2ad25ad40847894fee6b6326ce9904",
+        "bootstrap-native/arm64-v8a/_struct.cpython-312.so": "540b7c7447357a0e2331e02125c9c4e11eb81434",
+        "bootstrap-native/arm64-v8a/mmap.cpython-312.so": "e2965038f7f6c346e3f3e07ad8594079f13fd086",
+        "bootstrap-native/arm64-v8a/_ctypes.cpython-312.so": "2e4d0398d28616215e3ac3f696538d4c590ef51e",
+        "bootstrap-native/arm64-v8a/math.cpython-312.so": "b9a931d02e1532176af0eda008866617f6991036",
+        "cacert.pem": "2c68212e96605210eddf740291862bdf59398aef",
+        "bootstrap-native/arm64-v8a/_datetime.cpython-312.so": "a90e5c90e73f116ecfd577fd233dec517690683b",
+        "app.imy": "29057d5094adfd0ded1d59e45fc6f40bb847fe1c",
+        "stdlib-common.imy": "4c4f4d1c7ff9346760f7d983880535f135184e57",
+        "bootstrap-native/arm64-v8a/_lzma.cpython-312.so": "a376f57ffae7d0ac436326adbb6f017e50f71274",
+        "bootstrap-native/arm64-v8a/binascii.cpython-312.so": "a07e06e6e875f6b9da857c1d0b0cea1de80880f7",
+        "stdlib-arm64-v8a.imy": "1dc2a92657c660cbbc8c1ce1218d0a07297e524b",
+        "bootstrap-native/arm64-v8a/_random.cpython-312.so": "4c16932d12e8ad5d0af0cef4820ec1f2f82e70b8",
+        "requirements-common.imy": "137e42bfe91b7f3f895510420fba0a42db217a8e",
+        "bootstrap-native/arm64-v8a/zlib.cpython-312.so": "56b7fa4c46b120efc418ca64fdfb2b4f6f0af5b3"
+    },
+    "extract_packages": [],
+    "python_version": "3.12"
+}

@@ -1,6 +1,8 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.webkit.CookieManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,12 +12,15 @@ import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
 import com.example.browser.DataSaverPolicy
 import com.example.browser.NetworkPriority
+import com.example.browser.NightModeScheduler
 import com.example.browser.TaskMode
 import com.example.browser.UpdateAnnouncement
 import com.example.browser.UpdateChecker
 import com.example.browser.WebViewAccessor
 import com.example.data.AppDatabase
+import com.example.data.CookieAccountStore
 import com.example.data.ExecutionLogEntity
+import com.example.data.SavedCookieProfile
 import com.example.data.ScriptEntity
 import com.example.data.ScriptRepository
 import com.example.data.SessionPreferences
@@ -98,11 +103,16 @@ data class MainUiState(
     val webViewSoftwareMode: Boolean = false,
     val dataSaverEnabled: Boolean = true,
     val dataSaverBlockedCount: Long = 0L,
+    val nightModeEnabled: Boolean = false,
+    val nightStatusLabel: String = "Désactivé",
     val isAdminUnlocked: Boolean = false,
     val showCreatorSupportBanner: Boolean = false,
     val availableUpdate: UpdateAnnouncement? = null,
     val isCheckingUpdate: Boolean = false,
     val updateFeedUrl: String = UpdateChecker.DEFAULT_FEED_URL,
+    val showCookieManager: Boolean = false,
+    val cookieManagerSite: SiteTarget = SiteTarget.INSTAGRAM,
+    val savedCookieProfileCount: Int = 0,
 ) {
     val connectedSocialCount: Int
         get() = (if (isInstagramConnected) 1 else 0) + (if (isTikTokConnected) 1 else 0)
@@ -124,6 +134,7 @@ data class MainUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository: ScriptRepository
     private val sessionPrefs: SessionPreferences = SessionPreferences(application)
+    private val cookieStore: CookieAccountStore = CookieAccountStore(application)
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -131,6 +142,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val scripts: StateFlow<List<ScriptEntity>>
     val logs: StateFlow<List<ExecutionLogEntity>>
     val autoRunnerState: StateFlow<AutoRunnerState>
+    val savedCookieProfiles: StateFlow<List<SavedCookieProfile>> = cookieStore.profiles
 
     private val autoTaskEngine: AutoTaskEngine
     private var accessorRef: WebViewAccessor? = null
@@ -177,6 +189,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         DataSaverPolicy.enabled = sessionPrefs.dataSaverEnabled
         refreshDetectedSessions()
 
+        viewModelScope.launch {
+            cookieStore.profiles.collect { list ->
+                _uiState.update { it.copy(savedCookieProfileCount = list.size) }
+            }
+        }
+
         // Silently scan the configured GitHub update.json feed on launch (never blocks UI or offline use)
         if (sessionPrefs.updateFeedUrl.isNotBlank()) {
             checkForUpdates(manual = false)
@@ -209,7 +227,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val badge = AutoTaskEngine.formatCycleBadge(runner)
                         val title = when {
                             runner.isPaused -> "PR SRY · En pause ($badge)"
+                            runner.batchRestRemainingSeconds > 0 && runner.isNightModeActive -> "PR SRY Nuit · Pause $badge"
                             runner.batchRestRemainingSeconds > 0 -> "PR SRY · Pause $badge"
+                            runner.isNightModeActive -> "PR SRY Nuit · Cycle #${runner.cycleNumber} ($badge)"
                             !runner.cycleArmed -> "PR SRY · $badge"
                             else -> "PR SRY · Cycle #${runner.cycleNumber} ($badge)"
                         }
@@ -231,11 +251,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        // Periodic Night Mode schedule check (23h00 auto-start within 22h-01h online window, 06h00 auto-stop)
+        viewModelScope.launch {
+            while (true) {
+                evaluateNightModeSchedule()
+                delay(15_000L)
+            }
+        }
+
         // Stop PR SRY if user taps "Arrêter" inside the persistent notification
         viewModelScope.launch {
             AutoRunnerForegroundService.stopRequests.collect {
+                if (autoRunnerState.value.isNightModeActive) {
+                    NightModeScheduler.computeNightKey()?.let { sessionPrefs.nightStoppedKey = it }
+                }
                 autoTaskEngine.stop("Arrêté depuis la notification")
                 _uiState.update { it.copy(showCreatorSupportBanner = true) }
+                evaluateNightModeSchedule()
             }
         }
 
@@ -303,6 +335,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!inForeground && _uiState.value.bubbleEnabled && android.provider.Settings.canDrawOverlays(app)) {
             AutoRunnerForegroundService.showOverlay(app)
         }
+        if (inForeground) {
+            evaluateNightModeSchedule()
+        }
     }
 
     fun startAutoRunner() {
@@ -311,6 +346,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToast("Mise à jour obligatoire requise (${pending.versionName})")
             return
         }
+        if (sessionPrefs.nightModeEnabled) {
+            sessionPrefs.nightStoppedKey = ""
+        }
+        evaluateNightModeSchedule()
         _uiState.update { it.copy(showCreatorSupportBanner = false) }
         autoTaskEngine.start()
     }
@@ -325,15 +364,144 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopAutoRunner(reason: String) {
         val wasRunning = autoRunnerState.value.isRunning
+        if (autoRunnerState.value.isNightModeActive) {
+            NightModeScheduler.computeNightKey()?.let { sessionPrefs.nightStoppedKey = it }
+        }
         autoTaskEngine.stop(reason)
         if (wasRunning) {
             AutoRunnerForegroundService.showCreatorSupportNotification(getApplication())
             _uiState.update { it.copy(showCreatorSupportBanner = true) }
         }
+        evaluateNightModeSchedule()
     }
 
     fun dismissCreatorSupport() {
         _uiState.update { it.copy(showCreatorSupportBanner = false) }
+    }
+
+    fun setNightModeEnabled(enabled: Boolean) {
+        sessionPrefs.nightModeEnabled = enabled
+        if (enabled) {
+            sessionPrefs.nightStoppedKey = ""
+        } else {
+            sessionPrefs.nightActivatedKey = ""
+            sessionPrefs.nightStoppedKey = ""
+        }
+        evaluateNightModeSchedule()
+        logEvent(
+            level = "INFO",
+            source = "Mode Nuit",
+            site = "Système",
+            message = if (enabled) {
+                "Mode Nuit activé (démarrage auto à 23h00 si en ligne entre 22h et 01h, arrêt à 06h00)."
+            } else {
+                "Mode Nuit automatique désactivé."
+            },
+        )
+        showToast(
+            if (enabled) {
+                "Mode Nuit armé (23h00 → 06h00)"
+            } else {
+                "Mode Nuit désactivé"
+            }
+        )
+    }
+
+    private fun isDeviceOnline(app: Application): Boolean {
+        return try {
+            val cm = app.getSystemService(ConnectivityManager::class.java) ?: return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun evaluateNightModeSchedule() {
+        val app = getApplication<Application>()
+        val ui = _uiState.value
+        val runner = autoRunnerState.value
+        val decision = NightModeScheduler.evaluate(
+            featureEnabled = sessionPrefs.nightModeEnabled,
+            isOnline = isDeviceOnline(app),
+            canRunAccounts = ui.canUnlockBrowser,
+            isRunnerRunning = runner.isRunning,
+            isNightCurrentlyRunning = runner.isRunning && runner.isNightModeActive,
+            activatedNightKey = sessionPrefs.nightActivatedKey,
+            manuallyStoppedNightKey = sessionPrefs.nightStoppedKey,
+        )
+
+        if (decision.shouldMarkOnlineWindow && decision.nightKey != null &&
+            sessionPrefs.nightOnlineWindowKey != decision.nightKey
+        ) {
+            sessionPrefs.nightOnlineWindowKey = decision.nightKey
+        }
+
+        val justActivatedTonight = decision.newActivatedNightKey.isNotBlank() &&
+            decision.newActivatedNightKey != sessionPrefs.nightActivatedKey
+        if (justActivatedTonight) {
+            sessionPrefs.nightActivatedKey = decision.newActivatedNightKey
+            logEvent(
+                level = "INFO",
+                source = "Mode Nuit",
+                site = "Système",
+                message = "Mode Nuit engagé pour la nuit (${decision.newActivatedNightKey}) : blocs de 20 tâches / pause 11 min jusqu'à 06h00.",
+            )
+        }
+
+        autoTaskEngine.setNightModeStatus(
+            enabled = sessionPrefs.nightModeEnabled,
+            active = decision.shouldBeNightActive,
+            label = decision.statusLabel,
+        )
+        if (ui.nightModeEnabled != sessionPrefs.nightModeEnabled ||
+            ui.nightStatusLabel != decision.statusLabel
+        ) {
+            _uiState.update {
+                it.copy(
+                    nightModeEnabled = sessionPrefs.nightModeEnabled,
+                    nightStatusLabel = decision.statusLabel,
+                )
+            }
+        }
+
+        if (decision.shouldStopForMorning) {
+            val doneTonight = runner.completedTotal
+            autoTaskEngine.stop("Mode Nuit terminé à 06h00 ($doneTonight tâches)")
+            showToast("Mode Nuit terminé à 06h00 · $doneTonight tâches")
+            logEvent(
+                level = "INFO",
+                source = "Mode Nuit",
+                site = "Système",
+                message = "Fin automatique à 06h00 ($doneTonight tâches effectuées).",
+            )
+            return
+        }
+
+        if (decision.shouldAutoStart && !pendingAutoStart) {
+            val pendingUpdate = _uiState.value.availableUpdate
+            if (pendingUpdate != null && pendingUpdate.mandatory) return
+            if (requiredWebViewsReady(accessorRef, _uiState.value)) {
+                _uiState.update {
+                    it.copy(
+                        isBrowserUnlocked = true,
+                        activeMainTab = MainTab.BROWSER,
+                        activeBrowserSite = SiteTarget.PR_SOCIAL,
+                        showCreatorSupportBanner = false,
+                        statusToast = "Mode Nuit démarré automatiquement (23h → 06h)",
+                    )
+                }
+                syncExternalOverlay()
+                autoTaskEngine.start()
+            } else {
+                startFromGate(fromNightSchedule = true)
+            }
+        }
     }
 
     fun setTaskMode(mode: TaskMode) {
@@ -607,10 +775,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
                 dataSaverEnabled = sessionPrefs.dataSaverEnabled,
                 dataSaverBlockedCount = DataSaverPolicy.blockedRequestsCount.get(),
+                nightModeEnabled = sessionPrefs.nightModeEnabled,
                 updateFeedUrl = sessionPrefs.updateFeedUrl,
             )
         }
         syncDefaultNetworkPriority(isIg = igConnected, isTt = ttConnected)
+        evaluateNightModeSchedule()
         publishOverlaySnapshot()
     }
 
@@ -620,6 +790,134 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeLoginSheet() {
         _uiState.update { it.copy(activeLoginSheet = null) }
+    }
+
+    fun openCookieManager(site: SiteTarget = SiteTarget.INSTAGRAM) {
+        _uiState.update {
+            it.copy(
+                showCookieManager = true,
+                cookieManagerSite = site,
+            )
+        }
+    }
+
+    fun closeCookieManager() {
+        _uiState.update { it.copy(showCookieManager = false) }
+    }
+
+    fun reportSiteHttpAlert(site: SiteTarget, statusCode: Int, retryAfterHeader: String?) {
+        autoTaskEngine.reportSiteHttpAlert(site, statusCode, retryAfterHeader)
+    }
+
+    fun exportLiveCookiesForSite(site: SiteTarget, onCopied: (String) -> Unit) {
+        cookieStore.exportLiveCookies(site)
+            .onSuccess { (header, count) ->
+                onCopied(header)
+                showToast("$count cookie(s) ${site.displayName} copié(s)")
+                logEvent(
+                    level = "INFO",
+                    source = "Cookies",
+                    site = site.displayName,
+                    message = "Export de $count cookie(s) actifs vers le presse-papiers.",
+                )
+            }
+            .onFailure { err ->
+                showToast(err.message ?: "Aucun cookie actif pour ${site.displayName}")
+            }
+    }
+
+    fun importAndApplyCookies(
+        site: SiteTarget,
+        label: String,
+        rawCookieInput: String,
+        saveProfile: Boolean,
+        onReloadSite: (SiteTarget, String) -> Unit = { _, _ -> },
+    ) {
+        val applied = cookieStore.applyCookiesToWebView(site, rawCookieInput).getOrElse { err ->
+            showToast(err.message ?: "Cookie invalide")
+            return
+        }
+        val effectiveLabel = if (saveProfile) {
+            cookieStore.saveProfile(site, label, applied.normalizedHeader)
+                .getOrNull()?.label ?: label.ifBlank { site.displayName }
+        } else {
+            label.ifBlank { site.displayName }
+        }
+        finishCookieSwitch(
+            site = site,
+            profileLabel = effectiveLabel,
+            cookieCount = applied.cookieCount,
+            hasAuthCookie = applied.hasAuthCookie,
+            onReloadSite = onReloadSite,
+        )
+    }
+
+    fun activateSavedCookieProfile(
+        profile: SavedCookieProfile,
+        onReloadSite: (SiteTarget, String) -> Unit = { _, _ -> },
+    ) {
+        val applied = cookieStore.applyCookiesToWebView(profile.site, profile.cookieHeader).getOrElse { err ->
+            showToast(err.message ?: "Impossible d'appliquer ce profil cookie")
+            return
+        }
+        finishCookieSwitch(
+            site = profile.site,
+            profileLabel = profile.label,
+            cookieCount = applied.cookieCount,
+            hasAuthCookie = applied.hasAuthCookie,
+            onReloadSite = onReloadSite,
+        )
+    }
+
+    fun deleteSavedCookieProfile(id: String) {
+        cookieStore.deleteProfile(id)
+        showToast("Profil cookie supprimé")
+    }
+
+    private fun finishCookieSwitch(
+        site: SiteTarget,
+        profileLabel: String,
+        cookieCount: Int,
+        hasAuthCookie: Boolean,
+        onReloadSite: (SiteTarget, String) -> Unit,
+    ) {
+        when (site) {
+            SiteTarget.PR_SOCIAL -> sessionPrefs.prSocialConfirmed = true
+            SiteTarget.INSTAGRAM -> sessionPrefs.instagramConfirmed = true
+            SiteTarget.TIKTOK -> sessionPrefs.tiktokConfirmed = true
+        }
+        autoTaskEngine.onCookieAccountSwitched(site)
+        _uiState.update { state ->
+            state.copy(
+                isPrSocialConnected = if (site == SiteTarget.PR_SOCIAL) true else state.isPrSocialConnected,
+                isInstagramConnected = if (site == SiteTarget.INSTAGRAM) true else state.isInstagramConnected,
+                isTikTokConnected = if (site == SiteTarget.TIKTOK) true else state.isTikTokConnected,
+                showCookieManager = false,
+                activeLoginSheet = null,
+                statusToast = "Compte « $profileLabel » activé ($cookieCount cookies)",
+            )
+        }
+        val nextState = _uiState.value
+        syncDefaultNetworkPriority(
+            isIg = nextState.isInstagramConnected,
+            isTt = nextState.isTikTokConnected,
+        )
+        publishOverlaySnapshot()
+        accessorRef?.loadUrl(site, site.homeUrl)
+        onReloadSite(site, site.homeUrl)
+        if (site == SiteTarget.INSTAGRAM) {
+            viewModelScope.launch {
+                delay(1800)
+                autoTaskEngine.refreshIgUsername()
+            }
+        }
+        logEvent(
+            level = "INFO",
+            source = "Cookies",
+            site = site.displayName,
+            message = "Bascule sur « $profileLabel » ($cookieCount cookie(s)" +
+                "${if (hasAuthCookie) " · session auth prête" else ""}).",
+        )
     }
 
     fun checkAutoSessionOnLoginPage(site: SiteTarget, currentUrl: String) {
@@ -697,15 +995,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun startFromGate() {
+    fun startFromGate(fromNightSchedule: Boolean = false) {
         val snapshot = _uiState.value
         if (!snapshot.canUnlockBrowser) return
+        if (!fromNightSchedule && sessionPrefs.nightModeEnabled) {
+            sessionPrefs.nightStoppedKey = ""
+            evaluateNightModeSchedule()
+        }
         syncDefaultNetworkPriority(
             isIg = snapshot.isInstagramConnected,
             isTt = snapshot.isTikTokConnected,
         )
         val priority = autoRunnerState.value.networkPriority
         val toastText = when {
+            fromNightSchedule || autoRunnerState.value.isNightModeActive ->
+                "Mode Nuit démarré (23h00 → 06h00)..."
             snapshot.isTikTokConnected && priority == NetworkPriority.TIKTOK_FIRST ->
                 "Démarrage PR SRY (Bêta TikTok d'abord)..."
             snapshot.isTikTokConnected && priority == NetworkPriority.TIKTOK_ONLY ->
@@ -920,6 +1224,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoTaskEngine.stop("Déconnexion — PR SRY arrêté")
         clearCookiesAction {
             sessionPrefs.clearAll()
+            sessionPrefs.nightActivatedKey = ""
+            sessionPrefs.nightStoppedKey = ""
             networkPriorityManuallyChosen = false
             syncDefaultNetworkPriority(isIg = false, isTt = false, force = true)
             _uiState.update {
@@ -930,10 +1236,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
                     dataSaverEnabled = sessionPrefs.dataSaverEnabled,
                     dataSaverBlockedCount = DataSaverPolicy.blockedRequestsCount.get(),
+                    nightModeEnabled = sessionPrefs.nightModeEnabled,
                     updateFeedUrl = sessionPrefs.updateFeedUrl,
                     statusToast = "Sessions déconnectées et cookies effacés",
                 )
             }
+            evaluateNightModeSchedule()
             publishOverlaySnapshot()
             logEvent(
                 level = "INFO",
