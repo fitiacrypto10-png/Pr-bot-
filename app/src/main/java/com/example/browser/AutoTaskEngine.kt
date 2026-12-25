@@ -620,7 +620,7 @@ class AutoTaskEngine(
                         lastSelectedKey = null
                         _state.update { it.copy(lastDetail = "Alerte tâche en cours — reprise...") }
                         log("INFO", "auto_select", "PR.SOCIAL", "Alerte 'Tâche en cours' traitée — reprise.")
-                        delay(350)
+                        delay(150)
                         continue
                     }
                     "open_panel" -> {
@@ -635,11 +635,11 @@ class AutoTaskEngine(
                         log("INFO", "auto_select", "PR.SOCIAL", "Fiche déjà prête pour vérification ($taskKind) — contrôle avant nouvelle tâche.")
                     }
                     "closed", "scrolled" -> {
-                        delay(250)
+                        delay(100)
                         continue
                     }
                     "next" -> {
-                        delay(450)
+                        delay(160)
                         continue
                     }
                     "pr_pause" -> {
@@ -832,7 +832,7 @@ class AutoTaskEngine(
                         _state.update { it.copy(currentTaskKind = taskKind) }
                         val tag = if (isNew) "nouvelle priorité" else selectCode
                         log("LOG", "auto_select", "PR.SOCIAL", "Tâche sélectionnée ($tag · $taskKind)")
-                        delay(350)
+                        delay(120)
                     }
                 }
 
@@ -845,7 +845,7 @@ class AutoTaskEngine(
                     var panelCode = panelRes?.optString("r", "next") ?: "next"
 
                     if (panelCode == "waiting") {
-                        delay(600)
+                        delay(200)
                         panelRes = evalScriptJson(prView, "auto_panel.js")
                         panelCode = panelRes?.optString("r", "next") ?: "next"
                     }
@@ -879,11 +879,11 @@ class AutoTaskEngine(
                             }
                             _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = detail) }
                             log("INFO", "auto_panel", "PR.SOCIAL", msg)
-                            delay(350)
+                            delay(120)
                             continue
                         }
                         "next" -> {
-                            delay(400)
+                            delay(150)
                             continue
                         }
                         "start" -> {
@@ -894,7 +894,7 @@ class AutoTaskEngine(
                                     skipContinue = true
                                     _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Tâche hors Instagram ignorée") }
                                     log("INFO", "auto_start", "PR.SOCIAL", "Démarrage bloqué : tâche hors Instagram fermée.")
-                                    delay(200)
+                                    delay(100)
                                     continue
                                 }
                                 "next_task" -> {
@@ -902,11 +902,11 @@ class AutoTaskEngine(
                                     lastSelectedKey = null
                                     _state.update { it.copy(lastDetail = "Places prises · Tâche suivante") }
                                     log("INFO", "auto_start", "PR.SOCIAL", "Toutes les places prises — passage rapide sur Tâche suivante.")
-                                    delay(150)
+                                    delay(100)
                                     continue
                                 }
                             }
-                            delay(300)
+                            delay(150)
                         }
                         "inprogress" -> {
                             // Already started: check link or direct verification
@@ -927,7 +927,7 @@ class AutoTaskEngine(
                                 val candidate = linkRes?.optString("u", "")?.takeIf { it.isNotBlank() }
                                 if (candidate != null && isBlockedTargetInstagramUrl(candidate)) {
                                     log("WARN", "auto_link", "PR.SOCIAL", "Lien PR.SOCIAL / générique ignoré ($candidate) — attente du vrai profil de la tâche...")
-                                    delay(300)
+                                    delay(150)
                                 } else {
                                     igUrl = candidate
                                     break
@@ -947,17 +947,17 @@ class AutoTaskEngine(
                                 igUrl = ""
                                 break
                             }
-                            "waiting", "none" -> delay(300)
+                            "waiting", "none" -> delay(150)
                         }
                     }
 
                     if (jumpedToNext) {
-                        delay(150)
+                        delay(100)
                         continue
                     }
 
                     if (igUrl == "") {
-                        delay(180)
+                        delay(120)
                         continue
                     }
 
@@ -972,7 +972,7 @@ class AutoTaskEngine(
                         } else {
                             _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Lien IG introuvable") }
                             log("WARN", "auto_link", "PR.SOCIAL", "Aucun lien Instagram trouvé sur la fiche.")
-                            delay(500)
+                            delay(150)
                             continue
                         }
                     }
@@ -983,13 +983,13 @@ class AutoTaskEngine(
                         if (!verdict.isAllowed || verdict.matchedSite != SiteTarget.INSTAGRAM) {
                             onBlockedExternal(SiteTarget.PR_SOCIAL, verdict.host, "Lien extrait hors instagram.com")
                             _state.update { it.copy(skippedInSession = it.skippedInSession + 1) }
-                            delay(400)
+                            delay(150)
                             continue
                         }
                         if (isBlockedTargetInstagramUrl(targetIgUrl)) {
                             log("WARN", "auto_link", "PR.SOCIAL", "Profil PR.SOCIAL / générique bloqué : $targetIgUrl")
                             _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Lien PR.SOCIAL ignoré") }
-                            delay(400)
+                            delay(150)
                             continue
                         }
 
@@ -1107,7 +1107,7 @@ class AutoTaskEngine(
                         )
                     }
                     log("INFO", "auto_verify", "PR.SOCIAL", "Fiche ignorée ou passée à Tâche suivante.")
-                    delay(350)
+                    delay(120)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1169,14 +1169,14 @@ class AutoTaskEngine(
                 if (waited > 0 && waited % 2_000 == 0) {
                     keepWebViewsAwake(prView, igView, awake = true)
                 }
-                delay(250)
-                waited += 250
+                delay(150)
+                waited += 150
             }
-            delay(if (isFollowTask) 650 else 1200)
+            delay(if (isFollowTask) 250 else 500)
         } else {
             acc.switchVisibleSite(SiteTarget.INSTAGRAM)
             keepWebViewsAwake(prView, igView, awake = true)
-            delay(if (isFollowTask) 350 else 750)
+            delay(if (isFollowTask) 150 else 320)
         }
 
         updatePhase(
@@ -1192,13 +1192,13 @@ class AutoTaskEngine(
         var rateLimited = actionRes?.optBoolean("rate", false) == true
 
         var retryFind = 0
-        val maxRetryFind = if (isFollowTask) 6 else 4
+        val maxRetryFind = if (isFollowTask) 8 else 6
         while (!rateLimited && (actionCode == "notfound" || actionCode == "dismissed" || actionCode == "error") && retryFind < maxRetryFind) {
             retryFind++
             if (actionCode == "notfound") {
                 evalRaw(igView, "window.scrollBy(0, 220);")
             }
-            delay(if (isFollowTask) 650 else 950)
+            delay(if (isFollowTask) 250 else 400)
             actionRes = evalScriptJson(igView, actionScript)
             actionCode = actionRes?.optString("r", "notfound") ?: "notfound"
             rateLimited = actionRes?.optBoolean("rate", false) == true
@@ -1254,13 +1254,13 @@ class AutoTaskEngine(
                 if (isFollowTask) {
                     lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
                     log("LOG", actionScript, "Instagram", "Suivi cliqué — bascule directe vers vérificateur PR.SOCIAL.")
-                    delay(200)
+                    delay(80)
                     return IgExecutionOutcome.SUCCESS
                 }
 
                 log("LOG", actionScript, "Instagram", "Action effectuée ($taskKind), confirmation...")
                 updatePhase(RunnerPhase.CONFIRMING_IG_ACTION, "Vérification de l'état sur Instagram...")
-                delay(1000)
+                delay(500)
                 var confirmRes = evalScriptJson(igView, stateScript)
                 if (confirmRes?.optBoolean("rate", false) == true) {
                     log("ERROR", stateScript, "Instagram", "Limite détectée après clic — pause sécurité 5 min.")
@@ -1291,7 +1291,7 @@ class AutoTaskEngine(
                         )
                         if (tapped) {
                             log("INFO", "ig_like.js", "Instagram", "Tapotage natif envoyé sur le bouton J'aime...")
-                            delay(1000)
+                            delay(500)
                             confirmRes = evalScriptJson(igView, stateScript)
                             if (confirmRes?.optBoolean("rate", false) == true) {
                                 log("ERROR", stateScript, "Instagram", "Limite détectée — pause sécurité 5 min.")
@@ -1346,7 +1346,7 @@ class AutoTaskEngine(
     ): Boolean {
         updatePhase(RunnerPhase.VERIFYING_PR, "Validation sur PR.SOCIAL...")
         acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-        delay(180)
+        delay(80)
 
         // PR.SOCIAL returns "Un peu trop vite" if we click "Vérifier" < ~4s after following/liking.
         // Switch back immediately so the user sees PR.SOCIAL, then finish waiting here before clicking!
@@ -1389,21 +1389,21 @@ class AutoTaskEngine(
                 }
                 "kept_task" -> {
                     log("INFO", "auto_verify", "PR.SOCIAL", "Fenêtre d'annulation fermée (Garder la tâche) — reprise vérification.")
-                    delay(450)
+                    delay(180)
                     continue
                 }
                 "clicked_verify" -> {
-                    // Wait for PR.SOCIAL server verification response, poll once more if spinner is in flight
-                    delay(900)
+                    // Wait for PR.SOCIAL server verification response, poll faster if spinner is in flight
+                    delay(400)
                     evalRaw(prView, "window.__pbVerifyMode = 'check_only';")
                     var confirmRes = evalScriptJson(prView, "auto_verify.js")
                     var polls = 0
-                    while (polls < 3 &&
+                    while (polls < 5 &&
                         confirmRes?.optString("r") == "still_pending" &&
                         (confirmRes.optBoolean("verifyingInFlight", false) || confirmRes.optString("obstacle", "none") == "none")
                     ) {
                         polls++
-                        delay(700)
+                        delay(300)
                         confirmRes = evalScriptJson(prView, "auto_verify.js")
                     }
                     evalRaw(prView, "window.__pbVerifyMode = 'click';")
@@ -1493,16 +1493,16 @@ class AutoTaskEngine(
                         }
                         else -> {
                             if (hasPopup || hasCheck || hasContinue) {
-                                delay(800)
+                                delay(280)
                             } else {
-                                delay(800)
+                                delay(280)
                             }
                         }
                     }
                 }
                 "resumed" -> {
                     log("INFO", "auto_verify", "PR.SOCIAL", "Reprise via Continuer (tentative $attempt/6)...")
-                    delay(750)
+                    delay(280)
                 }
                 "obstacle" -> {
                     val obstacle = verifyRes?.optString("obstacle", "none") ?: "none"
@@ -1518,7 +1518,7 @@ class AutoTaskEngine(
                             return false
                         }
                         "too_fast", "wait_retry", "rate" -> delay(3000)
-                        else -> delay(650)
+                        else -> delay(250)
                     }
                 }
                 else -> {
@@ -1533,7 +1533,7 @@ class AutoTaskEngine(
                         }
                         return true
                     }
-                    delay(700)
+                    delay(280)
                 }
             }
         }
