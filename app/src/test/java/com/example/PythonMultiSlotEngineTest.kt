@@ -88,17 +88,17 @@ class PythonMultiSlotEngineTest {
     }
 
     @Test
-    fun domScriptsPausedAndRapidEngineDefaultTrueAndPersistAcrossClear() {
+    fun hybridDefaultsEnableDomAndPythonAndPersistAcrossClear() {
         val ctx = RuntimeEnvironment.getApplication()
         val prefs = SessionPreferences(ctx)
-        assertTrue(prefs.domScriptsPaused)
+        assertFalse(prefs.domScriptsPaused)
         assertTrue(prefs.useRapidJsonEngine)
 
-        prefs.domScriptsPaused = false
+        prefs.domScriptsPaused = true
         prefs.useRapidJsonEngine = false
         prefs.clearAll()
 
-        assertFalse(prefs.domScriptsPaused)
+        assertTrue(prefs.domScriptsPaused)
         assertFalse(prefs.useRapidJsonEngine)
     }
 

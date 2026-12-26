@@ -203,6 +203,7 @@ fun BrowserWorkspace(
     onToggleDataSaver: (Boolean) -> Unit,
     onToggleNightMode: (Boolean) -> Unit,
     onToggleDomScriptsPaused: (Boolean) -> Unit = {},
+    onToggleRapidJsonEngine: (Boolean) -> Unit = {},
     onStartAllSlots: () -> Unit = {},
     onToggleSlotRunner: (BrowserSlot) -> Unit = {},
     onToggleWebViewSoftwareMode: (Boolean) -> Unit,
@@ -1389,23 +1390,19 @@ fun BrowserWorkspace(
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Moteur léger (Python/JSON)",
+                                    text = "Principal : Scripts · Multi : Python + Scripts",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary,
                                 )
                                 Text(
-                                    text = if (uiState.domScriptsPaused) {
-                                        "Scripts DOM en pause · 3 navigateurs simultanés"
-                                    } else {
-                                        "Mode WebView DOM classique (1 navigateur)"
-                                    },
+                                    text = "Les navigateurs 1 & 2 utilisent Python (lien & vérif) + tes scripts IG isolés.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (uiState.domScriptsPaused) EmeraldText else TextSecondary,
+                                    color = EmeraldText,
                                 )
                             }
                             Switch(
                                 checked = uiState.useRapidJsonEngine,
-                                onCheckedChange = onToggleDomScriptsPaused,
+                                onCheckedChange = onToggleRapidJsonEngine,
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = EmeraldOnPrimary,
                                     checkedTrackColor = EmeraldPrimary,
@@ -1414,11 +1411,10 @@ fun BrowserWorkspace(
                             )
                         }
 
-                        if (uiState.useRapidJsonEngine) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                                 BrowserSlot.entries.forEach { slot ->
                                     val isRunningSlot = uiState.runningSlots.contains(slot)
                                     val isReadySlot = uiState.readySlots.contains(slot)
@@ -1492,7 +1488,6 @@ fun BrowserWorkspace(
                                     )
                                 }
                             }
-                        }
                     }
                 }
 

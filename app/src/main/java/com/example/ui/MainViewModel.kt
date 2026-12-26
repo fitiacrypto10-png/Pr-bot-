@@ -11,8 +11,12 @@ import com.example.browser.AdminSecurity
 import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
 import com.example.browser.DataSaverPolicy
+import com.example.browser.HybridSlotBridge
+import com.example.browser.MultiSlotIgScriptResult
+import com.example.browser.MultiSlotIgWebViewRunner
 import com.example.browser.MultiSlotTaskCoordinator
 import com.example.browser.NightModeScheduler
+import com.example.browser.PrTaskItem
 import com.example.browser.PythonApiClient
 import com.example.browser.SlotCookieGateway
 import com.example.browser.TaskMode
@@ -119,7 +123,7 @@ data class MainUiState(
     val savedCookieProfileCount: Int = 0,
     val activeBrowserSlot: BrowserSlot = BrowserSlot.PRINCIPAL,
     val slotStatuses: Map<BrowserSlot, BrowserSlotStatus> = emptyMap(),
-    val domScriptsPaused: Boolean = true,
+    val domScriptsPaused: Boolean = false,
     val useRapidJsonEngine: Boolean = true,
     val runningSlots: Set<BrowserSlot> = emptySet(),
     val slotRunnerStates: Map<BrowserSlot, AutoRunnerState> = emptyMap(),
@@ -194,6 +198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val autoTaskEngine: AutoTaskEngine
     private val pythonApiClient = PythonApiClient()
+    private val multiIgRunner: MultiSlotIgWebViewRunner
     private val multiCoordinator: MultiSlotTaskCoordinator
     private var accessorRef: WebViewAccessor? = null
     private var pendingAutoStart: Boolean = false
@@ -222,6 +227,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoTaskEngine.onPauseAnalysisChanged = { summary ->
             sessionPrefs.pauseAnalysisJson = summary.toJsonString()
         }
+
+        autoTaskEngine.pythonApiClient = pythonApiClient
+        autoTaskEngine.prCookieProvider = {
+            cookieStore.resolveSlotCookieHeader(_uiState.value.activeBrowserSlot, SiteTarget.PR_SOCIAL, sessionPrefs)
+        }
+
+        multiIgRunner = MultiSlotIgWebViewRunner(
+            context = application,
+            cookieStore = cookieStore,
+            log = { level, source, site, message -> logEvent(level, source, site, message) },
+        )
 
         multiCoordinator = MultiSlotTaskCoordinator(
             scope = viewModelScope,
@@ -267,6 +283,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             },
             log = { level, source, site, message -> logEvent(level, source, site, message) },
             onToast = { message -> showToast(message) },
+            hybridBridge = object : HybridSlotBridge {
+                override fun isDomSyncActiveForSlot(slot: BrowserSlot): Boolean {
+                    val acc = accessorRef ?: return false
+                    return !sessionPrefs.domScriptsPaused &&
+                        _uiState.value.activeBrowserSlot == slot &&
+                        acc.getWebView(SiteTarget.PR_SOCIAL) != null &&
+                        acc.getWebView(SiteTarget.INSTAGRAM) != null
+                }
+
+                override fun useScriptDrivenIgForSlot(slot: BrowserSlot): Boolean {
+                    // For MULTI_1 & MULTI_2, always use Python (search + start + validate)
+                    // combined with the user's real Instagram scripts in that slot's isolated WebView.
+                    return slot.isTemporary
+                }
+
+                override suspend fun executeIgViaSlotScript(
+                    slot: BrowserSlot,
+                    targetUrl: String,
+                    kind: String,
+                    igCookie: String,
+                ): MultiSlotIgScriptResult {
+                    return multiIgRunner.executeIgTaskAction(
+                        slot = slot,
+                        targetUrl = targetUrl,
+                        taskKind = kind,
+                        igCookieHeader = igCookie,
+                    )
+                }
+
+                override suspend fun syncTasksToDomCache(tasks: List<PrTaskItem>, triedIds: Set<String>) {
+                    autoTaskEngine.pushExternalTaskCacheToWebView(tasks, triedIds)
+                }
+
+                override suspend fun executeIgFallback(
+                    targetUrl: String,
+                    kind: String,
+                ): AutoTaskEngine.HybridIgFallbackOutcome {
+                    return autoTaskEngine.executeHybridIgActionFallback(targetUrl, kind)
+                }
+
+                override suspend fun verifyPrFallback(targetUrl: String?, kind: String): Boolean {
+                    return autoTaskEngine.verifyPrTaskDomFallback(targetUrl, kind)
+                }
+
+                override suspend fun runActiveDomWarmupStep(allowLike: Boolean): String? {
+                    return autoTaskEngine.runHybridDomWarmupStep(allowLike)
+                }
+
+                override suspend fun runWarmupForSlot(slot: BrowserSlot, allowLike: Boolean): String? {
+                    return multiIgRunner.runWarmupStep(slot, allowLike)
+                }
+
+                override fun onPauseDetected(
+                    slot: BrowserSlot,
+                    runnerState: AutoRunnerState,
+                    hint: String,
+                    rawSeconds: Int,
+                    bufferedSeconds: Int,
+                ) {
+                    autoTaskEngine.recordExternalPauseEvent(
+                        runnerSnapshot = runnerState,
+                        hint = hint,
+                        rawSeconds = rawSeconds,
+                        bufferedSeconds = bufferedSeconds,
+                    )
+                }
+
+                override fun triggerValidationVibration() {
+                    autoTaskEngine.triggerValidationVibration()
+                }
+            },
         )
 
         autoRunnerState = combine(
@@ -274,31 +361,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             multiCoordinator.slotStates,
             multiCoordinator.runningSlots,
             _uiState,
-        ) { domRunner, slotStates, runningSlots, ui ->
-            if (!ui.useRapidJsonEngine && domRunner.isRunning) {
-                domRunner
-            } else {
-                val activeSlotState = slotStates[ui.activeBrowserSlot] ?: AutoRunnerState()
-                val primaryRunning = if (activeSlotState.isRunning || runningSlots.isEmpty()) {
-                    activeSlotState
-                } else {
-                    runningSlots.firstOrNull()?.let { slotStates[it] } ?: activeSlotState
-                }
-                if (runningSlots.size > 1) {
-                    val sumSessionDone = runningSlots.sumOf { slotStates[it]?.completedInSession ?: 0 }
-                    val sumTotalDone = runningSlots.sumOf { slotStates[it]?.completedTotal ?: 0 }
-                    primaryRunning.copy(
-                        isRunning = true,
-                        completedInSession = sumSessionDone,
-                        completedTotal = sumTotalDone,
-                        lastDetail = "${runningSlots.size} navigateurs actifs · $sumTotalDone tâches",
-                    )
-                } else if (!ui.useRapidJsonEngine) {
+        ) { domRunner, slotStates, multiRunningSlots, ui ->
+            val principalRunning = domRunner.isRunning
+            val activeCount = (if (principalRunning) 1 else 0) + multiRunningSlots.size
+            val base = when {
+                ui.activeBrowserSlot == BrowserSlot.PRINCIPAL && (principalRunning || multiRunningSlots.isEmpty()) ->
                     domRunner
-                } else {
-                    primaryRunning
-                }
+                ui.activeBrowserSlot.isTemporary && (slotStates[ui.activeBrowserSlot]?.isRunning == true || !principalRunning) ->
+                    slotStates[ui.activeBrowserSlot] ?: AutoRunnerState()
+                principalRunning -> domRunner
+                else -> multiRunningSlots.firstOrNull()?.let { slotStates[it] } ?: domRunner
             }
+            val merged = if (activeCount > 1) {
+                val sumSession = (if (principalRunning) domRunner.completedInSession else 0) +
+                    multiRunningSlots.sumOf { slotStates[it]?.completedInSession ?: 0 }
+                val sumTotal = (if (principalRunning) domRunner.completedTotal else 0) +
+                    multiRunningSlots.sumOf { slotStates[it]?.completedTotal ?: 0 }
+                base.copy(
+                    isRunning = true,
+                    completedInSession = sumSession,
+                    completedTotal = sumTotal,
+                    lastDetail = "$activeCount navigateurs actifs · $sumTotal tâches",
+                )
+            } else {
+                base
+            }
+            merged.copy(
+                pauseAnalysis = domRunner.pauseAnalysis,
+                igUsername = merged.igUsername ?: domRunner.igUsername,
+            )
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
@@ -306,8 +397,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         viewModelScope.launch {
-            combine(multiCoordinator.slotStates, multiCoordinator.runningSlots) { map, running ->
-                map to running
+            combine(autoTaskEngine.state, multiCoordinator.slotStates, multiCoordinator.runningSlots) { dom, map, running ->
+                val mergedMap = map + (BrowserSlot.PRINCIPAL to dom)
+                val mergedRunning = if (dom.isRunning) running + BrowserSlot.PRINCIPAL else running - BrowserSlot.PRINCIPAL
+                mergedMap to mergedRunning
             }.collect { (map, running) ->
                 _uiState.update { it.copy(slotRunnerStates = map, runningSlots = running) }
             }
@@ -437,6 +530,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        multiIgRunner.releaseAll()
         AutoRunnerForegroundService.stop(getApplication())
         super.onCleared()
     }
@@ -492,21 +586,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         evaluateNightModeSchedule()
         _uiState.update { it.copy(showCreatorSupportBanner = false) }
-        if (sessionPrefs.useRapidJsonEngine) {
-            cookieStore.snapshotPrincipalCookies(sessionPrefs)
-            val targets = _uiState.value.readySlots.ifEmpty { listOf(_uiState.value.activeBrowserSlot) }
-            val started = multiCoordinator.startSlots(targets)
-            if (started.isNotEmpty()) {
-                showToast(
-                    if (started.size > 1) {
-                        "${started.size} navigateurs lancés en simultané !"
-                    } else {
-                        "Moteur rapide démarré (${started.first().shortLabel})"
-                    }
-                )
-            }
-        } else {
+        val activeSlot = _uiState.value.activeBrowserSlot
+        if (activeSlot == BrowserSlot.PRINCIPAL) {
+            // Principal ALWAYS runs strictly with the user's own DOM scripts.
             autoTaskEngine.start()
+            showToast("Principal démarré (tes scripts WebView)")
+        } else {
+            // MULTI_1 / MULTI_2 run Python (search + link + validate) + user's IG scripts in isolated WebViews.
+            if (multiCoordinator.startSlot(activeSlot)) {
+                showToast("${activeSlot.shortLabel} démarré (Python + scripts IG)")
+            }
         }
     }
 
@@ -522,9 +611,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToast("Aucun navigateur complet prêt (PR.SOCIAL + Instagram requis)")
             return
         }
-        if (!sessionPrefs.useRapidJsonEngine) {
-            setUseRapidJsonEngine(true)
-        }
         if (sessionPrefs.nightModeEnabled) {
             sessionPrefs.nightStoppedKey = ""
         }
@@ -536,19 +622,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         syncExternalOverlay()
-        val started = multiCoordinator.startSlots(ready)
-        if (started.isNotEmpty()) {
+        val startedLabels = mutableListOf<String>()
+        if (ready.contains(BrowserSlot.PRINCIPAL)) {
+            if (_uiState.value.activeBrowserSlot != BrowserSlot.PRINCIPAL) {
+                selectBrowserSlot(BrowserSlot.PRINCIPAL)
+            }
+            autoTaskEngine.start()
+            startedLabels.add(BrowserSlot.PRINCIPAL.shortLabel)
+        }
+        val multiReady = ready.filter { it.isTemporary }
+        if (multiReady.isNotEmpty()) {
+            val startedMulti = multiCoordinator.startSlots(multiReady)
+            startedLabels.addAll(startedMulti.map { it.shortLabel })
+        }
+        if (startedLabels.isNotEmpty()) {
             showToast(
-                if (started.size > 1) {
-                    "🚀 ${started.size} navigateurs lancés simultanément !"
+                if (startedLabels.size > 1) {
+                    "🚀 ${startedLabels.size} navigateurs lancés (${startedLabels.joinToString(", ")})"
                 } else {
-                    "Démarré sur ${started.first().shortLabel}"
+                    "Démarré sur ${startedLabels.first()}"
                 }
             )
         }
     }
 
     fun toggleSlotRunner(slot: BrowserSlot) {
+        if (slot == BrowserSlot.PRINCIPAL) {
+            if (autoTaskEngine.state.value.isRunning) {
+                autoTaskEngine.stop("Arrêté (Principal)")
+                showToast("Principal arrêté")
+            } else {
+                if (!_uiState.value.isPrincipalReady) {
+                    showToast("Principal incomplet : connectez PR.SOCIAL + Instagram")
+                    return
+                }
+                if (_uiState.value.activeBrowserSlot != BrowserSlot.PRINCIPAL) {
+                    selectBrowserSlot(BrowserSlot.PRINCIPAL)
+                }
+                autoTaskEngine.start()
+                showToast("Principal démarré (tes scripts WebView)")
+            }
+            return
+        }
         if (multiCoordinator.runningSlots.value.contains(slot)) {
             multiCoordinator.stopSlot(slot, "Arrêté (${slot.shortLabel})")
             showToast("${slot.shortLabel} arrêté")
@@ -560,11 +675,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         cookieStore.snapshotPrincipalCookies(sessionPrefs)
-        if (!sessionPrefs.useRapidJsonEngine) {
-            setUseRapidJsonEngine(true)
-        }
         if (multiCoordinator.startSlot(slot)) {
-            showToast("${slot.shortLabel} démarré en parallèle")
+            showToast("${slot.shortLabel} démarré (Python + scripts IG)")
         }
     }
 
@@ -573,11 +685,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun togglePauseAutoRunner() {
-        if (multiCoordinator.runningSlots.value.isNotEmpty()) {
-            multiCoordinator.togglePauseAll()
-        } else {
-            autoTaskEngine.togglePause()
-        }
+        val multiRunning = multiCoordinator.runningSlots.value.isNotEmpty()
+        val principalRunning = autoTaskEngine.state.value.isRunning
+        if (multiRunning) multiCoordinator.togglePauseAll()
+        if (principalRunning) autoTaskEngine.togglePause()
     }
 
     fun stopAutoRunner() {
@@ -715,23 +826,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (decision.shouldAutoStart && !pendingAutoStart) {
             val pendingUpdate = _uiState.value.availableUpdate
             if (pendingUpdate != null && pendingUpdate.mandatory) return
-            if (sessionPrefs.useRapidJsonEngine) {
-                cookieStore.snapshotPrincipalCookies(sessionPrefs)
-                val ready = _uiState.value.readySlots
-                if (ready.isNotEmpty()) {
-                    _uiState.update {
-                        it.copy(
-                            isBrowserUnlocked = true,
-                            activeMainTab = MainTab.BROWSER,
-                            activeBrowserSite = SiteTarget.PR_SOCIAL,
-                            showCreatorSupportBanner = false,
-                            statusToast = "Mode Nuit démarré (${ready.size} navig.)",
-                        )
-                    }
-                    syncExternalOverlay()
-                    multiCoordinator.startSlots(ready)
-                    return
+            cookieStore.snapshotPrincipalCookies(sessionPrefs)
+            val multiReady = _uiState.value.readySlots.filter { it.isTemporary }
+            if (multiReady.isNotEmpty() && !_uiState.value.isPrincipalReady) {
+                _uiState.update {
+                    it.copy(
+                        isBrowserUnlocked = true,
+                        activeMainTab = MainTab.BROWSER,
+                        activeBrowserSite = SiteTarget.PR_SOCIAL,
+                        showCreatorSupportBanner = false,
+                        statusToast = "Mode Nuit démarré (${multiReady.size} navig. multi)",
+                    )
                 }
+                syncExternalOverlay()
+                multiCoordinator.startSlots(multiReady)
+                return
+            }
+            if (multiReady.isNotEmpty()) {
+                multiCoordinator.startSlots(multiReady)
             }
             if (requiredWebViewsReady(accessorRef, _uiState.value)) {
                 _uiState.update {
@@ -768,35 +880,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDomScriptsPaused(paused: Boolean) {
         sessionPrefs.domScriptsPaused = paused
-        sessionPrefs.useRapidJsonEngine = paused
-        if (paused && autoTaskEngine.state.value.isRunning) {
+        if (paused && !sessionPrefs.useRapidJsonEngine && autoTaskEngine.state.value.isRunning) {
             autoTaskEngine.stop("Scripts DOM mis en pause")
+        }
+        val rapid = sessionPrefs.useRapidJsonEngine
+        val statusText = when {
+            rapid && !paused -> "Mode Hybride synchronisé (Scripts DOM + Python)"
+            rapid && paused -> "Scripts DOM en pause — moteur Python seul"
+            !rapid && !paused -> "Scripts DOM WebView actifs"
+            else -> "Scripts DOM en pause"
         }
         _uiState.update {
             it.copy(
                 domScriptsPaused = paused,
-                useRapidJsonEngine = paused,
-                statusToast = if (paused) {
-                    "Scripts DOM en pause — moteur Python/JSON léger actif"
-                } else {
-                    "Scripts DOM réactivés sur WebView"
-                },
+                statusToast = statusText,
+            )
+        }
+        logEvent(
+            level = "INFO",
+            source = "HybrideSync",
+            site = "Système",
+            message = statusText,
+        )
+    }
+
+    fun setUseRapidJsonEngine(enabled: Boolean) {
+        sessionPrefs.useRapidJsonEngine = enabled
+        if (enabled && autoTaskEngine.state.value.isRunning) {
+            autoTaskEngine.stop("Bascule sur moteur Hybride Python + Scripts")
+        } else if (!enabled && multiCoordinator.runningSlots.value.isNotEmpty()) {
+            multiCoordinator.stopAll("Bascule sur Scripts WebView")
+        }
+        val paused = sessionPrefs.domScriptsPaused
+        val msg = if (enabled) {
+            if (!paused) {
+                "Mode Hybride synchronisé activé (Scripts DOM + Python · 3 navigateurs)."
+            } else {
+                "Moteur Python/JSON multi-navigateurs activé."
+            }
+        } else {
+            "Mode Scripts WebView avec accélération stats Python activé."
+        }
+        _uiState.update {
+            it.copy(
+                useRapidJsonEngine = enabled,
+                statusToast = msg,
             )
         }
         logEvent(
             level = "INFO",
             source = "Moteur",
             site = "Système",
-            message = if (paused) {
-                "Scripts DOM auto-tâche mis en pause (isolés). Bascule sur le moteur HTTP/JSON multi-navigateurs."
-            } else {
-                "Scripts DOM auto-tâche réactivés en mode WebView."
-            },
+            message = msg,
         )
-    }
-
-    fun setUseRapidJsonEngine(enabled: Boolean) {
-        setDomScriptsPaused(enabled)
     }
 
     fun toggleRunnerPanel() {
@@ -1151,6 +1287,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        multiIgRunner.markCookieDirty(slot)
         multiCoordinator.onSlotCookieUpdated(slot)
         logEvent(
             level = "INFO",
@@ -1165,6 +1302,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!slot.isTemporary) return
         val wasActive = _uiState.value.activeBrowserSlot == slot
         multiCoordinator.stopSlot(slot, "${slot.shortLabel} vidé")
+        multiIgRunner.releaseSlot(slot)
         if (wasActive && autoTaskEngine.state.value.isRunning) {
             autoTaskEngine.stop("${slot.shortLabel} vidé")
         }
@@ -1207,7 +1345,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToast("${slot.shortLabel} incomplet : ajoutez $missing")
             return
         }
-        if (sessionPrefs.useRapidJsonEngine) {
+        if (slot.isTemporary) {
             cookieStore.snapshotPrincipalCookies(sessionPrefs)
             closeCookieManager()
             _uiState.update {
@@ -1219,7 +1357,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             syncExternalOverlay()
             if (multiCoordinator.startSlot(slot)) {
-                showToast("${slot.shortLabel} démarré en parallèle !")
+                showToast("${slot.shortLabel} démarré (Python + scripts IG)")
             }
             return
         }
@@ -1444,33 +1582,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!snapshot.canUnlockBrowser) return
         cookieStore.snapshotPrincipalCookies(sessionPrefs)
 
-        if (sessionPrefs.useRapidJsonEngine) {
-            val ready = snapshot.readySlots
-            if (ready.isNotEmpty()) {
-                if (!fromNightSchedule && sessionPrefs.nightModeEnabled) {
-                    sessionPrefs.nightStoppedKey = ""
-                    evaluateNightModeSchedule()
-                }
-                val toastText = if (fromNightSchedule || autoRunnerState.value.isNightModeActive) {
-                    "Mode Nuit démarré (${ready.size} navig.)..."
-                } else if (ready.size > 1) {
-                    "🚀 ${ready.size} navigateurs lancés en simultané !"
-                } else {
-                    "Démarrage PR SRY (${ready.first().shortLabel})..."
-                }
-                _uiState.update {
-                    it.copy(
-                        isBrowserUnlocked = true,
-                        activeMainTab = MainTab.BROWSER,
-                        activeBrowserSite = SiteTarget.PR_SOCIAL,
-                        showCreatorSupportBanner = false,
-                        statusToast = toastText,
-                    )
-                }
-                syncExternalOverlay()
-                multiCoordinator.startSlots(ready)
-                return
+        val multiReady = snapshot.readySlots.filter { it.isTemporary }
+        if (multiReady.isNotEmpty() && !snapshot.isPrincipalReady) {
+            if (!fromNightSchedule && sessionPrefs.nightModeEnabled) {
+                sessionPrefs.nightStoppedKey = ""
+                evaluateNightModeSchedule()
             }
+            val toastText = if (fromNightSchedule || autoRunnerState.value.isNightModeActive) {
+                "Mode Nuit démarré (${multiReady.size} navig. multi)..."
+            } else if (multiReady.size > 1) {
+                "🚀 ${multiReady.size} navigateurs multi lancés (Python + scripts IG)"
+            } else {
+                "Démarrage ${multiReady.first().shortLabel} (Python + scripts IG)..."
+            }
+            _uiState.update {
+                it.copy(
+                    isBrowserUnlocked = true,
+                    activeMainTab = MainTab.BROWSER,
+                    activeBrowserSite = SiteTarget.PR_SOCIAL,
+                    showCreatorSupportBanner = false,
+                    statusToast = toastText,
+                )
+            }
+            syncExternalOverlay()
+            multiCoordinator.startSlots(multiReady)
+            return
+        }
+        // If Principal is ready, start Principal with user's DOM scripts AND launch any ready multi-slots in parallel!
+        if (multiReady.isNotEmpty()) {
+            multiCoordinator.startSlots(multiReady)
         }
 
         val targetSlot = snapshot.effectiveStartSlot
@@ -1678,6 +1818,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pendingAutoStartJob?.cancel()
         pendingAutoStartJob = null
         multiCoordinator.stopAll("Déconnexion — PR SRY arrêté")
+        multiIgRunner.releaseAll()
         autoTaskEngine.stop("Déconnexion — PR SRY arrêté")
         clearCookiesAction {
             BrowserSlot.multiSlots.forEach { slot ->

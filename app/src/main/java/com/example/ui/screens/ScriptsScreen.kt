@@ -332,16 +332,16 @@ fun ScriptsScreen(
                                 text = if (domScriptsPaused) {
                                     "Scripts DOM en pause (isolés)"
                                 } else {
-                                    "Scripts DOM actifs sur WebView"
+                                    "Scripts DOM actifs (Principal + Multi IG)"
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
                             )
                             Text(
                                 text = if (domScriptsPaused) {
-                                    "Le moteur rapide HTTP/JSON gère les 3 navigateurs sans injecter les scripts DOM."
+                                    "Les scripts DOM sont suspendus."
                                 } else {
-                                    "Exécution classique par injection JavaScript dans le WebView."
+                                    "Principal : scripts complets · Multi 1 & 2 : Python (lien/vérif) + scripts IG isolés."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,

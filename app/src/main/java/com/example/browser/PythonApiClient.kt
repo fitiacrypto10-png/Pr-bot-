@@ -21,6 +21,8 @@ data class PrTaskItem(
     val targetUrl: String,
     val reward: Double? = null,
     val status: String = "",
+    val isScreenshot: Boolean = false,
+    val isInProgress: Boolean = false,
 )
 
 data class PrStatsSnapshot(
@@ -183,18 +185,138 @@ class PythonApiClient(
     }
 
     fun fetchPrSummaryStats(prCookieHeader: String): Pair<PrStatsSnapshot?, Boolean> {
-        if (prCookieHeader.isBlank()) return null to true
-        val outcome = executeGet(
+        val (snap, expired, _) = fetchPrCombinedStats(
+            prCookieHeader = prCookieHeader,
+            readDashboard = false,
+        )
+        return snap to expired
+    }
+
+    /**
+     * Fetches PR.SOCIAL stats from both /dashboard (Aujourd'hui, gain, versé, solde)
+     * and /my-tasks (en vérification, payées, rejetées, task_ages_min for dernière heure)
+     * in ~250ms without disturbing the visible WebView.
+     */
+    fun fetchPrCombinedStats(
+        prCookieHeader: String,
+        readDashboard: Boolean = true,
+    ): Triple<PrStatsSnapshot?, Boolean, String> {
+        if (prCookieHeader.isBlank()) return Triple(null, true, prCookieHeader)
+
+        var workingCookie = prCookieHeader
+        var dashSnapshot: PrStatsSnapshot? = null
+
+        if (readDashboard) {
+            val dashOutcome = executeGet(
+                url = "https://pr.social/dashboard",
+                cookieHeader = workingCookie,
+                accept = "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+                referer = "https://pr.social/tasks",
+                isXmlHttp = false,
+            )
+            workingCookie = dashOutcome.updatedCookie.ifBlank { workingCookie }
+            if (dashOutcome.sessionExpired) {
+                return Triple(null, true, workingCookie)
+            }
+            if (dashOutcome.isSuccess) {
+                val dashCab = extractCabDataJson(dashOutcome.body)
+                dashSnapshot = extractStatsWithHtmlFallback(dashCab, dashOutcome.body, isMyTasks = false)
+            }
+        }
+
+        val myTasksOutcome = executeGet(
             url = "https://pr.social/my-tasks",
-            cookieHeader = prCookieHeader,
+            cookieHeader = workingCookie,
             accept = "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
             referer = "https://pr.social/tasks",
             isXmlHttp = false,
         )
-        if (outcome.sessionExpired) return null to true
-        if (!outcome.isSuccess) return null to false
-        val cabObj = extractCabDataJson(outcome.body) ?: return null to false
-        return extractStatsFromCab(cabObj) to false
+        workingCookie = myTasksOutcome.updatedCookie.ifBlank { workingCookie }
+        if (myTasksOutcome.sessionExpired) return Triple(dashSnapshot, true, workingCookie)
+        if (!myTasksOutcome.isSuccess) return Triple(dashSnapshot, false, workingCookie)
+
+        val myTasksCab = extractCabDataJson(myTasksOutcome.body)
+        val myTasksSnapshot = extractStatsWithHtmlFallback(myTasksCab, myTasksOutcome.body, isMyTasks = true)
+        if (dashSnapshot == null && myTasksSnapshot == null) {
+            return Triple(null, false, workingCookie)
+        }
+
+        val merged = PrStatsSnapshot(
+            balance = myTasksSnapshot?.balance ?: dashSnapshot?.balance,
+            inProgress = myTasksSnapshot?.inProgress ?: dashSnapshot?.inProgress,
+            verifying = myTasksSnapshot?.verifying ?: dashSnapshot?.verifying,
+            rejected = myTasksSnapshot?.rejected ?: dashSnapshot?.rejected,
+            validated = myTasksSnapshot?.validated ?: dashSnapshot?.validated,
+            todayGain = dashSnapshot?.todayGain ?: myTasksSnapshot?.todayGain,
+            todayCount = dashSnapshot?.todayCount ?: myTasksSnapshot?.todayCount,
+            paidTotal = dashSnapshot?.paidTotal ?: myTasksSnapshot?.paidTotal,
+            lastHourCount = myTasksSnapshot?.lastHourCount ?: dashSnapshot?.lastHourCount,
+        )
+        return Triple(merged, false, workingCookie)
+    }
+
+    /**
+     * Fetches the authenticated Instagram @username cleanly via API or edit profile HTML.
+     */
+    fun fetchIgUsername(igCookieHeader: String): Pair<String?, String> {
+        if (igCookieHeader.isBlank()) return null to igCookieHeader
+        val apiOutcome = executeIgGet(
+            url = "https://www.instagram.com/api/v1/accounts/current_user/?edit=true",
+            cookieHeader = igCookieHeader,
+            referer = "https://www.instagram.com/accounts/edit/",
+        )
+        var workingCookie = apiOutcome.updatedCookie.ifBlank { igCookieHeader }
+        if (apiOutcome.isSuccess) {
+            val obj = parseJsonObjectSafe(apiOutcome.body)
+            val fromUser = obj?.optJSONObject("user")?.optString("username", "")?.trim().orEmpty()
+            val fromRoot = obj?.optString("username", "")?.trim().orEmpty()
+            val candidate = (fromUser.ifBlank { fromRoot }).removePrefix("@")
+            if (candidate.matches(Regex("""^[A-Za-z0-9._]{1,35}$"""))) {
+                return candidate to workingCookie
+            }
+        }
+        val htmlOutcome = executeGet(
+            url = "https://www.instagram.com/accounts/edit/",
+            cookieHeader = workingCookie,
+            accept = "text/html,application/xhtml+xml,*/*;q=0.8",
+            referer = "https://www.instagram.com/",
+            isXmlHttp = false,
+        )
+        workingCookie = htmlOutcome.updatedCookie.ifBlank { workingCookie }
+        if (htmlOutcome.isSuccess) {
+            val m = Regex(""""username"\s*:\s*"([A-Za-z0-9._]{1,35})"""").find(htmlOutcome.body)
+            val candidate = m?.groupValues?.getOrNull(1)
+            if (!candidate.isNullOrBlank()) {
+                return candidate to workingCookie
+            }
+        }
+        return null to workingCookie
+    }
+
+    /**
+     * Performs a lightweight human-like timeline probe on Instagram during cycle cooldown
+     * so background multi-slots keep realistic activity while honoring IG rate limits/shields.
+     */
+    fun performIgLightweightWarmup(igCookieHeader: String): IgActionResult {
+        if (igCookieHeader.isBlank()) {
+            return IgActionResult.SessionExpired("Cookie Instagram manquant")
+        }
+        val outcome = executeIgGet(
+            url = "https://www.instagram.com/api/v1/feed/reels_tray/",
+            cookieHeader = igCookieHeader,
+            referer = "https://www.instagram.com/",
+        )
+        val workingCookie = outcome.updatedCookie.ifBlank { igCookieHeader }
+        checkIgErrorOutcome(outcome)?.let { return it }
+        return if (outcome.isSuccess) {
+            IgActionResult.Success(
+                alreadyDone = false,
+                detail = "Warmup IG léger effectué",
+                updatedIgCookie = workingCookie,
+            )
+        } else {
+            IgActionResult.Failed("Warmup HTTP ${outcome.statusCode}")
+        }
     }
 
     fun startPrTask(taskId: String, prCookieHeader: String): PrStartResult {
@@ -682,18 +804,33 @@ class PythonApiClient(
                     .ifBlank { row.optString("network", "") }
                     .ifBlank { row.optString("social", "") }
                     .lowercase()
+                val rawTitle = row.optString("title", "")
+                    .ifBlank { row.optString("name", "") }
+                    .ifBlank { row.optString("label", "") }
+                    .ifBlank { row.optString("description", "") }
                 val targetUrl = row.optString("target", "")
                     .ifBlank { row.optString("url", "") }
                     .ifBlank { row.optString("link", "") }
                     .ifBlank { row.optString("target_url", "") }
                     .trim()
-                val isIg = rawPlatform.contains("insta") ||
+                val titleMentionsOther = rawTitle.isNotBlank() && AutoTaskEngine.isPauseForOtherPlatform(rawTitle)
+                val isIg = (rawPlatform.contains("insta") ||
                     rawPlatform == "ig" ||
                     targetUrl.contains("instagram.com", ignoreCase = true) ||
-                    (rawPlatform.isBlank() && targetUrl.isBlank())
-                val kind = classifyTaskKind(rawType, targetUrl)
+                    (rawPlatform.isBlank() && !titleMentionsOther)) && !titleMentionsOther
+                val kind = classifyTaskKind("$rawType $rawTitle", targetUrl)
                 val reward = row.optDouble("reward").takeIf { !it.isNaN() }
+                    ?: row.optDouble("price").takeIf { !it.isNaN() }
+                    ?: row.optDouble("amount").takeIf { !it.isNaN() }
                 val status = row.optString("status", "")
+                val lowerStatus = status.lowercase()
+                val isScreenshot = row.optBoolean("require_screenshot", false) ||
+                    row.optBoolean("screenshot_required", false) ||
+                    row.optBoolean("is_screenshot", false) ||
+                    SCREENSHOT_RE.containsMatchIn("$rawType $rawTitle $lowerStatus")
+                val isInProgress = row.optBoolean("in_progress", false) ||
+                    row.optBoolean("started", false) ||
+                    lowerStatus in IN_PROGRESS_STATUSES
                 tasks.add(
                     PrTaskItem(
                         id = id,
@@ -702,12 +839,14 @@ class PythonApiClient(
                         targetUrl = targetUrl,
                         reward = reward,
                         status = status,
+                        isScreenshot = isScreenshot,
+                        isInProgress = isInProgress,
                     )
                 )
             }
         }
 
-        val stats = extractStatsFromCab(root)
+        val stats = extractStatsWithHtmlFallback(root, rawHtml, isMyTasks = rawHtml?.contains("/my-tasks", ignoreCase = true) == true)
         val pauseInfo = detectPauseFromJsonOrHtml(root, rawHtml)
         return PrTasksFetchResult.Success(
             tasks = tasks,
@@ -837,6 +976,117 @@ class PythonApiClient(
             return parseJsonObjectSafe(raw)
         }
 
+        private val SCREENSHOT_RE = Regex(
+            """screenshot|capture\s*d['’]?[ée]cran|ajoutez\s+une\s+capture|upload\s+screenshot""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val IN_PROGRESS_STATUSES = setOf(
+            "in_progress",
+            "started",
+            "active",
+            "ongoing",
+            "en_cours",
+            "working",
+        )
+
+        /**
+         * Sorts & filters Instagram tasks using the exact priority rules of auto_select.js:
+         * 1. Ignore non-Instagram & screenshot tasks & excluded IDs.
+         * 2. Respect TaskMode & followPaused review lock.
+         * 3. Prioritize already-started (in_progress) tasks first, then highest reward, then follow before like.
+         */
+        fun sortAndFilterCandidates(
+            tasks: List<PrTaskItem>,
+            mode: TaskMode,
+            followPaused: Boolean,
+            excludedIds: Set<String>,
+        ): List<PrTaskItem> {
+            val eligible = tasks.filter { task ->
+                task.id !in excludedIds &&
+                    task.platform == "instagram" &&
+                    task.kind != "other" &&
+                    !task.isScreenshot &&
+                    when (mode) {
+                        TaskMode.FOLLOW_ONLY -> !followPaused && task.kind == "follow"
+                        TaskMode.LIKE_ONLY -> task.kind == "like"
+                        TaskMode.FOLLOW_THEN_LIKE -> if (followPaused) task.kind == "like" else (task.kind == "follow" || task.kind == "like")
+                    }
+            }
+            return eligible.sortedWith(
+                compareByDescending<PrTaskItem> { it.isInProgress }
+                    .thenByDescending { it.reward ?: 0.0 }
+                    .thenBy { if (it.kind == "follow") 0 else 1 }
+            )
+        }
+
+        fun extractStatsWithHtmlFallback(
+            root: JSONObject?,
+            rawHtml: String?,
+            isMyTasks: Boolean = false,
+        ): PrStatsSnapshot? {
+            val cabStats = root?.let { extractStatsFromCab(it) }
+            if (rawHtml.isNullOrBlank()) return cabStats
+            val plain = rawHtml
+                .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("<[^>]+>"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+
+            var todayGain = cabStats?.todayGain
+            var todayCount = cabStats?.todayCount
+            var paidTotal = cabStats?.paidTotal
+            var balance = cabStats?.balance
+
+            if (balance == null) {
+                Regex("""\b(?:SOLDE|BALANCE)\b[^\d$]{0,50}\$\s*(\d+(?:[.,]\d{1,4}))""", RegexOption.IGNORE_CASE)
+                    .find(plain)?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()?.let {
+                        balance = it
+                    }
+            }
+            if (todayGain == null || todayCount == null) {
+                val fullMatch = Regex(
+                    """(?:AUJOURD.{0,3}HUI|TODAY)\s*\$\s*(\d+(?:[.,]\d+)?)(?:\s+|[^\d.,$]+\s*)(\d{1,6})(?=[^\d.,]|$)""",
+                    RegexOption.IGNORE_CASE,
+                ).find(plain)
+                if (fullMatch != null) {
+                    if (todayGain == null) {
+                        todayGain = fullMatch.groupValues[1].replace(',', '.').toDoubleOrNull()
+                    }
+                    if (todayCount == null) {
+                        todayCount = fullMatch.groupValues[2].toIntOrNull()
+                    }
+                } else {
+                    val revMatch = Regex(
+                        """(?:AUJOURD.{0,3}HUI|TODAY)\s*[:·•\-]?\s*(\d{1,6})\s*(?:t[âa]ches?|tasks?)?\s*\$\s*(\d+(?:[.,]\d+)?)""",
+                        RegexOption.IGNORE_CASE,
+                    ).find(plain)
+                    if (revMatch != null) {
+                        if (todayCount == null) todayCount = revMatch.groupValues[1].toIntOrNull()
+                        if (todayGain == null) todayGain = revMatch.groupValues[2].replace(',', '.').toDoubleOrNull()
+                    }
+                }
+            }
+            if (paidTotal == null) {
+                Regex("""(?:DEPUIS LE D[ÉE]BUT|ALL TIME)\s*\$\s*(\d+(?:[.,]\d+)?)""", RegexOption.IGNORE_CASE)
+                    .find(plain)?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()?.let {
+                        paidTotal = it
+                    }
+            }
+
+            if (cabStats == null && balance == null && todayGain == null && todayCount == null && paidTotal == null) {
+                return null
+            }
+
+            return (cabStats ?: PrStatsSnapshot()).copy(
+                balance = balance ?: cabStats?.balance,
+                todayGain = todayGain ?: cabStats?.todayGain,
+                todayCount = todayCount ?: cabStats?.todayCount,
+                paidTotal = paidTotal ?: cabStats?.paidTotal,
+                lastHourCount = if (isMyTasks) cabStats?.lastHourCount else cabStats?.lastHourCount,
+            )
+        }
+
         fun extractStatsFromCab(root: JSONObject): PrStatsSnapshot {
             val userObj = root.optJSONObject("user")
             val summaryObj = root.optJSONObject("summary")
@@ -886,6 +1136,7 @@ class PythonApiClient(
             )
             val verifying = pickInt(
                 summaryObj to "pending_review",
+                summaryObj to "on_review",
                 summaryObj to "verifying",
                 summaryObj to "pending",
             )
@@ -904,6 +1155,26 @@ class PythonApiClient(
                 summaryObj to "active",
             )
 
+            // Compute last-hour task count from /my-tasks rows timestamps when available
+            val listRows = root.optJSONObject("page")?.optJSONObject("list")?.optJSONArray("rows")
+                ?: root.optJSONObject("list")?.optJSONArray("rows")
+                ?: root.optJSONArray("rows")
+            var lastHourCount: Int? = null
+            if (listRows != null && listRows.length() > 0) {
+                val nowMs = System.currentTimeMillis()
+                val agesMin = mutableListOf<Int>()
+                for (i in 0 until listRows.length()) {
+                    val row = listRows.optJSONObject(i) ?: continue
+                    val rawTs = row.opt("updated_at") ?: row.opt("created_at") ?: row.opt("ts") ?: row.opt("date") ?: continue
+                    val tsMs = parseTimestampMs(rawTs) ?: continue
+                    val diffMin = ((nowMs - tsMs) / 60_000L).toInt().coerceAtLeast(0)
+                    agesMin.add(diffMin)
+                }
+                if (agesMin.isNotEmpty()) {
+                    lastHourCount = AutoTaskEngine.countTasksInLastHour(agesMin)
+                }
+            }
+
             return PrStatsSnapshot(
                 balance = balance,
                 inProgress = inProgress,
@@ -913,7 +1184,32 @@ class PythonApiClient(
                 todayGain = todayGain,
                 todayCount = todayCount,
                 paidTotal = paidTotal,
+                lastHourCount = lastHourCount,
             )
+        }
+
+        private fun parseTimestampMs(raw: Any): Long? {
+            when (raw) {
+                is Number -> {
+                    val n = raw.toLong()
+                    if (n <= 0L) return null
+                    return if (n < 1_000_000_000_000L) n * 1000L else n
+                }
+                is String -> {
+                    val trimmed = raw.trim()
+                    if (trimmed.isEmpty()) return null
+                    trimmed.toLongOrNull()?.let { n ->
+                        if (n <= 0L) return null
+                        return if (n < 1_000_000_000_000L) n * 1000L else n
+                    }
+                    return try {
+                        java.time.Instant.parse(trimmed).toEpochMilli()
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                else -> return null
+            }
         }
 
         fun mergeSetCookies(existingHeader: String, setCookieHeaders: List<String>): String {

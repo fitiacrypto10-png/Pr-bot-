@@ -113,12 +113,38 @@ class SessionPreferences(context: Context) {
         set(value) = prefs.edit().putString(KEY_ACTIVE_BROWSER_SLOT, value).apply()
 
     var domScriptsPaused: Boolean
-        get() = prefs.getBoolean(KEY_DOM_SCRIPTS_PAUSED, true)
-        set(value) = prefs.edit().putBoolean(KEY_DOM_SCRIPTS_PAUSED, value).apply()
+        get() {
+            if (!prefs.getBoolean(KEY_HYBRID_SYNC_DEFAULT_V2, false)) {
+                prefs.edit()
+                    .putBoolean(KEY_DOM_SCRIPTS_PAUSED, false)
+                    .putBoolean(KEY_USE_RAPID_JSON_ENGINE, true)
+                    .putBoolean(KEY_HYBRID_SYNC_DEFAULT_V2, true)
+                    .apply()
+                return false
+            }
+            return prefs.getBoolean(KEY_DOM_SCRIPTS_PAUSED, false)
+        }
+        set(value) = prefs.edit()
+            .putBoolean(KEY_DOM_SCRIPTS_PAUSED, value)
+            .putBoolean(KEY_HYBRID_SYNC_DEFAULT_V2, true)
+            .apply()
 
     var useRapidJsonEngine: Boolean
-        get() = prefs.getBoolean(KEY_USE_RAPID_JSON_ENGINE, true)
-        set(value) = prefs.edit().putBoolean(KEY_USE_RAPID_JSON_ENGINE, value).apply()
+        get() {
+            if (!prefs.getBoolean(KEY_HYBRID_SYNC_DEFAULT_V2, false)) {
+                prefs.edit()
+                    .putBoolean(KEY_DOM_SCRIPTS_PAUSED, false)
+                    .putBoolean(KEY_USE_RAPID_JSON_ENGINE, true)
+                    .putBoolean(KEY_HYBRID_SYNC_DEFAULT_V2, true)
+                    .apply()
+                return true
+            }
+            return prefs.getBoolean(KEY_USE_RAPID_JSON_ENGINE, true)
+        }
+        set(value) = prefs.edit()
+            .putBoolean(KEY_USE_RAPID_JSON_ENGINE, value)
+            .putBoolean(KEY_HYBRID_SYNC_DEFAULT_V2, true)
+            .apply()
 
     var autoUpdatePaused: Boolean
         get() = prefs.getBoolean(KEY_AUTO_UPDATE_PAUSED, true)
@@ -234,6 +260,7 @@ class SessionPreferences(context: Context) {
         private const val KEY_NIGHT_ONLINE_WINDOW_KEY = "night_online_window_key"
         private const val KEY_DOM_SCRIPTS_PAUSED = "dom_scripts_paused"
         private const val KEY_USE_RAPID_JSON_ENGINE = "use_rapid_json_engine"
+        private const val KEY_HYBRID_SYNC_DEFAULT_V2 = "hybrid_sync_default_v2"
         private const val KEY_AUTO_UPDATE_PAUSED = "auto_update_paused"
     }
 }

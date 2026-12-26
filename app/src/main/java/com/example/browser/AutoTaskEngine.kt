@@ -11,6 +11,7 @@ import com.example.domain.DomainWhitelist
 import com.example.domain.SiteTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -22,7 +23,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.util.Locale
@@ -151,6 +154,8 @@ class AutoTaskEngine(
     private var lastPauseAnchorMs: Long = 0L
     private val recentCompletedTimestampsMs = mutableListOf<Long>()
     var onPauseAnalysisChanged: ((PrPauseAnalysisSummary) -> Unit)? = null
+    var pythonApiClient: PythonApiClient? = null
+    var prCookieProvider: (() -> String)? = null
 
     fun reportSiteHttpAlert(site: SiteTarget, statusCode: Int, retryAfterHeader: String?) {
         if (site == SiteTarget.INSTAGRAM && statusCode == 429) {
@@ -408,6 +413,188 @@ class AutoTaskEngine(
                     sessionEarned = sesEarn,
                     updatedAt = System.currentTimeMillis(),
                 ),
+            )
+        }
+    }
+
+    private fun applyPythonStatsSnapshot(snap: PrStatsSnapshot, setAsBaseline: Boolean) {
+        val json = JSONObject().apply {
+            snap.balance?.let { put("balance", it) }
+            snap.inProgress?.let { put("in_progress", it) }
+            snap.verifying?.let { put("verifying", it) }
+            snap.rejected?.let { put("rejected", it) }
+            snap.validated?.let { put("validated", it) }
+            snap.todayGain?.let { put("gain", it) }
+            snap.todayCount?.let { put("count", it) }
+            snap.paidTotal?.let { put("paid_total", it) }
+        }
+        applyStatsJson(json, setAsBaseline = setAsBaseline)
+        snap.lastHourCount?.let { hourCount ->
+            val localHour = pruneAndCountLocalRollingHour()
+            _state.update { cur ->
+                cur.copy(
+                    stats = cur.stats.copy(
+                        lastHourCount = maxOf(hourCount, localHour, cur.stats.lastHourCount ?: 0),
+                    ),
+                )
+            }
+        }
+    }
+
+    enum class HybridIgFallbackOutcome {
+        SUCCESS,
+        UNAVAILABLE,
+        NEEDS_LOGIN,
+        RATE_LIMITED,
+        FAILED,
+    }
+
+    /**
+     * Pushes live task rewards & excluded keys from the Python JSON feed into the PR WebView
+     * so auto_select.js immediately prioritizes the same high-reward / in-progress tasks.
+     */
+    suspend fun pushExternalTaskCacheToWebView(tasks: List<PrTaskItem>, triedIds: Set<String>) {
+        val prView = accessor?.getWebView(SiteTarget.PR_SOCIAL) ?: return
+        val cacheJson = JSONObject()
+        for (t in tasks.take(80)) {
+            val entry = JSONObject().apply {
+                put("kind", t.kind)
+                put("reward", t.reward ?: 0.0)
+                put("inProgress", t.isInProgress)
+            }
+            cacheJson.put(t.id, entry)
+        }
+        val triedJson = JSONObject(triedIds.associateWith { 1 })
+        evalRaw(
+            prView,
+            "window.__pbPrTaskCache = Object.assign(window.__pbPrTaskCache || {}, $cacheJson); " +
+                "window.__pbTried = Object.assign(window.__pbTried || {}, $triedJson);",
+        )
+    }
+
+    /**
+     * Executes an Instagram Follow/Like inside the visible WebView using auto_ig_follow.js / ig_like.js +
+     * native MotionEvent tap when Python HTTP cannot execute or confirm the task.
+     */
+    suspend fun executeHybridIgActionFallback(targetUrl: String, taskKind: String): HybridIgFallbackOutcome {
+        val acc = accessor ?: return HybridIgFallbackOutcome.FAILED
+        val prView = acc.getWebView(SiteTarget.PR_SOCIAL) ?: return HybridIgFallbackOutcome.FAILED
+        val igView = acc.getWebView(SiteTarget.INSTAGRAM) ?: return HybridIgFallbackOutcome.FAILED
+        return when (
+            performInstagramTaskAction(
+                acc = acc,
+                prView = prView,
+                igView = igView,
+                igUrl = targetUrl,
+                taskKind = taskKind,
+                forceReload = true,
+            )
+        ) {
+            TaskExecutionOutcome.SUCCESS -> HybridIgFallbackOutcome.SUCCESS
+            TaskExecutionOutcome.NEEDS_LOGIN -> HybridIgFallbackOutcome.NEEDS_LOGIN
+            TaskExecutionOutcome.RATE_LIMITED -> HybridIgFallbackOutcome.RATE_LIMITED
+            TaskExecutionOutcome.SKIPPED -> HybridIgFallbackOutcome.UNAVAILABLE
+        }
+    }
+
+    /**
+     * Verifies the currently started PR.SOCIAL task through the DOM verifier (auto_verify.js)
+     * when HTTP /api-check did not confirm yet.
+     */
+    suspend fun verifyPrTaskDomFallback(targetUrl: String?, taskKind: String): Boolean {
+        val acc = accessor ?: return false
+        val prView = acc.getWebView(SiteTarget.PR_SOCIAL) ?: return false
+        val igView = acc.getWebView(SiteTarget.INSTAGRAM)
+        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+        evalRaw(prView, "window.__pbVerifyMode = 'check_only';")
+        val check = evalScriptJson(prView, "auto_verify.js")
+        evalRaw(prView, "window.__pbVerifyMode = 'click';")
+        if (check?.optBoolean("hasCheck", false) != true && check?.optBoolean("hasContinue", false) != true) {
+            val tokenBefore = prPageLoadToken
+            acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
+            var waited = 0
+            while (prPageLoadToken == tokenBefore && waited < 4_500) {
+                delay(250)
+                waited += 250
+            }
+            delay(500)
+        }
+        return verifyPrTaskWithObstacleRecovery(
+            acc = acc,
+            prView = prView,
+            igView = igView,
+            targetUrl = targetUrl,
+            taskKind = taskKind,
+        )
+    }
+
+    /**
+     * Runs one human-like warmup scroll/like step inside the Instagram WebView during cycle cooldown.
+     */
+    suspend fun runHybridDomWarmupStep(allowLike: Boolean): String? {
+        val acc = accessor ?: return null
+        val igView = acc.getWebView(SiteTarget.INSTAGRAM) ?: return null
+        val currentKey = normalizeIgUrlKey(lastLoadedIgUrl)
+        if (!currentKey.startsWith("instagram.com")) {
+            val tokenBefore = igPageLoadToken
+            acc.loadUrl(SiteTarget.INSTAGRAM, "https://www.instagram.com/")
+            var waited = 0
+            while (igPageLoadToken == tokenBefore && waited < 6_000) {
+                delay(250)
+                waited += 250
+            }
+            delay(800)
+        }
+        evalRaw(igView, "window.__pbWarmupAllowLike = ${if (allowLike) 1 else 0};")
+        val res = evalScriptJson(igView, "auto_ig_warmup.js")
+        return res?.optString("r")?.takeIf { it.isNotBlank() }
+    }
+
+    fun triggerValidationVibration() {
+        try {
+            val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator?.vibrate(android.os.VibrationEffect.createOneShot(70, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(70L)
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun recordExternalPauseEvent(
+        runnerSnapshot: AutoRunnerState,
+        hint: String,
+        rawSeconds: Int,
+        bufferedSeconds: Int,
+        scopeLabel: String = "all",
+    ) {
+        val pauseNowMs = System.currentTimeMillis()
+        val elapsedMin = if (lastPauseAnchorMs > 0L) {
+            ((pauseNowMs - lastPauseAnchorMs) / 60_000L).toInt().coerceAtLeast(0)
+        } else 0
+        lastPauseAnchorMs = pauseNowMs
+        val recordedEvent = PrPauseEvent(
+            index = _state.value.pauseAnalysis.events.size + 1,
+            timestampMs = pauseNowMs,
+            tasksSinceLastPause = runnerSnapshot.tasksSinceLastPrPause,
+            totalSessionTasks = runnerSnapshot.completedTotal,
+            todayCountAtPause = runnerSnapshot.stats.todayCount,
+            lastHourCountAtPause = runnerSnapshot.stats.lastHourCount,
+            elapsedSinceLastEventMinutes = elapsedMin,
+            reportedDurationSeconds = rawSeconds,
+            durationText = formatCountdownMmSs(rawSeconds),
+            durationSource = "http_sync",
+            bufferedWaitSeconds = bufferedSeconds,
+            scope = scopeLabel,
+            rawHint = hint.take(140),
+            wasCycleArmed = runnerSnapshot.cycleArmed,
+            cycleNumber = runnerSnapshot.cycleNumber,
+        )
+        updatePauseAnalysis { prev ->
+            prev.copy(
+                events = (prev.events + recordedEvent).takeLast(PrPauseAnalysisSummary.MAX_STORED_EVENTS),
+                maxTasksWithoutPause = maxOf(prev.maxTasksWithoutPause, runnerSnapshot.tasksSinceLastPrPause),
             )
         }
     }
@@ -1205,15 +1392,7 @@ class AutoTaskEngine(
     ) {
         tasksSinceMyTasksSync++
         if (_state.value.vibrationEnabled) {
-            try {
-                val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator?.vibrate(android.os.VibrationEffect.createOneShot(70, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
-                } else {
-                    @Suppress("DEPRECATION")
-                    vibrator?.vibrate(70L)
-                }
-            } catch (_: Exception) {}
+            triggerValidationVibration()
         }
 
         val verifiedNowMs = System.currentTimeMillis()
@@ -2172,8 +2351,41 @@ class AutoTaskEngine(
     ) {
         updatePhase(
             RunnerPhase.CHECKING_STATS,
-            if (setAsBaseline) "Bilan initial (/dashboard + /my-tasks)..." else "Vérification Mes tâches...",
+            if (setAsBaseline) "Bilan initial (/dashboard + /my-tasks)..." else "Synchronisation stats PR.SOCIAL...",
         )
+
+        // Fast HTTP background sync first (prevents navigating visible WebView away from /tasks!)
+        val fastClient = pythonApiClient
+        val fastCookie = prCookieProvider?.invoke().orEmpty()
+        if (fastClient != null && fastCookie.isNotBlank()) {
+            val (httpStats, expired, _) = withContext(Dispatchers.IO) {
+                fastClient.fetchPrCombinedStats(fastCookie, readDashboard = readDashboard || setAsBaseline)
+            }
+            if (!expired && httpStats != null) {
+                applyPythonStatsSnapshot(httpStats, setAsBaseline = setAsBaseline)
+                val s = _state.value.stats
+                if (setAsBaseline) {
+                    val aujPart = s.todayCount?.let { "$it auj. · " } ?: ""
+                    val hourPart = s.lastHourCount?.let { "$it/h · " } ?: ""
+                    log(
+                        "INFO",
+                        "hybride_stats",
+                        "PR.SOCIAL",
+                        "Avant activation (sync rapide) : $aujPart$hourPart${s.baselineVerifying ?: 0} en vérif. · ${s.baselineValidated ?: 0} payées · ${s.baselineRejected ?: 0} rejetées.",
+                    )
+                } else {
+                    val verifSigned = if (s.sessionVerifyingDelta >= 0) "+${s.sessionVerifyingDelta}" else "${s.sessionVerifyingDelta}"
+                    log(
+                        "INFO",
+                        "hybride_stats",
+                        "PR.SOCIAL",
+                        "Bilan rapide : +${s.sessionValidated} payée(s) · $verifSigned en vérif. (${s.verifying ?: 0}) · +$${String.format(Locale.US, "%.3f", s.sessionEarned)} gagné(s).",
+                    )
+                }
+                return
+            }
+        }
+
         acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
 
         // Optional: read /dashboard first to get the true "Aujourd'hui" counter (e.g. 478 tâches)

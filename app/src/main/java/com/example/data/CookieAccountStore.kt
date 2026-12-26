@@ -581,6 +581,38 @@ class CookieAccountStore(context: Context) {
         } else {
             sessionPrefs.setFallbackSnapshotCookie(BrowserSlot.PRINCIPAL.id, site.name, updatedCookie)
         }
+        val activeSlot = BrowserSlot.fromId(sessionPrefs.activeBrowserSlotId)
+        if (isMultiProfileSupported() || activeSlot == slot) {
+            syncCookiesIntoLiveManager(slot, site, updatedCookie)
+        }
+    }
+
+    /**
+     * Additive cookie sync from HTTP responses back into live CookieManager so WebView DOM
+     * and Python HTTP workers share the exact same fresh session/CSRF tokens.
+     */
+    fun syncCookiesIntoLiveManager(
+        slot: BrowserSlot,
+        site: SiteTarget,
+        updatedCookieHeader: String,
+    ) {
+        val pairs = CookieCodec.parseCookieInput(updatedCookieHeader)
+        if (pairs.isEmpty()) return
+        try {
+            val cm = resolveCookieManager(slot) ?: return
+            cm.setAcceptCookie(true)
+            val origins = CookieCodec.targetOriginsForSite(site)
+            val rootDomain = ".${site.primaryDomain}"
+            for (origin in origins) {
+                for ((name, value) in pairs) {
+                    cm.setCookie(origin, "$name=$value; Path=/; Secure")
+                    cm.setCookie(origin, "$name=$value; Domain=$rootDomain; Path=/; Secure")
+                }
+            }
+            cm.flush()
+        } catch (_: Throwable) {
+            // Safe no-op in headless/JVM test environments
+        }
     }
 
     fun hasLiveSessionCookies(slot: BrowserSlot, site: SiteTarget): Boolean {

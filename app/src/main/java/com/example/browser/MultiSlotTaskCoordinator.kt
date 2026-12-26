@@ -24,10 +24,37 @@ interface SlotCookieGateway {
     fun onSessionExpired(slot: BrowserSlot, site: SiteTarget, reason: String)
 }
 
+interface HybridSlotBridge {
+    fun isDomSyncActiveForSlot(slot: BrowserSlot): Boolean
+    fun useScriptDrivenIgForSlot(slot: BrowserSlot): Boolean = false
+    suspend fun executeIgViaSlotScript(
+        slot: BrowserSlot,
+        targetUrl: String,
+        kind: String,
+        igCookie: String,
+    ): MultiSlotIgScriptResult = MultiSlotIgScriptResult(
+        outcome = AutoTaskEngine.HybridIgFallbackOutcome.FAILED,
+        detail = "Runner WebView isolé indisponible",
+    )
+    suspend fun syncTasksToDomCache(tasks: List<PrTaskItem>, triedIds: Set<String>)
+    suspend fun executeIgFallback(targetUrl: String, kind: String): AutoTaskEngine.HybridIgFallbackOutcome
+    suspend fun verifyPrFallback(targetUrl: String?, kind: String): Boolean
+    suspend fun runActiveDomWarmupStep(allowLike: Boolean): String?
+    suspend fun runWarmupForSlot(slot: BrowserSlot, allowLike: Boolean): String? = null
+    fun onPauseDetected(
+        slot: BrowserSlot,
+        runnerState: AutoRunnerState,
+        hint: String,
+        rawSeconds: Int,
+        bufferedSeconds: Int,
+    )
+    fun triggerValidationVibration()
+}
+
 /**
  * Orchestrates 1, 2, or all 3 separated browser slots (PRINCIPAL, MULTI_1, MULTI_2)
- * simultaneously via pure HTTP/JSON workers on a shared Dispatcher, avoiding extra
- * WebView processes so 3 concurrent accounts stay light and stable on 6 GB RAM phones.
+ * simultaneously via pure HTTP/JSON workers on a shared Dispatcher, and synchronizes
+ * seamlessly with WebView DOM scripts via HybridSlotBridge on the active browser slot.
  */
 class MultiSlotTaskCoordinator(
     private val scope: CoroutineScope,
@@ -37,6 +64,7 @@ class MultiSlotTaskCoordinator(
     private val onToast: (String) -> Unit,
     private val onCycleCompletedNotification: ((BrowserSlot, Int) -> Unit)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val hybridBridge: HybridSlotBridge? = null,
 ) {
     private val _slotStates = MutableStateFlow(
         BrowserSlot.entries.associateWith { AutoRunnerState(lastDetail = defaultDetailFor(it)) }
@@ -49,6 +77,7 @@ class MultiSlotTaskCoordinator(
     private val jobs = mutableMapOf<BrowserSlot, Job>()
     private val trackers = BrowserSlot.entries.associateWith { PrSmartSessionTracker() }
     private val pausedFlows = BrowserSlot.entries.associateWith { MutableStateFlow(false) }
+    private val rollingHourTimestamps = BrowserSlot.entries.associateWith { mutableListOf<Long>() }
 
     private var sharedMode: TaskMode = TaskMode.FOLLOW_THEN_LIKE
     private var sharedCooldownSeconds: Int = 6
@@ -257,14 +286,40 @@ class MultiSlotTaskCoordinator(
             )
         }
 
+        val domSyncedAtStart = hybridBridge?.isDomSyncActiveForSlot(slot) == true
+        val scriptDrivenIgAtStart = hybridBridge?.useScriptDrivenIgForSlot(slot) == true
         log(
             "INFO",
-            "PythonJSON",
+            if (scriptDrivenIgAtStart || domSyncedAtStart) "HybrideMulti" else "PythonJSON",
             slot.shortLabel,
-            "⚡ Moteur léger activé sur ${slot.displayName} (cookies isolés · faible RAM).",
+            when {
+                scriptDrivenIgAtStart ->
+                    "⚡ Pipeline actif sur ${slot.displayName} : Python cherche & valide · tes scripts s'abonnent dans la WebView isolée."
+                domSyncedAtStart ->
+                    "⚡ Mode Hybride synchronisé (Scripts DOM + Python/JSON) actif sur ${slot.displayName}."
+                else ->
+                    "⚡ Moteur léger Python/JSON actif sur ${slot.displayName} (cookies isolés · faible RAM)."
+            },
         )
 
-        val (initialStats, statsExpired) = apiClient.fetchPrSummaryStats(prCookie)
+        val (detectedUser, refreshedIgCookie) = apiClient.fetchIgUsername(igCookie)
+        if (refreshedIgCookie.isNotBlank() && refreshedIgCookie != igCookie) {
+            igCookie = refreshedIgCookie
+            cookieGateway.onCookiesUpdated(slot, SiteTarget.INSTAGRAM, igCookie)
+        }
+        if (!detectedUser.isNullOrBlank()) {
+            updateSlotState(slot) { cur -> cur.copy(igUsername = detectedUser) }
+            log("INFO", "ig_whoami", slot.shortLabel, "Compte détecté : @$detectedUser")
+        }
+
+        val (initialStats, statsExpired, refreshedPrCookie) = apiClient.fetchPrCombinedStats(
+            prCookieHeader = prCookie,
+            readDashboard = true,
+        )
+        if (refreshedPrCookie.isNotBlank() && refreshedPrCookie != prCookie) {
+            prCookie = refreshedPrCookie
+            cookieGateway.onCookiesUpdated(slot, SiteTarget.PR_SOCIAL, prCookie)
+        }
         if (statsExpired) {
             handleSlotExpired(slot, SiteTarget.PR_SOCIAL, "Session PR.SOCIAL expirée au démarrage")
             return
@@ -350,9 +405,16 @@ class MultiSlotTaskCoordinator(
                     ) {
                         val rawSecs = fetch.pauseSeconds ?: AutoTaskEngine.RATE_LIMIT_COOLDOWN_SECONDS
                         val safeSecs = AutoTaskEngine.computeAntiBanPauseSeconds(rawSecs)
+                        hybridBridge?.onPauseDetected(
+                            slot = slot,
+                            runnerState = stateFor(slot),
+                            hint = pauseHint,
+                            rawSeconds = rawSecs,
+                            bufferedSeconds = safeSecs,
+                        )
                         log(
                             "WARN",
-                            "PythonJSON",
+                            "HybrideSync",
                             slot.shortLabel,
                             "⏸️ Pause PR.SOCIAL détectée ($pauseHint) -> attente ${safeSecs / 60} min.",
                         )
@@ -363,10 +425,15 @@ class MultiSlotTaskCoordinator(
                             prefix = "${slot.shortLabel} · Pause PR",
                             reason = pauseHint,
                         )
+                        updateSlotState(slot) { cur -> cur.copy(tasksSinceLastPrPause = 0) }
                         continue
                     }
 
                     val activeExcluded = tracker.activeTaskKeys()
+                    val isDomSyncSlot = hybridBridge?.isDomSyncActiveForSlot(slot) == true
+                    if (isDomSyncSlot && fetch.tasks.isNotEmpty()) {
+                        hybridBridge?.syncTasksToDomCache(fetch.tasks, activeExcluded)
+                    }
                     val candidate = pickCandidateTask(
                         tasks = fetch.tasks,
                         mode = stateFor(slot).mode,
@@ -411,11 +478,13 @@ class MultiSlotTaskCoordinator(
                             continue
                         }
                         is PrStartResult.Unavailable -> {
+                            log("WARN", "PythonJSON", slot.shortLabel, "⚠️ Start #${candidate.id} indisponible : ${startRes.reason}")
                             updateSlotState(slot) { it.copy(skippedInSession = it.skippedInSession + 1) }
                             delay(800L)
                             continue
                         }
                         is PrStartResult.Failed -> {
+                            log("WARN", "PythonJSON", slot.shortLabel, "⚠️ Start #${candidate.id} échoué : ${startRes.reason}")
                             updateSlotState(slot) { it.copy(errorsInSession = it.errorsInSession + 1) }
                             delay(1_200L)
                             continue
@@ -444,70 +513,195 @@ class MultiSlotTaskCoordinator(
                         )
                     }
 
-                    val igRes = if (candidate.kind == "like") {
-                        apiClient.executeIgLike(resolvedUrl, igCookie)
-                    } else {
-                        apiClient.executeIgFollow(resolvedUrl, igCookie)
-                    }
+                    var igActionFinishedAtMs = 0L
+                    var domFallbackUsedForIg = false
+                    var igCompleted = false
+                    val useScriptDrivenIg = hybridBridge?.useScriptDrivenIgForSlot(slot) == true
 
-                    when (igRes) {
-                        is IgActionResult.SessionExpired -> {
-                            handleSlotExpired(slot, SiteTarget.INSTAGRAM, igRes.reason)
-                            return
-                        }
-                        is IgActionResult.ShieldTriggered -> {
-                            val shieldSecs = tracker.engageIgShield(
-                                igRes.blockKind,
-                                explicitSeconds = igRes.retryAfterSeconds,
-                            )
-                            log(
-                                "ERROR",
-                                "PythonJSON",
-                                slot.shortLabel,
-                                "🛡️ ${igRes.detail} — pause ${shieldSecs / 60} min.",
-                            )
-                            waitSlotCooldown(
-                                slot = slot,
-                                seconds = shieldSecs.coerceAtMost(AutoTaskEngine.RATE_LIMIT_COOLDOWN_SECONDS * 3),
-                                phase = RunnerPhase.RATE_LIMITED,
-                                prefix = "${slot.shortLabel} · Bouclier IG",
-                                reason = igRes.detail,
-                            )
-                            continue
-                        }
-                        is IgActionResult.Unavailable -> {
-                            apiClient.cancelPrTask(candidate.id, prCookie)
-                            updateSlotState(slot) { it.copy(skippedInSession = it.skippedInSession + 1) }
-                            delay(800L)
-                            continue
-                        }
-                        is IgActionResult.Failed -> {
-                            updateSlotState(slot) { it.copy(errorsInSession = it.errorsInSession + 1) }
-                            delay(1_500L)
-                            continue
-                        }
-                        is IgActionResult.Success -> {
-                            if (igRes.updatedIgCookie.isNotBlank() && igRes.updatedIgCookie != igCookie) {
-                                igCookie = igRes.updatedIgCookie
-                                cookieGateway.onCookiesUpdated(slot, SiteTarget.INSTAGRAM, igCookie)
-                            }
-                            log("INFO", "PythonJSON", slot.shortLabel, "${igRes.detail} — attente 3s...")
-                        }
-                    }
-
-                    // Mandatory 3 seconds pause before verifying on PR.SOCIAL (reduces rejections)
-                    updateSlotState(slot) {
-                        it.copy(
-                            phase = RunnerPhase.VERIFYING_PR,
-                            lastDetail = "${slot.shortLabel} · Attente 3s avant validation...",
+                    if (useScriptDrivenIg) {
+                        log(
+                            "INFO",
+                            "HybrideMulti",
+                            slot.shortLabel,
+                            "🔗 [Python → Script] #${candidate.id} (${candidate.kind}) → ${resolvedUrl.removePrefix("https://www.")}",
                         )
+                        val scriptRes = hybridBridge.executeIgViaSlotScript(
+                            slot = slot,
+                            targetUrl = resolvedUrl,
+                            kind = candidate.kind,
+                            igCookie = igCookie,
+                        )
+                        if (scriptRes.updatedIgCookie.isNotBlank() && scriptRes.updatedIgCookie != igCookie) {
+                            igCookie = scriptRes.updatedIgCookie
+                            cookieGateway.onCookiesUpdated(slot, SiteTarget.INSTAGRAM, igCookie)
+                        }
+                        when (scriptRes.outcome) {
+                            AutoTaskEngine.HybridIgFallbackOutcome.SUCCESS -> {
+                                igCompleted = true
+                                igActionFinishedAtMs = System.currentTimeMillis()
+                                log("INFO", "HybrideMulti", slot.shortLabel, "✅ ${scriptRes.detail} — attente 3s avant vérif Python...")
+                            }
+                            AutoTaskEngine.HybridIgFallbackOutcome.NEEDS_LOGIN -> {
+                                handleSlotExpired(slot, SiteTarget.INSTAGRAM, scriptRes.detail.ifBlank { "Session Instagram expirée" })
+                                return
+                            }
+                            AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED -> {
+                                val shieldSecs = tracker.engageIgShield(scriptRes.blockKind.ifBlank { "feedback_required" })
+                                log("ERROR", "HybrideMulti", slot.shortLabel, "🛡️ ${scriptRes.detail} — pause ${shieldSecs / 60} min.")
+                                waitSlotCooldown(
+                                    slot = slot,
+                                    seconds = shieldSecs.coerceAtMost(AutoTaskEngine.RATE_LIMIT_COOLDOWN_SECONDS * 3),
+                                    phase = RunnerPhase.RATE_LIMITED,
+                                    prefix = "${slot.shortLabel} · Bouclier IG",
+                                    reason = scriptRes.detail,
+                                )
+                                continue
+                            }
+                            AutoTaskEngine.HybridIgFallbackOutcome.UNAVAILABLE -> {
+                                log("WARN", "HybrideMulti", slot.shortLabel, "⏭️ #${candidate.id} annulée : ${scriptRes.detail}")
+                                apiClient.cancelPrTask(candidate.id, prCookie)
+                                updateSlotState(slot) { it.copy(skippedInSession = it.skippedInSession + 1) }
+                                delay(900L)
+                                continue
+                            }
+                            AutoTaskEngine.HybridIgFallbackOutcome.FAILED -> {
+                                log("WARN", "HybrideMulti", slot.shortLabel, "⚠️ Script IG #${candidate.id} échoué : ${scriptRes.detail}")
+                                updateSlotState(slot) { it.copy(errorsInSession = it.errorsInSession + 1) }
+                                delay(1_500L)
+                                continue
+                            }
+                        }
+                    } else {
+                        val igRes = if (candidate.kind == "like") {
+                            apiClient.executeIgLike(resolvedUrl, igCookie)
+                        } else {
+                            apiClient.executeIgFollow(resolvedUrl, igCookie)
+                        }
+
+                        when (igRes) {
+                            is IgActionResult.SessionExpired -> {
+                                handleSlotExpired(slot, SiteTarget.INSTAGRAM, igRes.reason)
+                                return
+                            }
+                            is IgActionResult.ShieldTriggered -> {
+                                val shieldSecs = tracker.engageIgShield(
+                                    igRes.blockKind,
+                                    explicitSeconds = igRes.retryAfterSeconds,
+                                )
+                                log(
+                                    "ERROR",
+                                    "PythonJSON",
+                                    slot.shortLabel,
+                                    "🛡️ ${igRes.detail} — pause ${shieldSecs / 60} min.",
+                                )
+                                waitSlotCooldown(
+                                    slot = slot,
+                                    seconds = shieldSecs.coerceAtMost(AutoTaskEngine.RATE_LIMIT_COOLDOWN_SECONDS * 3),
+                                    phase = RunnerPhase.RATE_LIMITED,
+                                    prefix = "${slot.shortLabel} · Bouclier IG",
+                                    reason = igRes.detail,
+                                )
+                                continue
+                            }
+                            is IgActionResult.Unavailable,
+                            is IgActionResult.Failed -> {
+                                if (hybridBridge?.isDomSyncActiveForSlot(slot) == true) {
+                                    val fallbackReason = when (igRes) {
+                                        is IgActionResult.Unavailable -> igRes.reason
+                                        is IgActionResult.Failed -> igRes.reason
+                                    }
+                                    log(
+                                        "INFO",
+                                        "HybrideSync",
+                                        slot.shortLabel,
+                                        "🔁 Relais script DOM WebView (${candidate.kind}) : $fallbackReason",
+                                    )
+                                    when (hybridBridge.executeIgFallback(resolvedUrl, candidate.kind)) {
+                                        AutoTaskEngine.HybridIgFallbackOutcome.SUCCESS -> {
+                                            domFallbackUsedForIg = true
+                                            igCompleted = true
+                                            igActionFinishedAtMs = System.currentTimeMillis()
+                                            igCookie = cookieGateway.getIgCookie(slot).ifBlank { igCookie }
+                                        }
+                                        AutoTaskEngine.HybridIgFallbackOutcome.NEEDS_LOGIN -> {
+                                            handleSlotExpired(slot, SiteTarget.INSTAGRAM, "Session Instagram expirée (WebView)")
+                                            return
+                                        }
+                                        AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED -> {
+                                            val shieldSecs = tracker.engageIgShield("feedback_required")
+                                            waitSlotCooldown(
+                                                slot = slot,
+                                                seconds = shieldSecs.coerceAtMost(AutoTaskEngine.RATE_LIMIT_COOLDOWN_SECONDS * 3),
+                                                phase = RunnerPhase.RATE_LIMITED,
+                                                prefix = "${slot.shortLabel} · Bouclier IG",
+                                                reason = "Limite Instagram détectée dans WebView",
+                                            )
+                                            continue
+                                        }
+                                        AutoTaskEngine.HybridIgFallbackOutcome.UNAVAILABLE,
+                                        AutoTaskEngine.HybridIgFallbackOutcome.FAILED -> {
+                                            if (igRes is IgActionResult.Unavailable) {
+                                                apiClient.cancelPrTask(candidate.id, prCookie)
+                                                updateSlotState(slot) { it.copy(skippedInSession = it.skippedInSession + 1) }
+                                            } else {
+                                                updateSlotState(slot) { it.copy(errorsInSession = it.errorsInSession + 1) }
+                                            }
+                                            delay(1_000L)
+                                            continue
+                                        }
+                                    }
+                                } else if (igRes is IgActionResult.Unavailable) {
+                                    log("WARN", "PythonJSON", slot.shortLabel, "⏭️ IG #${candidate.id} indisponible : ${igRes.reason}")
+                                    apiClient.cancelPrTask(candidate.id, prCookie)
+                                    updateSlotState(slot) { it.copy(skippedInSession = it.skippedInSession + 1) }
+                                    delay(800L)
+                                    continue
+                                } else {
+                                    val reason = (igRes as IgActionResult.Failed).reason
+                                    log("WARN", "PythonJSON", slot.shortLabel, "⚠️ Action IG #${candidate.id} échouée : $reason")
+                                    updateSlotState(slot) { it.copy(errorsInSession = it.errorsInSession + 1) }
+                                    delay(1_500L)
+                                    continue
+                                }
+                            }
+                            is IgActionResult.Success -> {
+                                igCompleted = true
+                                igActionFinishedAtMs = System.currentTimeMillis()
+                                if (igRes.updatedIgCookie.isNotBlank() && igRes.updatedIgCookie != igCookie) {
+                                    igCookie = igRes.updatedIgCookie
+                                    cookieGateway.onCookiesUpdated(slot, SiteTarget.INSTAGRAM, igCookie)
+                                }
+                                log("INFO", "PythonJSON", slot.shortLabel, "${igRes.detail} — attente 3s...")
+                            }
+                        }
                     }
-                    delay(POST_ACTION_VERIFY_WAIT_MS)
-                    awaitIfPaused(slot)
+
+                    if (!igCompleted) continue
+
+                    // Mandatory 3 seconds pause before switching / checking + respect PR's 4.2s anti-reject window
+                    var virtualWaitedMs = 0L
+                    if (!domFallbackUsedForIg) {
+                        updateSlotState(slot) {
+                            it.copy(
+                                phase = RunnerPhase.VERIFYING_PR,
+                                lastDetail = "${slot.shortLabel} · Attente 3s avant validation...",
+                            )
+                        }
+                        delay(POST_ACTION_VERIFY_WAIT_MS)
+                        virtualWaitedMs += POST_ACTION_VERIFY_WAIT_MS
+                        awaitIfPaused(slot)
+                    }
+                    val wallElapsedSinceAction = (System.currentTimeMillis() - igActionFinishedAtMs).coerceAtLeast(0L)
+                    val elapsedSinceAction = maxOf(wallElapsedSinceAction, virtualWaitedMs)
+                    val extraAntiRejectMs = (MIN_VERIFY_WINDOW_MS - elapsedSinceAction).coerceAtLeast(0L)
+                    if (extraAntiRejectMs > 0L) {
+                        delay(extraAntiRejectMs)
+                        awaitIfPaused(slot)
+                    }
 
                     var verifyAttempts = 0
                     var verifiedOk = false
-                    while (verifyAttempts < 2 && currentCoroutineContext().isActive) {
+                    while (verifyAttempts < 3 && currentCoroutineContext().isActive) {
                         verifyAttempts++
                         when (val checkRes = apiClient.checkPrTask(candidate.id, prCookie)) {
                             is PrCheckResult.Verified -> {
@@ -523,7 +717,11 @@ class MultiSlotTaskCoordinator(
                                     prCookie = checkRes.updatedPrCookie
                                     cookieGateway.onCookiesUpdated(slot, SiteTarget.PR_SOCIAL, prCookie)
                                 }
-                                delay(checkRes.waitSeconds.coerceIn(2, 12) * 1000L)
+                                val waitSecs = checkRes.waitSeconds.coerceIn(2, 12)
+                                updateSlotState(slot) {
+                                    it.copy(lastDetail = "${slot.shortLabel} · Trop vite (${waitSecs}s)...")
+                                }
+                                delay(waitSecs * 1000L)
                             }
                             is PrCheckResult.FollowReviewLock -> {
                                 tracker.pauseFollowsForReview()
@@ -536,6 +734,7 @@ class MultiSlotTaskCoordinator(
                                 break
                             }
                             is PrCheckResult.TargetUnavailable -> {
+                                log("WARN", "PythonJSON", slot.shortLabel, "⏭️ Vérif #${candidate.id} cible indisponible : ${checkRes.reason}")
                                 apiClient.cancelPrTask(candidate.id, prCookie)
                                 break
                             }
@@ -554,6 +753,20 @@ class MultiSlotTaskCoordinator(
                                 return
                             }
                             is PrCheckResult.NotCompleted -> {
+                                if (verifyAttempts == 1 && hybridBridge?.isDomSyncActiveForSlot(slot) == true) {
+                                    log("INFO", "HybrideSync", slot.shortLabel, "🔁 Validation WebView DOM (auto_verify) en renfort...")
+                                    if (hybridBridge.verifyPrFallback(resolvedUrl, candidate.kind)) {
+                                        prCookie = cookieGateway.getPrCookie(slot).ifBlank { prCookie }
+                                        verifiedOk = true
+                                        break
+                                    }
+                                }
+                                if (verifyAttempts < 2 && useScriptDrivenIg) {
+                                    log("INFO", "HybrideMulti", slot.shortLabel, "⏳ Vérif Python #${candidate.id} pas encore confirmée (${checkRes.reason}) — nouvelle tentative dans 3s...")
+                                    delay(3_000L)
+                                    continue
+                                }
+                                log("WARN", "PythonJSON", slot.shortLabel, "❌ Vérif Python #${candidate.id} non validée : ${checkRes.reason}")
                                 updateSlotState(slot) { it.copy(skippedInSession = it.skippedInSession + 1) }
                                 break
                             }
@@ -562,6 +775,10 @@ class MultiSlotTaskCoordinator(
 
                     if (verifiedOk) {
                         tasksSinceStatsSync++
+                        if (sharedVibrationEnabled) {
+                            hybridBridge?.triggerValidationVibration()
+                        }
+                        val localHourCount = recordSlotRollingHourCompletion(slot)
                         var completedNow = 0
                         var cycleNow = 1
                         var targetBatchNow = initialBatchLimit
@@ -579,43 +796,59 @@ class MultiSlotTaskCoordinator(
                                 completedTotal = cur.completedTotal + 1,
                                 tasksSinceLastPrPause = cur.tasksSinceLastPrPause + 1,
                                 maxTasksPerSession = targetBatchNow,
+                                stats = cur.stats.copy(
+                                    lastHourCount = maxOf(cur.stats.lastHourCount ?: 0, localHourCount),
+                                ),
                                 lastDetail = "${slot.shortLabel} · Validée ($completedNow/$targetBatchNow)",
                             )
                         }
                         log(
                             "INFO",
-                            "PythonJSON",
+                            if (domFallbackUsedForIg) "HybrideSync" else "PythonJSON",
                             slot.shortLabel,
                             "✅ Tâche #${candidate.id} validée ($completedNow/$targetBatchNow).",
                         )
 
                         if (tasksSinceStatsSync >= AutoTaskEngine.MY_TASKS_SYNC_INTERVAL) {
                             tasksSinceStatsSync = 0
-                            val (syncStats, _) = apiClient.fetchPrSummaryStats(prCookie)
+                            val (syncStats, _, syncPrCookie) = apiClient.fetchPrCombinedStats(
+                                prCookieHeader = prCookie,
+                                readDashboard = true,
+                            )
+                            if (syncPrCookie.isNotBlank() && syncPrCookie != prCookie) {
+                                prCookie = syncPrCookie
+                                cookieGateway.onCookiesUpdated(slot, SiteTarget.PR_SOCIAL, prCookie)
+                            }
                             if (syncStats != null) {
                                 applySnapshotStats(slot, syncStats, setAsBaseline = false)
                             }
                         }
 
                         if (completedNow >= targetBatchNow) {
-                            val restSecs = if (nightActive) {
-                                AutoTaskEngine.NIGHT_BATCH_COOLDOWN_SECONDS
+                            val warmupSecs = if (nightActive) {
+                                AutoTaskEngine.NIGHT_WARMUP_DURATION_SECONDS
                             } else {
-                                AutoTaskEngine.BATCH_COOLDOWN_SECONDS
+                                AutoTaskEngine.WARMUP_DURATION_SECONDS
                             }
+                            val idleRestSecs = if (nightActive) {
+                                AutoTaskEngine.NIGHT_IDLE_REST_DURATION_SECONDS
+                            } else {
+                                AutoTaskEngine.IDLE_REST_DURATION_SECONDS
+                            }
+                            val restSecs = warmupSecs + idleRestSecs
                             log(
                                 "INFO",
-                                "PythonJSON",
+                                "HybrideSync",
                                 slot.shortLabel,
-                                "🎯 Cycle #$cycleNow terminé ($completedNow tâches) — pause ${restSecs / 60} min.",
+                                "🎯 Cycle #$cycleNow terminé ($completedNow tâches) — pause ${restSecs / 60} min (${warmupSecs / 60}m warmup IG + ${idleRestSecs / 60}m repos).",
                             )
                             onCycleCompletedNotification?.invoke(slot, completedNow)
-                            waitSlotCooldown(
+                            igCookie = runSlotCycleCooldownWithWarmup(
                                 slot = slot,
-                                seconds = restSecs,
-                                phase = RunnerPhase.BATCH_COOLDOWN,
-                                prefix = "${slot.shortLabel} · Pause cycle",
-                                reason = "Pause automatique entre cycles (${restSecs / 60} min).",
+                                igCookieInitial = igCookie,
+                                warmupSecs = warmupSecs,
+                                idleRestSecs = idleRestSecs,
+                                isNightMode = nightActive,
                             )
                             updateSlotState(slot) { cur ->
                                 cur.copy(
@@ -643,31 +876,109 @@ class MultiSlotTaskCoordinator(
         }
     }
 
+    private suspend fun runSlotCycleCooldownWithWarmup(
+        slot: BrowserSlot,
+        igCookieInitial: String,
+        warmupSecs: Int,
+        idleRestSecs: Int,
+        isNightMode: Boolean,
+    ): String {
+        var workingIgCookie = igCookieInitial
+        var warmupBlocked = false
+        var nextProbeInSec = 5
+        for (remWarmup in warmupSecs downTo 1) {
+            awaitIfPaused(slot)
+            if (!currentCoroutineContext().isActive) return workingIgCookie
+            val totalRemaining = remWarmup + idleRestSecs
+            if (!warmupBlocked && nextProbeInSec <= 0) {
+                val domSynced = hybridBridge?.isDomSyncActiveForSlot(slot) == true
+                val scriptDriven = hybridBridge?.useScriptDrivenIgForSlot(slot) == true
+                if (scriptDriven) {
+                    val allowLike = !isNightMode && remWarmup <= (warmupSecs - 45)
+                    val res = hybridBridge.runWarmupForSlot(slot, allowLike)
+                    if (res == "rate") warmupBlocked = true
+                    nextProbeInSec = 14
+                } else if (domSynced) {
+                    val allowLike = !isNightMode && remWarmup <= (warmupSecs - 45)
+                    val res = hybridBridge.runActiveDomWarmupStep(allowLike)
+                    if (res == "rate") warmupBlocked = true
+                    nextProbeInSec = 12
+                } else {
+                    when (val wRes = apiClient.performIgLightweightWarmup(workingIgCookie)) {
+                        is IgActionResult.Success -> {
+                            if (wRes.updatedIgCookie.isNotBlank() && wRes.updatedIgCookie != workingIgCookie) {
+                                workingIgCookie = wRes.updatedIgCookie
+                                cookieGateway.onCookiesUpdated(slot, SiteTarget.INSTAGRAM, workingIgCookie)
+                            }
+                        }
+                        is IgActionResult.ShieldTriggered -> {
+                            trackers[slot]?.engageIgShield(
+                                wRes.blockKind,
+                                explicitSeconds = wRes.retryAfterSeconds,
+                            )
+                            warmupBlocked = true
+                        }
+                        else -> Unit
+                    }
+                    nextProbeInSec = 45
+                }
+            }
+            updateSlotState(slot) { cur ->
+                cur.copy(
+                    phase = RunnerPhase.BATCH_COOLDOWN,
+                    batchRestRemainingSeconds = totalRemaining,
+                    pauseReason = if (warmupBlocked) {
+                        "Repos silencieux (warmup interrompu pour protéger le compte IG)."
+                    } else {
+                        "Pause cycle (${(warmupSecs + idleRestSecs) / 60} min) : warmup IG puis repos calme."
+                    },
+                    lastDetail = "${slot.shortLabel} · Warmup IG ${AutoTaskEngine.formatCountdownMmSs(totalRemaining)}",
+                )
+            }
+            delay(1_000L)
+            nextProbeInSec--
+        }
+
+        for (remIdle in idleRestSecs downTo 1) {
+            awaitIfPaused(slot)
+            if (!currentCoroutineContext().isActive) return workingIgCookie
+            updateSlotState(slot) { cur ->
+                cur.copy(
+                    phase = RunnerPhase.BATCH_COOLDOWN,
+                    batchRestRemainingSeconds = remIdle,
+                    pauseReason = "Repos calme PR.SOCIAL avant le prochain cycle.",
+                    lastDetail = "${slot.shortLabel} · Repos ${AutoTaskEngine.formatCountdownMmSs(remIdle)}",
+                )
+            }
+            delay(1_000L)
+        }
+        updateSlotState(slot) { cur -> cur.copy(batchRestRemainingSeconds = 0, pauseReason = "") }
+        return workingIgCookie
+    }
+
+    private fun recordSlotRollingHourCompletion(slot: BrowserSlot): Int {
+        val now = System.currentTimeMillis()
+        val cutoff = now - 60L * 60L * 1000L
+        val list = rollingHourTimestamps[slot] ?: return 0
+        synchronized(list) {
+            list.add(now)
+            list.removeAll { it < cutoff }
+            return list.size
+        }
+    }
+
     private fun pickCandidateTask(
         tasks: List<PrTaskItem>,
         mode: TaskMode,
         followPaused: Boolean,
         excludedIds: Set<String>,
     ): PrTaskItem? {
-        val eligible = tasks.filter { task ->
-            task.id !in excludedIds &&
-                task.platform == "instagram" &&
-                task.kind != "other"
-        }
-        if (eligible.isEmpty()) return null
-        return when (mode) {
-            TaskMode.FOLLOW_ONLY -> {
-                if (followPaused) null else eligible.firstOrNull { it.kind == "follow" }
-            }
-            TaskMode.LIKE_ONLY -> eligible.firstOrNull { it.kind == "like" }
-            TaskMode.FOLLOW_THEN_LIKE -> {
-                if (followPaused) {
-                    eligible.firstOrNull { it.kind == "like" }
-                } else {
-                    eligible.firstOrNull { it.kind == "follow" } ?: eligible.firstOrNull { it.kind == "like" }
-                }
-            }
-        }
+        return PythonApiClient.sortAndFilterCandidates(
+            tasks = tasks,
+            mode = mode,
+            followPaused = followPaused,
+            excludedIds = excludedIds,
+        ).firstOrNull()
     }
 
     private fun handleSlotExpired(slot: BrowserSlot, site: SiteTarget, reason: String) {
@@ -810,9 +1121,10 @@ class MultiSlotTaskCoordinator(
 
     companion object {
         const val POST_ACTION_VERIFY_WAIT_MS = 3_000L
+        const val MIN_VERIFY_WINDOW_MS = 4_200L
         const val EMPTY_REFRESH_DELAY_MS = 3_000L
 
         private fun defaultDetailFor(slot: BrowserSlot): String =
-            "${slot.shortLabel} · Prêt (moteur léger)"
+            "${slot.shortLabel} · Prêt (Scripts + Python)"
     }
 }
