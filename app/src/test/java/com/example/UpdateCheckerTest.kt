@@ -192,37 +192,48 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun rootUpdateJsonIsPausedWithoutBreakingMediaFireLink() {
+    fun rootUpdateJsonIsReactivatedForUpcomingRelease() {
         val updateFile = listOf(File("update.json"), File("../update.json")).firstOrNull { it.exists() }
         assertNotNull("update.json should exist in repository", updateFile)
         val parsed = UpdateChecker.parseAnnouncement(updateFile!!.readText())
         assertNotNull(parsed)
-        assertTrue(parsed!!.paused)
-        assertEquals(0, parsed.versionCode)
+        assertFalse(parsed!!.paused)
+        assertEquals(4, parsed.versionCode)
+        assertEquals("2.2", parsed.versionName)
         assertFalse(parsed.mandatory)
+        assertEquals("Le créateur est sur le point de poster une nouvelle version.", parsed.message)
         assertTrue(parsed.downloadUrl.contains("mediafire.com"))
+        // Users on older public builds (versionCode 1..3) see the notice
+        assertTrue(
+            UpdateChecker.isUpdateAvailable(
+                announcement = parsed,
+                currentVersionCode = 3,
+                dismissedKey = "",
+            )
+        )
+        // Users already on versionCode 4 do NOT get nagged again
         assertFalse(
             UpdateChecker.isUpdateAvailable(
                 announcement = parsed,
-                currentVersionCode = 1,
+                currentVersionCode = 4,
                 dismissedKey = "",
             )
         )
     }
 
     @Test
-    fun sessionPreferencesAutoUpdatePausedDefaultsTrueAndSurvivesClearAll() {
+    fun sessionPreferencesAutoUpdatePausedDefaultsFalseAndSurvivesClearAll() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = SessionPreferences(context)
-        assertTrue(prefs.autoUpdatePaused)
-
-        prefs.autoUpdatePaused = false
-        assertFalse(prefs.autoUpdatePaused)
-        prefs.clearAll()
         assertFalse(prefs.autoUpdatePaused)
 
         prefs.autoUpdatePaused = true
+        assertTrue(prefs.autoUpdatePaused)
         prefs.clearAll()
         assertTrue(prefs.autoUpdatePaused)
+
+        prefs.autoUpdatePaused = false
+        prefs.clearAll()
+        assertFalse(prefs.autoUpdatePaused)
     }
 }

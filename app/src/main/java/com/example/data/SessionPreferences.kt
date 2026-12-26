@@ -147,8 +147,20 @@ class SessionPreferences(context: Context) {
             .apply()
 
     var autoUpdatePaused: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_UPDATE_PAUSED, true)
-        set(value) = prefs.edit().putBoolean(KEY_AUTO_UPDATE_PAUSED, value).apply()
+        get() {
+            if (!prefs.getBoolean(KEY_AUTO_UPDATE_REACTIVATED_V2, false)) {
+                prefs.edit()
+                    .putBoolean(KEY_AUTO_UPDATE_PAUSED, false)
+                    .putBoolean(KEY_AUTO_UPDATE_REACTIVATED_V2, true)
+                    .apply()
+                return false
+            }
+            return prefs.getBoolean(KEY_AUTO_UPDATE_PAUSED, false)
+        }
+        set(value) = prefs.edit()
+            .putBoolean(KEY_AUTO_UPDATE_PAUSED, value)
+            .putBoolean(KEY_AUTO_UPDATE_REACTIVATED_V2, true)
+            .apply()
 
     fun getMultiSlotPrCookie(slotId: String): String =
         prefs.getString("multi_${slotId}_pr_cookie", "").orEmpty()
@@ -262,5 +274,6 @@ class SessionPreferences(context: Context) {
         private const val KEY_USE_RAPID_JSON_ENGINE = "use_rapid_json_engine"
         private const val KEY_HYBRID_SYNC_DEFAULT_V2 = "hybrid_sync_default_v2"
         private const val KEY_AUTO_UPDATE_PAUSED = "auto_update_paused"
+        private const val KEY_AUTO_UPDATE_REACTIVATED_V2 = "auto_update_reactivated_v2"
     }
 }

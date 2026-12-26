@@ -136,7 +136,7 @@ fun ScriptsScreen(
     updateFeedUrl: String,
     domScriptsPaused: Boolean = true,
     onToggleDomScriptsPaused: (Boolean) -> Unit = {},
-    autoUpdatePaused: Boolean = true,
+    autoUpdatePaused: Boolean = false,
     onToggleAutoUpdatePaused: (Boolean) -> Unit = {},
     onUnlockAdmin: (String) -> Boolean,
     onLockAdmin: () -> Unit,

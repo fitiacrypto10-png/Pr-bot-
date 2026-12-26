@@ -1,10 +1,14 @@
 {
-  "paused": true,
-  "versionCode": 0,
-  "versionName": "2.1",
-  "title": "PR SRY (Mises à jour en pause)",
-  "message": "Le système de mise à jour automatique est temporairement en pause pour permettre l'utilisation des anciennes versions (PR SRY 4).",
-  "changelog": [],
+  "paused": false,
+  "versionCode": 4,
+  "versionName": "2.2",
+  "title": "PR SRY 2.2 · Nouvelle version imminente",
+  "message": "Le créateur est sur le point de poster une nouvelle version.",
+  "changelog": [
+    "Mode hybride rapide : recherche et validation Python synchronisées avec tes scripts Instagram",
+    "Filtrage direct des tâches Instagram dans l'onglet Tous (YouTube, TikTok et X ignorés)",
+    "Multi-compte temporairement verrouillé avec page de soutien au créateur"
+  ],
   "downloadUrl": "https://www.mediafire.com/file/pljta4wtu0g6g38/PR-SRY+(8).apk/file",
   "mandatory": false,
   "publishedAt": "2026-12-26"
