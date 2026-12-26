@@ -1779,16 +1779,18 @@ fun BrowserWorkspace(
                         Icon(
                             imageVector = Icons.Filled.SystemUpdateAlt,
                             contentDescription = null,
-                            tint = EmeraldPrimary,
+                            tint = if (uiState.autoUpdatePaused) RoyaleGoldBright else EmeraldPrimary,
                             modifier = Modifier.size(18.dp),
                         )
                     }
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (uiState.isCheckingUpdate) {
-                            "Vérification..."
-                        } else {
-                            "Vérifier les mises à jour · v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})"
+                        text = when {
+                            uiState.isCheckingUpdate -> "Vérification..."
+                            uiState.autoUpdatePaused ->
+                                "Mises à jour en pause · v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})"
+                            else ->
+                                "Vérifier les mises à jour · v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})"
                         },
                         color = TextPrimary,
                         style = MaterialTheme.typography.labelLarge,

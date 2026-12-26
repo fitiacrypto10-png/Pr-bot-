@@ -1,14 +1,11 @@
 {
-  "versionCode": 3,
+  "paused": true,
+  "versionCode": 0,
   "versionName": "2.1",
-  "title": "PR SRY 2.1",
-  "message": "Mise à jour plus rapide avec correction des liens Instagram.",
-  "changelog": [
-    "Correction du lien prsocial.app (ouvre le bon profil / post)",
-    "Bot beaucoup plus rapide sur tous les boutons",
-    "Scroll anti-ban porté à 8 min (pause totale 25 min)"
-  ],
+  "title": "PR SRY (Mises à jour en pause)",
+  "message": "Le système de mise à jour automatique est temporairement en pause pour permettre l'utilisation des anciennes versions (PR SRY 4).",
+  "changelog": [],
   "downloadUrl": "https://www.mediafire.com/file/pljta4wtu0g6g38/PR-SRY+(8).apk/file",
-  "mandatory": true,
-  "publishedAt": "2026-12-25"
+  "mandatory": false,
+  "publishedAt": "2026-12-26"
 }

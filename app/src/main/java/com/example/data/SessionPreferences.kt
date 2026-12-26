@@ -120,6 +120,10 @@ class SessionPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_USE_RAPID_JSON_ENGINE, true)
         set(value) = prefs.edit().putBoolean(KEY_USE_RAPID_JSON_ENGINE, value).apply()
 
+    var autoUpdatePaused: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_UPDATE_PAUSED, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_UPDATE_PAUSED, value).apply()
+
     fun getMultiSlotPrCookie(slotId: String): String =
         prefs.getString("multi_${slotId}_pr_cookie", "").orEmpty()
 
@@ -191,6 +195,7 @@ class SessionPreferences(context: Context) {
         val keepNightMode = nightModeEnabled
         val keepDomScriptsPaused = domScriptsPaused
         val keepRapidJsonEngine = useRapidJsonEngine
+        val keepAutoUpdatePaused = autoUpdatePaused
         prefs.edit().clear().apply()
         bubbleEnabled = keepBubble
         bubbleForceClassic = keepClassic
@@ -204,6 +209,7 @@ class SessionPreferences(context: Context) {
         nightModeEnabled = keepNightMode
         domScriptsPaused = keepDomScriptsPaused
         useRapidJsonEngine = keepRapidJsonEngine
+        autoUpdatePaused = keepAutoUpdatePaused
     }
 
     companion object {
@@ -228,5 +234,6 @@ class SessionPreferences(context: Context) {
         private const val KEY_NIGHT_ONLINE_WINDOW_KEY = "night_online_window_key"
         private const val KEY_DOM_SCRIPTS_PAUSED = "dom_scripts_paused"
         private const val KEY_USE_RAPID_JSON_ENGINE = "use_rapid_json_engine"
+        private const val KEY_AUTO_UPDATE_PAUSED = "auto_update_paused"
     }
 }

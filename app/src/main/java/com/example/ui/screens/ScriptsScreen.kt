@@ -136,6 +136,8 @@ fun ScriptsScreen(
     updateFeedUrl: String,
     domScriptsPaused: Boolean = true,
     onToggleDomScriptsPaused: (Boolean) -> Unit = {},
+    autoUpdatePaused: Boolean = true,
+    onToggleAutoUpdatePaused: (Boolean) -> Unit = {},
     onUnlockAdmin: (String) -> Boolean,
     onLockAdmin: () -> Unit,
     onSaveUpdateFeedUrl: (String) -> Boolean,
@@ -499,6 +501,51 @@ fun ScriptsScreen(
                             .fillMaxWidth()
                             .testTag("admin_update_url_input"),
                     )
+                    Surface(
+                        color = if (autoUpdatePaused) WarnAmberContainer.copy(alpha = 0.45f) else EmeraldContainer.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (autoUpdatePaused) WarnAmber.copy(alpha = 0.55f) else EmeraldPrimary.copy(alpha = 0.55f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Mises à jour auto en pause",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                )
+                                Text(
+                                    text = if (autoUpdatePaused) {
+                                        "Les anciennes versions restent accessibles sans blocage."
+                                    } else {
+                                        "Vérification automatique active au lancement."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = autoUpdatePaused,
+                                onCheckedChange = onToggleAutoUpdatePaused,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = ObsidianBg,
+                                    checkedTrackColor = WarnAmber,
+                                    uncheckedThumbColor = EmeraldOnPrimary,
+                                    uncheckedTrackColor = EmeraldPrimary,
+                                ),
+                                modifier = Modifier.testTag("admin_update_pause_switch"),
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {

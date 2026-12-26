@@ -1,6 +1,9 @@
 package com.example
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.example.browser.UpdateChecker
+import com.example.data.SessionPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -10,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -160,5 +164,65 @@ class UpdateCheckerTest {
                 dismissedKey = "",
             )
         )
+    }
+
+    @Test
+    fun pausedFeedOverridesMandatoryUpdateAndHighVersionCode() {
+        val pausedAnnouncement = UpdateChecker.parseAnnouncement(
+            """
+            {
+              "paused": true,
+              "versionCode": 99,
+              "versionName": "9.9",
+              "title": "En pause",
+              "downloadUrl": "https://www.mediafire.com/file/pljta4wtu0g6g38/PR-SRY+(8).apk/file",
+              "mandatory": true
+            }
+            """.trimIndent()
+        )!!
+        assertTrue(pausedAnnouncement.paused)
+        assertFalse(
+            UpdateChecker.isUpdateAvailable(
+                announcement = pausedAnnouncement,
+                currentVersionCode = 1,
+                dismissedKey = "",
+                lastSeenUrl = "",
+            )
+        )
+    }
+
+    @Test
+    fun rootUpdateJsonIsPausedWithoutBreakingMediaFireLink() {
+        val updateFile = listOf(File("update.json"), File("../update.json")).firstOrNull { it.exists() }
+        assertNotNull("update.json should exist in repository", updateFile)
+        val parsed = UpdateChecker.parseAnnouncement(updateFile!!.readText())
+        assertNotNull(parsed)
+        assertTrue(parsed!!.paused)
+        assertEquals(0, parsed.versionCode)
+        assertFalse(parsed.mandatory)
+        assertTrue(parsed.downloadUrl.contains("mediafire.com"))
+        assertFalse(
+            UpdateChecker.isUpdateAvailable(
+                announcement = parsed,
+                currentVersionCode = 1,
+                dismissedKey = "",
+            )
+        )
+    }
+
+    @Test
+    fun sessionPreferencesAutoUpdatePausedDefaultsTrueAndSurvivesClearAll() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = SessionPreferences(context)
+        assertTrue(prefs.autoUpdatePaused)
+
+        prefs.autoUpdatePaused = false
+        assertFalse(prefs.autoUpdatePaused)
+        prefs.clearAll()
+        assertFalse(prefs.autoUpdatePaused)
+
+        prefs.autoUpdatePaused = true
+        prefs.clearAll()
+        assertTrue(prefs.autoUpdatePaused)
     }
 }

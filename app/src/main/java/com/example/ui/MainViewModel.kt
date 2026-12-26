@@ -113,6 +113,7 @@ data class MainUiState(
     val availableUpdate: UpdateAnnouncement? = null,
     val isCheckingUpdate: Boolean = false,
     val updateFeedUrl: String = UpdateChecker.DEFAULT_FEED_URL,
+    val autoUpdatePaused: Boolean = true,
     val showCookieManager: Boolean = false,
     val cookieManagerSite: SiteTarget = SiteTarget.INSTAGRAM,
     val savedCookieProfileCount: Int = 0,
@@ -332,8 +333,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Silently scan the configured GitHub update.json feed on launch (never blocks UI or offline use)
-        if (sessionPrefs.updateFeedUrl.isNotBlank()) {
+        // Silently scan the configured GitHub update.json feed on launch only when not paused
+        if (!sessionPrefs.autoUpdatePaused && sessionPrefs.updateFeedUrl.isNotBlank()) {
             checkForUpdates(manual = false)
         }
 
@@ -910,6 +911,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkForUpdates(manual: Boolean = true) {
+        if (sessionPrefs.autoUpdatePaused) {
+            if (manual) {
+                showToast("Mises à jour automatiques actuellement en pause")
+            }
+            return
+        }
         val feedUrl = _uiState.value.updateFeedUrl.ifBlank { sessionPrefs.updateFeedUrl }
         if (feedUrl.isBlank()) {
             if (manual) {
@@ -994,11 +1001,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 updateFeedUrl = normalized,
-                statusToast = "Lien GitHub enregistré — vérification...",
+                statusToast = if (sessionPrefs.autoUpdatePaused) {
+                    "Lien GitHub enregistré (mises à jour toujours en pause)"
+                } else {
+                    "Lien GitHub enregistré — vérification..."
+                },
             )
         }
-        checkForUpdates(manual = true)
+        if (!sessionPrefs.autoUpdatePaused) {
+            checkForUpdates(manual = true)
+        }
         return true
+    }
+
+    fun setAutoUpdatePaused(paused: Boolean) {
+        sessionPrefs.autoUpdatePaused = paused
+        _uiState.update {
+            it.copy(
+                autoUpdatePaused = paused,
+                availableUpdate = if (paused) null else it.availableUpdate,
+                statusToast = if (paused) {
+                    "Mises à jour automatiques mises en pause"
+                } else {
+                    "Mises à jour automatiques réactivées"
+                },
+            )
+        }
+        logEvent(
+            level = "INFO",
+            source = "Updates",
+            site = "Système",
+            message = if (paused) {
+                "Système de mise à jour automatique mis en pause (accès aux anciennes versions maintenu)."
+            } else {
+                "Système de mise à jour automatique réactivé."
+            },
+        )
+        if (!paused) {
+            checkForUpdates(manual = true)
+        }
     }
 
     fun refreshDetectedSessions() {
@@ -1032,6 +1073,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 dataSaverBlockedCount = DataSaverPolicy.blockedRequestsCount.get(),
                 nightModeEnabled = sessionPrefs.nightModeEnabled,
                 updateFeedUrl = sessionPrefs.updateFeedUrl,
+                autoUpdatePaused = sessionPrefs.autoUpdatePaused,
                 domScriptsPaused = sessionPrefs.domScriptsPaused,
                 useRapidJsonEngine = sessionPrefs.useRapidJsonEngine,
             )
@@ -1656,6 +1698,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     dataSaverBlockedCount = DataSaverPolicy.blockedRequestsCount.get(),
                     nightModeEnabled = sessionPrefs.nightModeEnabled,
                     updateFeedUrl = sessionPrefs.updateFeedUrl,
+                    autoUpdatePaused = sessionPrefs.autoUpdatePaused,
                     domScriptsPaused = sessionPrefs.domScriptsPaused,
                     useRapidJsonEngine = sessionPrefs.useRapidJsonEngine,
                     statusToast = "Sessions déconnectées et cookies effacés",

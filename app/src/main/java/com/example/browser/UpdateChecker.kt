@@ -17,6 +17,7 @@ data class UpdateAnnouncement(
     val downloadUrl: String,
     val mandatory: Boolean = true,
     val publishedAt: String = "",
+    val paused: Boolean = false,
 ) {
     /** Stable key identifying this specific announcement version + download URL. */
     val key: String
@@ -93,6 +94,7 @@ object UpdateChecker {
             val message = obj.optString("message", "").trim()
             val mandatory = obj.optBoolean("mandatory", true)
             val publishedAt = obj.optString("publishedAt", "").trim()
+            val paused = obj.optBoolean("paused", false)
 
             val changelogList = mutableListOf<String>()
             val notesArray = obj.optJSONArray("changelog")
@@ -112,6 +114,7 @@ object UpdateChecker {
                 downloadUrl = downloadUrl,
                 mandatory = mandatory,
                 publishedAt = publishedAt,
+                paused = paused,
             )
         } catch (_: Exception) {
             null
@@ -119,9 +122,8 @@ object UpdateChecker {
     }
 
     /**
-     * Triggers strictly when GitHub announces a higher versionCode than the installed app.
-     * Once the user installs the new APK (same or higher versionCode), the popup never shows again —
-     * even when mandatory=true or on a fresh install.
+     * Triggers strictly when GitHub announces a higher versionCode than the installed app
+     * and the update feed is not paused.
      */
     fun isUpdateAvailable(
         announcement: UpdateAnnouncement,
@@ -129,6 +131,7 @@ object UpdateChecker {
         dismissedKey: String,
         @Suppress("UNUSED_PARAMETER") lastSeenUrl: String = "",
     ): Boolean {
+        if (announcement.paused) return false
         if (!isSafeHttpsUrl(announcement.downloadUrl)) return false
         if (announcement.versionCode <= 0) return false
         if (announcement.versionCode <= currentVersionCode) return false
