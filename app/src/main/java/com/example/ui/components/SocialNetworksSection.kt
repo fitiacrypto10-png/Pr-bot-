@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,20 +34,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -68,9 +60,6 @@ import com.example.ui.theme.RoyaleGold
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
-import com.example.ui.theme.TikTokContainer
-import com.example.ui.theme.TikTokCyan
-import com.example.ui.theme.TikTokRose
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -83,11 +72,10 @@ import com.kyant.backdrop.highlight.HighlightStyle
 fun SocialNetworksSection(
     backdrop: Backdrop?,
     isInstagramConnected: Boolean,
-    isTikTokConnected: Boolean,
     onConnectClick: (SiteTarget) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val activeCount = (if (isInstagramConnected) 1 else 0) + (if (isTikTokConnected) 1 else 0)
+    val activeCount = if (isInstagramConnected) 1 else 0
     val outerShape = RoundedCornerShape(20.dp)
     val borderColor = if (activeCount > 0) {
         EmeraldPrimary.copy(alpha = 0.48f)
@@ -189,48 +177,27 @@ fun SocialNetworksSection(
             }
         }
 
-        // Active selectable network cards (Instagram + TikTok)
-        Row(
+        // Active selectable network card (Instagram Direct API + Cookie)
+        NetworkSelectableCard(
+            title = stringResource(R.string.gate_ig_name),
+            domain = stringResource(R.string.gate_ig_domain),
+            subtitle = stringResource(R.string.gate_ig_desc),
+            accentColor = InstagramMagenta,
+            accentSecondary = InstagramSunset,
+            containerColor = InstagramContainer,
+            isConnected = isInstagramConnected,
+            testTag = "connect_instagram_button",
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.PhotoCamera,
+                    contentDescription = null,
+                    tint = InstagramMagenta,
+                    modifier = Modifier.size(22.dp),
+                )
+            },
+            onClick = { onConnectClick(SiteTarget.INSTAGRAM) },
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            NetworkSelectableCard(
-                title = stringResource(R.string.gate_ig_name),
-                domain = stringResource(R.string.gate_ig_domain),
-                subtitle = stringResource(R.string.gate_ig_desc),
-                accentColor = InstagramMagenta,
-                accentSecondary = InstagramSunset,
-                containerColor = InstagramContainer,
-                isConnected = isInstagramConnected,
-                testTag = "connect_instagram_button",
-                icon = {
-                    Icon(
-                        imageVector = Icons.Outlined.PhotoCamera,
-                        contentDescription = null,
-                        tint = InstagramMagenta,
-                        modifier = Modifier.size(22.dp),
-                    )
-                },
-                onClick = { onConnectClick(SiteTarget.INSTAGRAM) },
-                modifier = Modifier.weight(1f),
-            )
-
-            NetworkSelectableCard(
-                title = stringResource(R.string.gate_tt_name),
-                domain = stringResource(R.string.gate_tt_domain),
-                subtitle = stringResource(R.string.gate_tt_desc),
-                accentColor = TikTokCyan,
-                accentSecondary = TikTokRose,
-                containerColor = TikTokContainer,
-                isConnected = isTikTokConnected,
-                testTag = "connect_tiktok_button",
-                icon = {
-                    TikTokNoteIcon(size = 22.dp)
-                },
-                onClick = { onConnectClick(SiteTarget.TIKTOK) },
-                modifier = Modifier.weight(1f),
-            )
-        }
+        )
 
         // Subtle roadmap strip: Coming Soon locked platforms (non-clickable, no dead-end taps)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -279,20 +246,25 @@ fun SocialNetworksSection(
             }
         }
 
-        // Concise readiness note for TikTok
+        // Concise readiness note for 100% Direct API Instagram execution
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(TikTokContainer.copy(alpha = 0.65f))
-                .border(1.dp, TikTokCyan.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+                .background(InstagramContainer.copy(alpha = 0.55f))
+                .border(1.dp, InstagramMagenta.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TikTokNoteIcon(size = 15.dp)
+            Icon(
+                imageVector = Icons.Outlined.PhotoCamera,
+                contentDescription = null,
+                tint = InstagramMagenta,
+                modifier = Modifier.size(16.dp),
+            )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = stringResource(R.string.gate_networks_tiktok_note),
+                text = "API Direct PR.SOCIAL + Instagram activée : suivi, j'aime et rotation multi-compte rapides sans latence DOM.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary,
                 lineHeight = 16.sp,
@@ -509,65 +481,4 @@ private fun ComingSoonNetworkTile(
     }
 }
 
-/**
- * Crisp duotone TikTok musical-note icon drawn via Canvas with chromatic cyan/rose split.
- */
-@Composable
-fun TikTokNoteIcon(
-    size: Dp = 22.dp,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier.size(size)) {
-        val offset = this.size.minDimension * 0.055f
-        drawNoteGlyph(color = TikTokCyan, shift = Offset(-offset, -offset * 0.6f))
-        drawNoteGlyph(color = TikTokRose, shift = Offset(offset, offset * 0.6f))
-        drawNoteGlyph(color = Color.White, shift = Offset.Zero)
-    }
-}
 
-private fun DrawScope.drawNoteGlyph(color: Color, shift: Offset) {
-    val w = size.width
-    val h = size.height
-    val strokeW = w * 0.145f
-
-    // Vertical stem + top flag curve
-    val path = Path().apply {
-        moveTo(w * 0.56f + shift.x, h * 0.16f + shift.y)
-        lineTo(w * 0.56f + shift.x, h * 0.69f + shift.y)
-        cubicTo(
-            w * 0.56f + shift.x, h * 0.84f + shift.y,
-            w * 0.41f + shift.x, h * 0.88f + shift.y,
-            w * 0.30f + shift.x, h * 0.82f + shift.y,
-        )
-        cubicTo(
-            w * 0.20f + shift.x, h * 0.76f + shift.y,
-            w * 0.20f + shift.x, h * 0.59f + shift.y,
-            w * 0.33f + shift.x, h * 0.55f + shift.y,
-        )
-        cubicTo(
-            w * 0.40f + shift.x, h * 0.53f + shift.y,
-            w * 0.46f + shift.x, h * 0.55f + shift.y,
-            w * 0.48f + shift.x, h * 0.57f + shift.y,
-        )
-    }
-    drawPath(
-        path = path,
-        color = color,
-        style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
-
-    // Upper wave flag
-    val flag = Path().apply {
-        moveTo(w * 0.56f + shift.x, h * 0.18f + shift.y)
-        cubicTo(
-            w * 0.58f + shift.x, h * 0.30f + shift.y,
-            w * 0.67f + shift.x, h * 0.37f + shift.y,
-            w * 0.79f + shift.x, h * 0.37f + shift.y,
-        )
-    }
-    drawPath(
-        path = flag,
-        color = color,
-        style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
-}

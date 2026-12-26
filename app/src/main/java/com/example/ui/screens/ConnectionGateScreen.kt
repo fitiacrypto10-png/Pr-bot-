@@ -140,7 +140,6 @@ import com.example.ui.theme.RoyaleGoldContainer
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
-import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.WarnAmber
 import com.example.ui.theme.WarnAmberContainer
 import com.kyant.backdrop.Backdrop
@@ -227,7 +226,40 @@ fun ConnectionGateScreen(
                     screenBackdrop = screenBackdrop,
                 )
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
+
+                // Prominent always-visible Cookie connection CTA above the fold
+                OutlinedButton(
+                    onClick = { onOpenCookieManager(SiteTarget.INSTAGRAM) },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = RoyaleGoldContainer.copy(alpha = 0.36f),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("gate_top_cookie_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Key,
+                        contentDescription = null,
+                        tint = RoyaleGoldBright,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (uiState.savedCookieProfileCount > 0) {
+                            "Connecter avec Cookie (${uiState.savedCookieProfileCount} enregistré(s))"
+                        } else {
+                            "Connecter avec Cookie"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
 
                 // Hero Banner Showcase (16:9 anime artwork 100% visible, uncropped, kinetic perimeter glow)
                 PrSryHeroFrame(
@@ -296,12 +328,6 @@ fun ConnectionGateScreen(
                             label = "instagram.com",
                             accent = InstagramMagenta,
                             connected = uiState.isInstagramConnected,
-                        )
-                        DomainChip(
-                            backdrop = screenBackdrop,
-                            label = "tiktok.com",
-                            accent = TikTokCyan,
-                            connected = uiState.isTikTokConnected,
                         )
                     }
                 }
@@ -395,11 +421,10 @@ fun ConnectionGateScreen(
 
                 Spacer(Modifier.height(12.dp))
 
-                // Social Networks Selector Card (02): Instagram + TikTok + locked "Bientôt"
+                // Social Networks Selector Card (02): Instagram + locked "Bientôt"
                 SocialNetworksSection(
                     backdrop = screenBackdrop,
                     isInstagramConnected = uiState.isInstagramConnected,
-                    isTikTokConnected = uiState.isTikTokConnected,
                     onConnectClick = onConnectClick,
                     modifier = Modifier.staggeredEntrance(index = 5, animateMotion = animateMotion),
                 )
@@ -1163,7 +1188,7 @@ fun AccountLoginModal(
     val accent = when (site) {
         SiteTarget.PR_SOCIAL -> PrSocialBlue
         SiteTarget.INSTAGRAM -> InstagramMagenta
-        SiteTarget.TIKTOK -> TikTokCyan
+        else -> Color.Gray
     }
 
     // Cleanly recreate WebView when toggling compatibility software rendering mode
@@ -1673,14 +1698,6 @@ fun AccountLoginModal(
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isConnected) EmeraldText else TextSecondary,
                 )
-                if (site == SiteTarget.TIKTOK && !isConnected) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.login_tiktok_captcha_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TikTokCyan.copy(alpha = 0.85f),
-                    )
-                }
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1703,7 +1720,7 @@ fun AccountLoginModal(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Cookie",
+                            text = "Avec Cookie",
                             style = MaterialTheme.typography.labelLarge,
                             color = TextPrimary,
                         )

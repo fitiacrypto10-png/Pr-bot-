@@ -20,9 +20,26 @@ class SessionPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_IG_CONFIRMED, false)
         set(value) = prefs.edit().putBoolean(KEY_IG_CONFIRMED, value).apply()
 
-    var tiktokConfirmed: Boolean
-        get() = prefs.getBoolean(KEY_TT_CONFIRMED, false)
-        set(value) = prefs.edit().putBoolean(KEY_TT_CONFIRMED, value).apply()
+    var savedSocialAccountId: Long?
+        get() = prefs.getLong(KEY_PR_SOCIAL_ACCOUNT_ID, -1L).takeIf { it > 0L }
+        set(value) {
+            if (value != null && value > 0L) {
+                prefs.edit().putLong(KEY_PR_SOCIAL_ACCOUNT_ID, value).apply()
+            } else {
+                prefs.edit().remove(KEY_PR_SOCIAL_ACCOUNT_ID).apply()
+            }
+        }
+
+    var savedMainIgUsername: String
+        get() = prefs.getString(KEY_PR_MAIN_IG_USERNAME, "")?.trim()?.lowercase()?.removePrefix("@").orEmpty()
+        set(value) {
+            val clean = value.trim().lowercase().removePrefix("@")
+            if (clean.isNotEmpty()) {
+                prefs.edit().putString(KEY_PR_MAIN_IG_USERNAME, clean).apply()
+            } else {
+                prefs.edit().remove(KEY_PR_MAIN_IG_USERNAME).apply()
+            }
+        }
 
     var bubbleEnabled: Boolean
         get() = prefs.getBoolean(KEY_BUBBLE_ENABLED, true)
@@ -118,7 +135,8 @@ class SessionPreferences(context: Context) {
     companion object {
         private const val KEY_PR_CONFIRMED = "pr_social_confirmed"
         private const val KEY_IG_CONFIRMED = "instagram_confirmed"
-        private const val KEY_TT_CONFIRMED = "tiktok_confirmed"
+        private const val KEY_PR_SOCIAL_ACCOUNT_ID = "pr_social_account_id"
+        private const val KEY_PR_MAIN_IG_USERNAME = "pr_main_ig_username"
         private const val KEY_BUBBLE_ENABLED = "bubble_enabled"
         private const val KEY_BUBBLE_FORCE_CLASSIC = "bubble_force_classic"
         private const val KEY_WEBVIEW_SOFTWARE_MODE = "webview_software_mode"

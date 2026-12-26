@@ -52,7 +52,6 @@ import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
 import com.example.browser.RunnerPhase
 import com.example.browser.TaskMode
-import com.example.domain.SiteTarget
 import com.example.ui.theme.BlockedRose
 import com.example.ui.theme.BlockedRoseContainer
 import com.example.ui.theme.EmeraldContainer
@@ -69,7 +68,6 @@ import com.example.ui.theme.PrSocialBlue
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
-import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.WarnAmber
 import com.example.ui.theme.WarnAmberContainer
 import java.util.Locale
@@ -303,15 +301,10 @@ fun AutoRunnerBar(
                             accent = BlockedRose,
                             modifier = Modifier.weight(0.95f),
                         )
-                        val isTikTokActive = runner.activeTargetNetwork == SiteTarget.TIKTOK
                         StatChip(
-                            label = if (isTikTokActive) "Réseau" else "IG",
-                            value = if (isTikTokActive) {
-                                "TikTok"
-                            } else {
-                                runner.igUsername?.let { "@${it.take(9)}" } ?: "—"
-                            },
-                            accent = if (isTikTokActive) TikTokCyan else InstagramMagenta,
+                            label = "IG",
+                            value = runner.igUsername?.let { "@${it.take(9)}" } ?: "—",
+                            accent = InstagramMagenta,
                             modifier = Modifier.weight(1.05f),
                         )
                     }

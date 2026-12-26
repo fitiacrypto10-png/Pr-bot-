@@ -37,11 +37,6 @@ class CookieAndSmartEngineTest {
             CookieCodec.buildCookieHeader(fromArray),
         )
 
-        val headerRaw = "Cookie: sid_tt=tt9988; uid_tt=112233445566; Path=/; HttpOnly; SameSite=Lax"
-        val fromHeader = CookieCodec.parseCookieInput(headerRaw)
-        assertEquals(listOf("sid_tt" to "tt9988", "uid_tt" to "112233445566"), fromHeader)
-        assertEquals("TikTok #11223344", CookieCodec.extractSuggestedAccountLabel(SiteTarget.TIKTOK, fromHeader))
-
         val nestedJson = """{"cookies":[{"name":"pr_session","value":"pr_tok_77"}]}"""
         val fromNested = CookieCodec.parseCookieInput(nestedJson)
         assertEquals(listOf("pr_session" to "pr_tok_77"), fromNested)

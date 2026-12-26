@@ -26,8 +26,6 @@ object BundledScripts {
         BundledScriptMeta("ig_like.js", "IG · J'aime post", ScriptTarget.INSTAGRAM, true),
         BundledScriptMeta("ig_like_state.js", "IG · État j'aime", ScriptTarget.INSTAGRAM, true),
         BundledScriptMeta("ig_whoami.js", "IG · Identifier compte", ScriptTarget.INSTAGRAM, true),
-        BundledScriptMeta("auto_tt_follow.js", "TT · Suivre profil", ScriptTarget.TIKTOK, true),
-        BundledScriptMeta("auto_tt_like.js", "TT · J'aime vidéo", ScriptTarget.TIKTOK, true),
         BundledScriptMeta("scan.js", "Outil · Scanner liens IG", ScriptTarget.BOTH, true),
         BundledScriptMeta("diagnose.js", "Outil · Diagnostic DOM", ScriptTarget.BOTH, true),
         BundledScriptMeta("stealth.js", "Option · stealth.js (manuel)", ScriptTarget.BOTH, true),
@@ -39,8 +37,9 @@ object BundledScripts {
 
     suspend fun syncMissingBundledScripts(context: Context, dao: AppDao) {
         val prefs = context.getSharedPreferences("pr_sry_bundled_sync", Context.MODE_PRIVATE)
-        val needsFullSyncAndEnable = !prefs.getBoolean("synced_all_active_v9", false)
-        val existingByName = dao.getAllScripts().associateBy { it.name }
+        val needsFullSyncAndEnable = !prefs.getBoolean("synced_all_active_v10", false)
+        val existing = dao.getAllScripts()
+        val existingByName = existing.associateBy { it.name }
 
         for (meta in all) {
             val code = try {
@@ -48,8 +47,8 @@ object BundledScripts {
             } catch (_: Exception) {
                 continue
             }
-            val existing = existingByName[meta.displayName]
-            if (existing == null) {
+            val prev = existingByName[meta.displayName]
+            if (prev == null) {
                 dao.insertScript(
                     ScriptEntity(
                         name = meta.displayName,
@@ -62,7 +61,7 @@ object BundledScripts {
                 )
             } else if (needsFullSyncAndEnable) {
                 dao.updateScript(
-                    existing.copy(
+                    prev.copy(
                         code = code,
                         targetSite = meta.target.storageKey,
                         isEnabled = true,
@@ -71,7 +70,8 @@ object BundledScripts {
             }
         }
         if (needsFullSyncAndEnable) {
-            prefs.edit().putBoolean("synced_all_active_v9", true).apply()
+            existing.filter { it.targetSite == "TIKTOK" }.forEach { dao.deleteScriptById(it.id) }
+            prefs.edit().putBoolean("synced_all_active_v10", true).apply()
         }
     }
 }

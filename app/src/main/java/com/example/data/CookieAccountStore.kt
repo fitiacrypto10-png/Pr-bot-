@@ -155,11 +155,8 @@ object CookieCodec {
                 val id = map["ds_user_id"]?.takeIf { it.isNotBlank() }
                 if (id != null) "IG #$id" else "Compte Instagram"
             }
-            SiteTarget.TIKTOK -> {
-                val id = map["uid_tt"]?.takeIf { it.isNotBlank() }
-                if (id != null) "TikTok #${id.take(8)}" else "Compte TikTok"
-            }
             SiteTarget.PR_SOCIAL -> "Compte PR.SOCIAL"
+            else -> "Compte TikTok"
         }
     }
 
@@ -170,11 +167,7 @@ object CookieCodec {
             "https://instagram.com",
             "https://i.instagram.com",
         )
-        SiteTarget.TIKTOK -> listOf(
-            "https://www.tiktok.com",
-            "https://tiktok.com",
-            "https://m.tiktok.com",
-        )
+        else -> listOf("https://www.tiktok.com", "https://tiktok.com")
     }
 }
 

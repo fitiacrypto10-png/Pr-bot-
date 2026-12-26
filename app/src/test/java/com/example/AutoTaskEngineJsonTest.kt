@@ -287,7 +287,7 @@ class AutoTaskEngineJsonTest {
     @Test
     fun allBundledScriptsAreActiveLoadableAndClean() {
         val appContext = RuntimeEnvironment.getApplication()
-        assertEquals(17, BundledScripts.all.size)
+        assertEquals(15, BundledScripts.all.size)
         for (meta in BundledScripts.all) {
             assertTrue("${meta.filename} should be active by default", meta.enabledInQuickBar)
             val src = BundledScripts.loadSource(appContext, meta.filename)
@@ -634,35 +634,5 @@ class AutoTaskEngineJsonTest {
         assertTrue("auto_link must reject dialogs containing 4+ task prices", link.contains("dPrices && dPrices.length >= 4"))
         assertTrue("auto_link must prefer post/reel links on Like tasks", link.contains("if (postLink) return { link: postLink, mismatch: null };"))
         assertTrue("auto_link must recognize /username/p/ and /username/reel/ URLs as posts", link.contains("segs.length >= 2 && /^(?:p|reel|reels|tv)$/.test(segs[1])"))
-        assertTrue("auto_link must extract TikTok links when __pbTargetNetwork is tiktok", link.contains("tiktokUrl") && link.contains("extractTargetLink"))
-    }
-
-    @Test
-    fun blocksPrSocialOwnTikTokAccountAndGenericUrls() {
-        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/@prsocial.app"))
-        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/prsocial"))
-        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/login"))
-        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/explore"))
-        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/foryou"))
-        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/video/"))
-        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/"))
-
-        assertFalse(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/@creator_tt"))
-        assertFalse(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/@creator_tt/video/7401234567890"))
-        assertFalse(AutoTaskEngine.isBlockedTargetTikTokUrl("https://vm.tiktok.com/ZMrAbCdEf/"))
-    }
-
-    @Test
-    fun tiktokFirstBetaDefaultsAndPlatformPauseFiltering() {
-        val defaultState = AutoRunnerState()
-        assertEquals(NetworkPriority.TIKTOK_FIRST, defaultState.networkPriority)
-        assertEquals(SiteTarget.TIKTOK, defaultState.activeTargetNetwork)
-
-        assertTrue(AutoTaskEngine.isPauseForOtherPlatform("Pause Instagram 5 min", targetNetwork = SiteTarget.TIKTOK))
-        assertFalse(AutoTaskEngine.isPauseForOtherPlatform("Pause TikTok 5 min", targetNetwork = SiteTarget.TIKTOK))
-        assertFalse(AutoTaskEngine.isPauseForOtherPlatform("Limite horaire atteinte", targetNetwork = SiteTarget.TIKTOK))
-
-        assertTrue(AutoTaskEngine.isPauseForOtherPlatform("Pause TikTok 5 min", targetNetwork = SiteTarget.INSTAGRAM))
-        assertFalse(AutoTaskEngine.isPauseForOtherPlatform("Pause Instagram 5 min", targetNetwork = SiteTarget.INSTAGRAM))
     }
 }

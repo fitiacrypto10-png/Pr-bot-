@@ -24,7 +24,7 @@ enum class SiteTarget(
         displayName = "TikTok",
         primaryDomain = "tiktok.com",
         homeUrl = "https://www.tiktok.com/",
-        loginUrl = "https://www.tiktok.com/login",
+        loginUrl = "https://www.tiktok.com/",
     ),
 }
 
@@ -56,7 +56,7 @@ data class ValidationResult(
 
 /**
  * Strict navigation guard ensuring top-level WebView pages can ONLY load
- * HTTPS URLs belonging to pr.social, instagram.com, or tiktok.com (and their official subdomains).
+ * HTTPS URLs belonging to pr.social or instagram.com (and their official subdomains).
  */
 object DomainWhitelist {
     private val allowedDomains: Map<String, SiteTarget> = mapOf(
@@ -142,13 +142,6 @@ object DomainWhitelist {
             SiteTarget.INSTAGRAM -> {
                 pairs.containsKey("ds_user_id") || pairs.containsKey("sessionid")
             }
-            SiteTarget.TIKTOK -> {
-                pairs.containsKey("sessionid") ||
-                    pairs.containsKey("sessionid_ss") ||
-                    pairs.containsKey("sid_tt") ||
-                    pairs.containsKey("uid_tt") ||
-                    pairs.containsKey("sid_guard")
-            }
             SiteTarget.PR_SOCIAL -> {
                 pairs.keys.any { key ->
                     key.contains("session") ||
@@ -159,6 +152,9 @@ object DomainWhitelist {
                         key == "remember_web" ||
                         key == "uid"
                 }
+            }
+            SiteTarget.TIKTOK -> {
+                pairs.containsKey("sessionid") || pairs.containsKey("sid_tt")
             }
         }
     }

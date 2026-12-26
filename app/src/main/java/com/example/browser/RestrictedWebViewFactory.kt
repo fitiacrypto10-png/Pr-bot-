@@ -122,14 +122,6 @@ object RestrictedWebViewFactory {
             return null
         }
 
-        if (lower.startsWith("tiktok://") || lower.startsWith("snssdk1233://")) {
-            val uniqueId = Regex("""[?&]unique_id=([A-Za-z0-9_.]+)""").find(trimmed)
-            if (uniqueId != null) {
-                return "https://www.tiktok.com/@${uniqueId.groupValues[1]}"
-            }
-            return null
-        }
-
         return null
     }
 
@@ -489,7 +481,7 @@ object RestrictedWebViewFactory {
                         when (site) {
                             SiteTarget.INSTAGRAM -> view?.evaluateJavascript(WebViewApiHooks.IG_SHIELD_HOOK_JS, null)
                             SiteTarget.PR_SOCIAL -> view?.evaluateJavascript(WebViewApiHooks.PR_API_HOOK_JS, null)
-                            SiteTarget.TIKTOK -> Unit
+                            else -> {}
                         }
                         if (!disableDataSaver && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
                             view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)
@@ -506,7 +498,7 @@ object RestrictedWebViewFactory {
                         when (site) {
                             SiteTarget.INSTAGRAM -> view?.evaluateJavascript(WebViewApiHooks.IG_SHIELD_HOOK_JS, null)
                             SiteTarget.PR_SOCIAL -> view?.evaluateJavascript(WebViewApiHooks.PR_API_HOOK_JS, null)
-                            SiteTarget.TIKTOK -> Unit
+                            else -> {}
                         }
                         if (!disableDataSaver && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
                             view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)

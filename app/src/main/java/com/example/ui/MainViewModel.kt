@@ -11,7 +11,6 @@ import com.example.browser.AdminSecurity
 import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
 import com.example.browser.DataSaverPolicy
-import com.example.browser.NetworkPriority
 import com.example.browser.NightModeScheduler
 import com.example.browser.TaskMode
 import com.example.browser.UpdateAnnouncement
@@ -80,14 +79,12 @@ data class ScriptRunEvent(
 data class MainUiState(
     val isPrSocialConnected: Boolean = false,
     val isInstagramConnected: Boolean = false,
-    val isTikTokConnected: Boolean = false,
     val isBrowserUnlocked: Boolean = false,
     val activeLoginSheet: SiteTarget? = null,
     val activeMainTab: MainTab = MainTab.BROWSER,
     val activeBrowserSite: SiteTarget = SiteTarget.PR_SOCIAL,
     val prTabState: BrowserTabState = BrowserTabState(currentUrl = SiteTarget.PR_SOCIAL.homeUrl),
     val igTabState: BrowserTabState = BrowserTabState(currentUrl = SiteTarget.INSTAGRAM.homeUrl),
-    val ttTabState: BrowserTabState = BrowserTabState(currentUrl = SiteTarget.TIKTOK.homeUrl),
     val lastBlockedBannerHost: String? = null,
     val blockedAttempts: List<BlockedAttempt> = emptyList(),
     val showBlockedSheet: Boolean = false,
@@ -115,19 +112,19 @@ data class MainUiState(
     val savedCookieProfileCount: Int = 0,
 ) {
     val connectedSocialCount: Int
-        get() = (if (isInstagramConnected) 1 else 0) + (if (isTikTokConnected) 1 else 0)
+        get() = if (isInstagramConnected) 1 else 0
 
     val connectedCount: Int
-        get() = (if (isPrSocialConnected) 1 else 0) + (if (connectedSocialCount > 0) 1 else 0)
+        get() = (if (isPrSocialConnected) 1 else 0) + connectedSocialCount
 
     val canUnlockBrowser: Boolean
-        get() = isPrSocialConnected && (isInstagramConnected || isTikTokConnected)
+        get() = isPrSocialConnected && isInstagramConnected
 
     val activeTabState: BrowserTabState
         get() = when (activeBrowserSite) {
             SiteTarget.PR_SOCIAL -> prTabState
             SiteTarget.INSTAGRAM -> igTabState
-            SiteTarget.TIKTOK -> ttTabState
+            else -> igTabState
         }
 }
 
@@ -148,7 +145,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var accessorRef: WebViewAccessor? = null
     private var pendingAutoStart: Boolean = false
     private var pendingAutoStartJob: kotlinx.coroutines.Job? = null
-    private var networkPriorityManuallyChosen: Boolean = false
 
     private val _scriptRunEvents = MutableSharedFlow<ScriptRunEvent>(extraBufferCapacity = 16)
     val scriptRunEvents: SharedFlow<ScriptRunEvent> = _scriptRunEvents.asSharedFlow()
@@ -508,37 +504,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoTaskEngine.setMode(mode)
     }
 
-    fun setNetworkPriority(priority: NetworkPriority) {
-        val state = _uiState.value
-        val resolved = when (priority) {
-            NetworkPriority.TIKTOK_ONLY ->
-                if (state.isTikTokConnected) NetworkPriority.TIKTOK_ONLY else NetworkPriority.INSTAGRAM_ONLY
-            NetworkPriority.INSTAGRAM_ONLY ->
-                if (state.isInstagramConnected) NetworkPriority.INSTAGRAM_ONLY else NetworkPriority.TIKTOK_ONLY
-            NetworkPriority.TIKTOK_FIRST -> when {
-                state.isTikTokConnected && state.isInstagramConnected -> NetworkPriority.TIKTOK_FIRST
-                state.isTikTokConnected -> NetworkPriority.TIKTOK_ONLY
-                else -> NetworkPriority.INSTAGRAM_ONLY
-            }
-        }
-        networkPriorityManuallyChosen = true
-        autoTaskEngine.setNetworkPriority(resolved)
-    }
-
-    private fun syncDefaultNetworkPriority(
-        isIg: Boolean,
-        isTt: Boolean,
-        force: Boolean = false,
-    ) {
-        if (!force && networkPriorityManuallyChosen) return
-        val defaultPriority = when {
-            isTt && isIg -> NetworkPriority.TIKTOK_FIRST
-            isTt -> NetworkPriority.TIKTOK_ONLY
-            else -> NetworkPriority.INSTAGRAM_ONLY
-        }
-        autoTaskEngine.setNetworkPriority(defaultPriority)
-    }
-
     fun setCooldownSeconds(seconds: Int) {
         autoTaskEngine.setCooldownSeconds(seconds)
     }
@@ -754,22 +719,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cm = try { CookieManager.getInstance() } catch (_: Throwable) { null }
         val prCookies = try { cm?.getCookie(SiteTarget.PR_SOCIAL.homeUrl) } catch (_: Exception) { null }
         val igCookies = try { cm?.getCookie(SiteTarget.INSTAGRAM.homeUrl) } catch (_: Exception) { null }
-        val ttCookies = try { cm?.getCookie(SiteTarget.TIKTOK.homeUrl) } catch (_: Exception) { null }
         val prConnected = sessionPrefs.prSocialConfirmed ||
             DomainWhitelist.detectSessionFromCookies(SiteTarget.PR_SOCIAL, prCookies)
         val igConnected = sessionPrefs.instagramConfirmed ||
             DomainWhitelist.detectSessionFromCookies(SiteTarget.INSTAGRAM, igCookies)
-        val ttConnected = sessionPrefs.tiktokConfirmed ||
-            DomainWhitelist.detectSessionFromCookies(SiteTarget.TIKTOK, ttCookies)
         sessionPrefs.prSocialConfirmed = prConnected
         sessionPrefs.instagramConfirmed = igConnected
-        sessionPrefs.tiktokConfirmed = ttConnected
 
         _uiState.update { state ->
             state.copy(
                 isPrSocialConnected = prConnected,
                 isInstagramConnected = igConnected,
-                isTikTokConnected = ttConnected,
                 bubbleEnabled = sessionPrefs.bubbleEnabled,
                 bubbleForceClassic = sessionPrefs.bubbleForceClassic,
                 webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
@@ -779,7 +739,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 updateFeedUrl = sessionPrefs.updateFeedUrl,
             )
         }
-        syncDefaultNetworkPriority(isIg = igConnected, isTt = ttConnected)
         evaluateNightModeSchedule()
         publishOverlaySnapshot()
     }
@@ -884,24 +843,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (site) {
             SiteTarget.PR_SOCIAL -> sessionPrefs.prSocialConfirmed = true
             SiteTarget.INSTAGRAM -> sessionPrefs.instagramConfirmed = true
-            SiteTarget.TIKTOK -> sessionPrefs.tiktokConfirmed = true
+            else -> {}
         }
         autoTaskEngine.onCookieAccountSwitched(site)
         _uiState.update { state ->
             state.copy(
                 isPrSocialConnected = if (site == SiteTarget.PR_SOCIAL) true else state.isPrSocialConnected,
                 isInstagramConnected = if (site == SiteTarget.INSTAGRAM) true else state.isInstagramConnected,
-                isTikTokConnected = if (site == SiteTarget.TIKTOK) true else state.isTikTokConnected,
                 showCookieManager = false,
                 activeLoginSheet = null,
                 statusToast = "Compte « $profileLabel » activé ($cookieCount cookies)",
             )
         }
-        val nextState = _uiState.value
-        syncDefaultNetworkPriority(
-            isIg = nextState.isInstagramConnected,
-            isTt = nextState.isTikTokConnected,
-        )
         publishOverlaySnapshot()
         accessorRef?.loadUrl(site, site.homeUrl)
         onReloadSite(site, site.homeUrl)
@@ -935,9 +888,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 SiteTarget.INSTAGRAM -> if (!state.isInstagramConnected) {
                     confirmAccountConnected(site, autoDetected = true)
                 }
-                SiteTarget.TIKTOK -> if (!state.isTikTokConnected) {
-                    confirmAccountConnected(site, autoDetected = true)
-                }
+                else -> {}
             }
         }
     }
@@ -946,13 +897,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (site) {
             SiteTarget.PR_SOCIAL -> sessionPrefs.prSocialConfirmed = true
             SiteTarget.INSTAGRAM -> sessionPrefs.instagramConfirmed = true
-            SiteTarget.TIKTOK -> sessionPrefs.tiktokConfirmed = true
+            else -> {}
         }
         _uiState.update { state ->
             state.copy(
                 isPrSocialConnected = if (site == SiteTarget.PR_SOCIAL) true else state.isPrSocialConnected,
                 isInstagramConnected = if (site == SiteTarget.INSTAGRAM) true else state.isInstagramConnected,
-                isTikTokConnected = if (site == SiteTarget.TIKTOK) true else state.isTikTokConnected,
                 activeLoginSheet = if (autoDetected) state.activeLoginSheet else null,
                 statusToast = if (autoDetected) {
                     "Session ${site.displayName} détectée"
@@ -961,11 +911,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 },
             )
         }
-        val nextState = _uiState.value
-        syncDefaultNetworkPriority(
-            isIg = nextState.isInstagramConnected,
-            isTt = nextState.isTikTokConnected,
-        )
         publishOverlaySnapshot()
         logEvent(
             level = "INFO",
@@ -1002,19 +947,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sessionPrefs.nightStoppedKey = ""
             evaluateNightModeSchedule()
         }
-        syncDefaultNetworkPriority(
-            isIg = snapshot.isInstagramConnected,
-            isTt = snapshot.isTikTokConnected,
-        )
-        val priority = autoRunnerState.value.networkPriority
-        val toastText = when {
-            fromNightSchedule || autoRunnerState.value.isNightModeActive ->
-                "Mode Nuit démarré (23h00 → 06h00)..."
-            snapshot.isTikTokConnected && priority == NetworkPriority.TIKTOK_FIRST ->
-                "Démarrage PR SRY (Bêta TikTok d'abord)..."
-            snapshot.isTikTokConnected && priority == NetworkPriority.TIKTOK_ONLY ->
-                "Démarrage PR SRY (Bêta TikTok)..."
-            else -> "Démarrage automatique PR SRY..."
+        val toastText = if (fromNightSchedule || autoRunnerState.value.isNightModeActive) {
+            "Mode Nuit démarré (23h00 → 06h00)..."
+        } else {
+            "Démarrage automatique PR SRY..."
         }
         pendingAutoStartJob?.cancel()
         pendingAutoStart = true
@@ -1031,7 +967,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             level = "INFO",
             source = "PR SRY",
             site = "Système",
-            message = "Démarrage lancé depuis l'accueil (${priority.label}).",
+            message = "Démarrage lancé depuis l'accueil (API Direct PR.SOCIAL + Instagram).",
         )
         pendingAutoStartJob = viewModelScope.launch {
             // Wait up to ~3.5s for WebViews to mount and pr.social to settle, then start automatically
@@ -1053,7 +989,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (acc == null) return false
         if (acc.getWebView(SiteTarget.PR_SOCIAL) == null) return false
         if (state.isInstagramConnected && acc.getWebView(SiteTarget.INSTAGRAM) == null) return false
-        if (state.isTikTokConnected && acc.getWebView(SiteTarget.TIKTOK) == null) return false
         return true
     }
 
@@ -1099,10 +1034,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (state.igTabState.currentUrl == url) state
                     else state.copy(igTabState = state.igTabState.copy(currentUrl = url))
                 }
-                SiteTarget.TIKTOK -> {
-                    if (state.ttTabState.currentUrl == url) state
-                    else state.copy(ttTabState = state.ttTabState.copy(currentUrl = url))
-                }
+                else -> state
             }
         }
     }
@@ -1118,10 +1050,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (state.igTabState.progress == progress) state
                     else state.copy(igTabState = state.igTabState.copy(progress = progress))
                 }
-                SiteTarget.TIKTOK -> {
-                    if (state.ttTabState.progress == progress) state
-                    else state.copy(ttTabState = state.ttTabState.copy(progress = progress))
-                }
+                else -> state
             }
         }
     }
@@ -1153,18 +1082,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
-                SiteTarget.TIKTOK -> {
-                    if (state.ttTabState.canGoBack == canGoBack && state.ttTabState.canGoForward == canGoForward) {
-                        state
-                    } else {
-                        state.copy(
-                            ttTabState = state.ttTabState.copy(
-                                canGoBack = canGoBack,
-                                canGoForward = canGoForward,
-                            )
-                        )
-                    }
-                }
+                else -> state
             }
         }
     }
@@ -1226,8 +1144,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sessionPrefs.clearAll()
             sessionPrefs.nightActivatedKey = ""
             sessionPrefs.nightStoppedKey = ""
-            networkPriorityManuallyChosen = false
-            syncDefaultNetworkPriority(isIg = false, isTt = false, force = true)
             _uiState.update {
                 MainUiState(
                     isBrowserUnlocked = false,
@@ -1289,7 +1205,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             preferredSite != null && target.matches(preferredSite) -> listOf(preferredSite)
             target == ScriptTarget.PR_SOCIAL -> listOf(SiteTarget.PR_SOCIAL)
             target == ScriptTarget.INSTAGRAM -> listOf(SiteTarget.INSTAGRAM)
-            target == ScriptTarget.TIKTOK -> listOf(SiteTarget.TIKTOK)
             else -> listOf(_uiState.value.activeBrowserSite)
         }
         // Switch user to Browser view so they can watch execution immediately

@@ -105,7 +105,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
-import com.example.browser.NetworkPriority
 import com.example.browser.RestrictedWebViewFactory
 import com.example.browser.RunnerPhase
 import com.example.browser.ScriptExecutor
@@ -138,8 +137,6 @@ import com.example.ui.theme.RoyaleGoldContainer
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
-import com.example.ui.theme.TikTokContainer
-import com.example.ui.theme.TikTokCyan
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import java.text.SimpleDateFormat
@@ -149,21 +146,18 @@ import java.util.Locale
 class DualWebViewHolder {
     var prWebView: WebView? = null
     var igWebView: WebView? = null
-    var ttWebView: WebView? = null
 
     fun get(site: SiteTarget): WebView? = when (site) {
         SiteTarget.PR_SOCIAL -> prWebView
         SiteTarget.INSTAGRAM -> igWebView
-        SiteTarget.TIKTOK -> ttWebView
+        else -> null
     }
 
     fun destroyAll() {
         RestrictedWebViewFactory.safeDestroy(prWebView)
         RestrictedWebViewFactory.safeDestroy(igWebView)
-        RestrictedWebViewFactory.safeDestroy(ttWebView)
         prWebView = null
         igWebView = null
-        ttWebView = null
     }
 }
 
@@ -190,7 +184,6 @@ fun BrowserWorkspace(
     onStartRunner: () -> Unit,
     onStopRunner: () -> Unit,
     onModeChange: (TaskMode) -> Unit,
-    onNetworkPriorityChange: (NetworkPriority) -> Unit,
     onCooldownChange: (Int) -> Unit,
     onToggleRunnerPanel: () -> Unit,
     onRefreshLiveData: () -> Unit,
@@ -223,31 +216,23 @@ fun BrowserWorkspace(
     val context = LocalContext.current
     var prGeneration by remember { mutableIntStateOf(0) }
     var igGeneration by remember { mutableIntStateOf(0) }
-    var ttGeneration by remember { mutableIntStateOf(0) }
     var showMenuSheet by remember { mutableStateOf(false) }
     var showPauseAnalysisDialog by remember { mutableStateOf(false) }
 
     var prErrorMessage by remember { mutableStateOf<String?>(null) }
     var igErrorMessage by remember { mutableStateOf<String?>(null) }
-    var ttErrorMessage by remember { mutableStateOf<String?>(null) }
     var prFrameCommitted by remember { mutableStateOf(false) }
     var igFrameCommitted by remember { mutableStateOf(false) }
-    var ttFrameCommitted by remember { mutableStateOf(false) }
     var prLoadToken by remember { mutableIntStateOf(0) }
     var igLoadToken by remember { mutableIntStateOf(0) }
-    var ttLoadToken by remember { mutableIntStateOf(0) }
     var showBlackScreenHint by remember { mutableStateOf(false) }
     var prCrashCount by remember { mutableIntStateOf(0) }
     var igCrashCount by remember { mutableIntStateOf(0) }
-    var ttCrashCount by remember { mutableIntStateOf(0) }
     var prPendingUrl by remember {
         mutableStateOf(uiState.prTabState.currentUrl.ifBlank { SiteTarget.PR_SOCIAL.homeUrl })
     }
     var igPendingUrl by remember {
         mutableStateOf(uiState.igTabState.currentUrl.ifBlank { SiteTarget.INSTAGRAM.homeUrl })
-    }
-    var ttPendingUrl by remember {
-        mutableStateOf(uiState.ttTabState.currentUrl.ifBlank { SiteTarget.TIKTOK.homeUrl })
     }
     var lastSoftwareMode by remember { mutableStateOf(uiState.webViewSoftwareMode) }
     var sessionSoftwareFallback by remember { mutableStateOf(false) }
@@ -260,26 +245,19 @@ fun BrowserWorkspace(
             sessionSoftwareFallback = false
             val savedPr = webViewHolder.prWebView?.url?.takeIf { it.startsWith("https://") }
             val savedIg = webViewHolder.igWebView?.url?.takeIf { it.startsWith("https://") }
-            val savedTt = webViewHolder.ttWebView?.url?.takeIf { it.startsWith("https://") }
             prPendingUrl = savedPr ?: SiteTarget.PR_SOCIAL.homeUrl
             igPendingUrl = savedIg ?: SiteTarget.INSTAGRAM.homeUrl
-            ttPendingUrl = savedTt ?: SiteTarget.TIKTOK.homeUrl
             prFrameCommitted = false
             igFrameCommitted = false
-            ttFrameCommitted = false
             prErrorMessage = null
             igErrorMessage = null
-            ttErrorMessage = null
             showBlackScreenHint = false
             RestrictedWebViewFactory.safeDestroy(webViewHolder.prWebView)
             RestrictedWebViewFactory.safeDestroy(webViewHolder.igWebView)
-            RestrictedWebViewFactory.safeDestroy(webViewHolder.ttWebView)
             webViewHolder.prWebView = null
             webViewHolder.igWebView = null
-            webViewHolder.ttWebView = null
             prGeneration++
             igGeneration++
-            ttGeneration++
         }
     }
 
@@ -288,7 +266,7 @@ fun BrowserWorkspace(
             onUrlChanged = onUrlChanged,
             onProgressChanged = onProgressChanged,
             onNavStateChanged = onNavStateChanged,
-            onPageStarted = { site, _ ->
+             onPageStarted = { site, _ ->
                 when (site) {
                     SiteTarget.PR_SOCIAL -> {
                         prFrameCommitted = false
@@ -298,10 +276,7 @@ fun BrowserWorkspace(
                         igFrameCommitted = false
                         igLoadToken++
                     }
-                    SiteTarget.TIKTOK -> {
-                        ttFrameCommitted = false
-                        ttLoadToken++
-                    }
+                    else -> {}
                 }
                 showBlackScreenHint = false
             },
@@ -309,7 +284,7 @@ fun BrowserWorkspace(
                 when (site) {
                     SiteTarget.PR_SOCIAL -> prFrameCommitted = true
                     SiteTarget.INSTAGRAM -> igFrameCommitted = true
-                    SiteTarget.TIKTOK -> ttFrameCommitted = true
+                    else -> {}
                 }
                 showBlackScreenHint = false
                 onPageFinished(site, url)
@@ -326,10 +301,7 @@ fun BrowserWorkspace(
                         igErrorMessage = null
                         igFrameCommitted = true
                     }
-                    SiteTarget.TIKTOK -> {
-                        ttErrorMessage = null
-                        ttFrameCommitted = true
-                    }
+                    else -> {}
                 }
                 showBlackScreenHint = false
             },
@@ -337,7 +309,7 @@ fun BrowserWorkspace(
                 when (site) {
                     SiteTarget.PR_SOCIAL -> prErrorMessage = message
                     SiteTarget.INSTAGRAM -> igErrorMessage = message
-                    SiteTarget.TIKTOK -> ttErrorMessage = message
+                    else -> {}
                 }
             },
             onRendererGone = { crashedSite, didCrash ->
@@ -378,24 +350,7 @@ fun BrowserWorkspace(
                             igErrorMessage = "Le moteur web s'est arrêté de façon répétée. Appuyez sur Réessayer."
                         }
                     }
-                    SiteTarget.TIKTOK -> {
-                        ttPendingUrl = RestrictedWebViewFactory.cleanRecoveryUrl(
-                            SiteTarget.TIKTOK,
-                            uiState.ttTabState.currentUrl,
-                        )
-                        ttFrameCommitted = false
-                        RestrictedWebViewFactory.safeDestroy(webViewHolder.ttWebView, rendererGone = true)
-                        webViewHolder.ttWebView = null
-                        ttCrashCount++
-                        if (didCrash && !effectiveSoftwareMode && ttCrashCount <= 1) {
-                            sessionSoftwareFallback = true
-                            ttGeneration++
-                        } else if (ttCrashCount <= 2) {
-                            ttGeneration++
-                        } else {
-                            ttErrorMessage = "Le moteur web s'est arrêté de façon répétée. Appuyez sur Réessayer."
-                        }
-                    }
+                    else -> {}
                 }
             },
             onRouteToSite = { targetSite, url ->
@@ -408,10 +363,7 @@ fun BrowserWorkspace(
                         igErrorMessage = null
                         igPendingUrl = url
                     }
-                    SiteTarget.TIKTOK -> {
-                        ttErrorMessage = null
-                        ttPendingUrl = url
-                    }
+                    else -> {}
                 }
                 val targetView = webViewHolder.get(targetSite)
                 onSelectSite(targetSite)
@@ -431,12 +383,12 @@ fun BrowserWorkspace(
     val currentActiveCommitted = when (uiState.activeBrowserSite) {
         SiteTarget.PR_SOCIAL -> prFrameCommitted
         SiteTarget.INSTAGRAM -> igFrameCommitted
-        SiteTarget.TIKTOK -> ttFrameCommitted
+        else -> false
     }
     val currentActiveLoadToken = when (uiState.activeBrowserSite) {
         SiteTarget.PR_SOCIAL -> prLoadToken
         SiteTarget.INSTAGRAM -> igLoadToken
-        SiteTarget.TIKTOK -> ttLoadToken
+        else -> 0
     }
     LaunchedEffect(
         isVisible,
@@ -451,7 +403,7 @@ fun BrowserWorkspace(
         val stillUncommitted = when (uiState.activeBrowserSite) {
             SiteTarget.PR_SOCIAL -> !prFrameCommitted
             SiteTarget.INSTAGRAM -> !igFrameCommitted
-            SiteTarget.TIKTOK -> !ttFrameCommitted
+            else -> false
         }
         if (stillUncommitted) {
             showBlackScreenHint = true
@@ -467,7 +419,7 @@ fun BrowserWorkspace(
                     when (command.site) {
                         SiteTarget.PR_SOCIAL -> prErrorMessage = null
                         SiteTarget.INSTAGRAM -> igErrorMessage = null
-                        SiteTarget.TIKTOK -> ttErrorMessage = null
+                        else -> {}
                     }
                     webViewHolder.get(command.site)?.apply {
                         onResume()
@@ -479,7 +431,7 @@ fun BrowserWorkspace(
                     when (command.site) {
                         SiteTarget.PR_SOCIAL -> prErrorMessage = null
                         SiteTarget.INSTAGRAM -> igErrorMessage = null
-                        SiteTarget.TIKTOK -> ttErrorMessage = null
+                        else -> {}
                     }
                     webViewHolder.get(command.site)?.loadUrl(command.site.homeUrl)
                 }
@@ -515,8 +467,6 @@ fun BrowserWorkspace(
             autoRunnerState.isRunning
         (webViewHolder.igWebView as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground =
             autoRunnerState.isRunning
-        (webViewHolder.ttWebView as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground =
-            autoRunnerState.isRunning
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -532,7 +482,6 @@ fun BrowserWorkspace(
                     listOfNotNull(
                         webViewHolder.prWebView,
                         webViewHolder.igWebView,
-                        webViewHolder.ttWebView,
                     ).forEach { wv ->
                         (wv as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground = true
                         wv.onResume()
@@ -570,7 +519,7 @@ fun BrowserWorkspace(
                     when (site) {
                         SiteTarget.PR_SOCIAL -> prErrorMessage = null
                         SiteTarget.INSTAGRAM -> igErrorMessage = null
-                        SiteTarget.TIKTOK -> ttErrorMessage = null
+                        else -> {}
                     }
                     webViewHolder.get(site)?.let { wv ->
                         wv.post {
@@ -593,23 +542,15 @@ fun BrowserWorkspace(
     val activeError = when (activeSite) {
         SiteTarget.PR_SOCIAL -> prErrorMessage
         SiteTarget.INSTAGRAM -> igErrorMessage
-        SiteTarget.TIKTOK -> ttErrorMessage
+        else -> null
     }
     val activeAccent = when (activeSite) {
         SiteTarget.PR_SOCIAL -> PrSocialBlue
         SiteTarget.INSTAGRAM -> InstagramMagenta
-        SiteTarget.TIKTOK -> TikTokCyan
+        else -> Color.Gray
     }
-    val availableSites = remember(uiState.isInstagramConnected, uiState.isTikTokConnected) {
-        buildList {
-            add(SiteTarget.PR_SOCIAL)
-            if (uiState.isInstagramConnected || !uiState.isTikTokConnected) {
-                add(SiteTarget.INSTAGRAM)
-            }
-            if (uiState.isTikTokConnected) {
-                add(SiteTarget.TIKTOK)
-            }
-        }
+    val availableSites = remember {
+        listOf(SiteTarget.PR_SOCIAL, SiteTarget.INSTAGRAM)
     }
     val matchingQuickScripts = remember(scripts, activeSite) {
         scripts.filter { it.isEnabled && ScriptTarget.fromKey(it.targetSite).matches(activeSite) }
@@ -704,6 +645,18 @@ fun BrowserWorkspace(
                     }
 
                     IconButton(
+                        onClick = { onOpenCookieManager(activeSite) },
+                        modifier = Modifier.testTag("browser_cookie_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Key,
+                            contentDescription = "Connecter avec Cookie",
+                            tint = RoyaleGoldBright,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    IconButton(
                         onClick = { onSendCommand(BrowserCommand.Reload(activeSite)) },
                         modifier = Modifier.testTag("browser_reload_button"),
                     ) {
@@ -795,8 +748,6 @@ fun BrowserWorkspace(
         ) {
             val prIsActive = isVisible && activeSite == SiteTarget.PR_SOCIAL
             val igIsActive = isVisible && activeSite == SiteTarget.INSTAGRAM
-            val ttIsActive = isVisible && activeSite == SiteTarget.TIKTOK
-            val mountTikTokWebView = uiState.isTikTokConnected || activeSite == SiteTarget.TIKTOK
             val keepBothAwake = autoRunnerState.isRunning
 
             key(prGeneration) {
@@ -918,69 +869,6 @@ fun BrowserWorkspace(
                         }
                     },
                 )
-            }
-
-            // Lazily mount TikTok WebView ONLY when TikTok is connected or explicitly opened
-            if (mountTikTokWebView) {
-                key(ttGeneration) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            RestrictedWebViewFactory.create(
-                                context = ctx,
-                                site = SiteTarget.TIKTOK,
-                                attachScriptBridge = true,
-                                useSoftwareRendering = effectiveSoftwareMode,
-                                disableDataSaver = false,
-                                callbacks = callbacks,
-                            ).also {
-                                it.keepAwakeInBackground = keepBothAwake
-                                webViewHolder.ttWebView = it
-                                it.visibility = if (ttIsActive) View.VISIBLE else View.INVISIBLE
-                                if (ttIsActive || keepBothAwake) {
-                                    it.onResume()
-                                    it.resumeTimers()
-                                } else {
-                                    it.onPause()
-                                }
-                                it.loadUrl(ttPendingUrl)
-                                it.tag = ttIsActive to keepBothAwake
-                            }
-                        },
-                        update = { view ->
-                            val desired = ttIsActive to keepBothAwake
-                            val prev = view.tag as? Pair<*, *>
-                            if (prev != desired) {
-                                view.visibility = if (ttIsActive) View.VISIBLE else View.INVISIBLE
-                                view.isFocusable = ttIsActive
-                                view.isFocusableInTouchMode = ttIsActive
-                                view.importantForAccessibility = if (ttIsActive) {
-                                    View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                                } else {
-                                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                                }
-                                (view as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground =
-                                    keepBothAwake
-                                if (ttIsActive || keepBothAwake) {
-                                    if (ttIsActive && !keepBothAwake && view.url.isNullOrBlank()) {
-                                        view.loadUrl(ttPendingUrl)
-                                    }
-                                    view.onResume()
-                                    view.resumeTimers()
-                                } else {
-                                    view.onPause()
-                                }
-                                view.tag = desired
-                            }
-                        },
-                        onRelease = { view ->
-                            RestrictedWebViewFactory.safeDestroy(view)
-                            if (webViewHolder.ttWebView === view) {
-                                webViewHolder.ttWebView = null
-                            }
-                        },
-                    )
-                }
             }
 
             // Compact non-blocking recovery pill if a page stays black or slow (especially ?mtn)
@@ -1211,7 +1099,7 @@ fun BrowserWorkspace(
                                     when (activeSite) {
                                         SiteTarget.PR_SOCIAL -> prErrorMessage = null
                                         SiteTarget.INSTAGRAM -> igErrorMessage = null
-                                        SiteTarget.TIKTOK -> ttErrorMessage = null
+                                        else -> {}
                                     }
                                 },
                                 modifier = Modifier.height(48.dp),
@@ -1266,30 +1154,16 @@ fun BrowserWorkspace(
                             showMenuSheet = false
                         },
                     )
-                    if (uiState.isInstagramConnected || activeSite == SiteTarget.INSTAGRAM || !uiState.isTikTokConnected) {
-                        SiteSwitchPill(
-                            label = "Instagram",
-                            accent = InstagramMagenta,
-                            selected = activeSite == SiteTarget.INSTAGRAM,
-                            modifier = Modifier.weight(1f).testTag("menu_tab_instagram"),
-                            onClick = {
-                                onSelectSite(SiteTarget.INSTAGRAM)
-                                showMenuSheet = false
-                            },
-                        )
-                    }
-                    if (uiState.isTikTokConnected || activeSite == SiteTarget.TIKTOK) {
-                        SiteSwitchPill(
-                            label = "TikTok",
-                            accent = TikTokCyan,
-                            selected = activeSite == SiteTarget.TIKTOK,
-                            modifier = Modifier.weight(1f).testTag("menu_tab_tiktok"),
-                            onClick = {
-                                onSelectSite(SiteTarget.TIKTOK)
-                                showMenuSheet = false
-                            },
-                        )
-                    }
+                    SiteSwitchPill(
+                        label = "Instagram",
+                        accent = InstagramMagenta,
+                        selected = activeSite == SiteTarget.INSTAGRAM,
+                        modifier = Modifier.weight(1f).testTag("menu_tab_instagram"),
+                        onClick = {
+                            onSelectSite(SiteTarget.INSTAGRAM)
+                            showMenuSheet = false
+                        },
+                    )
                 }
 
                 // Compact PR SRY Control Card
@@ -1316,8 +1190,7 @@ fun BrowserWorkspace(
                                         autoRunnerState.isRunning && autoRunnerState.isNightModeActive ->
                                             "PR SRY Nuit · Cycle #${autoRunnerState.cycleNumber.coerceAtLeast(1)}"
                                         autoRunnerState.isRunning -> "PR SRY · Cycle #${autoRunnerState.cycleNumber.coerceAtLeast(1)}"
-                                        uiState.isTikTokConnected -> "PR SRY · Bêta ${autoRunnerState.networkPriority.label}"
-                                        else -> "PR SRY · Cycle 45 → Pause 25 min"
+                                        else -> "PR SRY · API Direct PR.SOCIAL + IG"
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary,
@@ -1329,12 +1202,8 @@ fun BrowserWorkspace(
                                             "${if (autoRunnerState.isNightModeActive) "Pause Nuit 11 min" else "Pause 25 min"} · ${AutoTaskEngine.formatCountdownMmSs(autoRunnerState.batchRestRemainingSeconds)}"
                                         autoRunnerState.isRunning ->
                                             "${autoRunnerState.phase.label} · ${AutoTaskEngine.formatCycleBadge(autoRunnerState)}"
-                                        uiState.isTikTokConnected && uiState.isInstagramConnected ->
-                                            "TikTok d'abord puis bascule auto vers Instagram"
-                                        uiState.isTikTokConnected ->
-                                            "Bêta TikTok Abonné & J'aime automatique"
                                         else ->
-                                            "45 tâches puis pause 25 min (pauses PR.SOCIAL respectées)"
+                                            "45 tâches puis pause 25 min · API Directe Python"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
@@ -1393,50 +1262,6 @@ fun BrowserWorkspace(
                                         .weight(1f)
                                         .height(48.dp),
                                 )
-                            }
-                        }
-
-                        // Network priority selector when TikTok Beta is connected
-                        if (uiState.isTikTokConnected) {
-                            val priorityOptions = if (uiState.isInstagramConnected) {
-                                NetworkPriority.entries
-                            } else {
-                                listOf(NetworkPriority.TIKTOK_ONLY)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                priorityOptions.forEach { priority ->
-                                    val isTikTokPriority = priority != NetworkPriority.INSTAGRAM_ONLY
-                                    FilterChip(
-                                        selected = autoRunnerState.networkPriority == priority,
-                                        onClick = { onNetworkPriorityChange(priority) },
-                                        label = {
-                                            Text(
-                                                text = if (priority == NetworkPriority.TIKTOK_FIRST) {
-                                                    "TT d'abord"
-                                                } else if (priority == NetworkPriority.TIKTOK_ONLY) {
-                                                    "TikTok seul"
-                                                } else {
-                                                    "IG seul"
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = if (isTikTokPriority) TikTokContainer else EmeraldContainer,
-                                            selectedLabelColor = if (isTikTokPriority) TikTokCyan else EmeraldText,
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("menu_priority_${priority.name.lowercase()}"),
-                                    )
-                                }
                             }
                         }
 

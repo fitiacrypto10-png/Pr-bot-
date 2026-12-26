@@ -418,7 +418,6 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                             onStartRunner = startRunnerWithNotificationCheck,
                             onStopRunner = viewModel::stopAutoRunner,
                             onModeChange = viewModel::setTaskMode,
-                            onNetworkPriorityChange = viewModel::setNetworkPriority,
                             onCooldownChange = viewModel::setCooldownSeconds,
                             onToggleRunnerPanel = viewModel::toggleRunnerPanel,
                             onRefreshLiveData = viewModel::refreshLiveData,
@@ -595,7 +594,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                     isConnected = when (targetSite) {
                         SiteTarget.PR_SOCIAL -> uiState.isPrSocialConnected
                         SiteTarget.INSTAGRAM -> uiState.isInstagramConnected
-                        SiteTarget.TIKTOK -> uiState.isTikTokConnected
+                        else -> false
                     },
                     useSoftwareRendering = uiState.webViewSoftwareMode,
                     lastBlockedHost = uiState.lastBlockedBannerHost,

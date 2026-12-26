@@ -123,8 +123,6 @@ import com.example.ui.theme.RoyaleGold
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
-import com.example.ui.theme.TikTokContainer
-import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.WarnAmber
 import com.example.ui.theme.WarnAmberContainer
 import java.text.SimpleDateFormat
@@ -731,8 +729,8 @@ private fun ScriptCard(
     val (targetBg, targetFg) = when (target) {
         ScriptTarget.PR_SOCIAL -> PrSocialBlueContainer to PrSocialBlue
         ScriptTarget.INSTAGRAM -> InstagramContainer to InstagramMagenta
-        ScriptTarget.TIKTOK -> TikTokContainer to TikTokCyan
         ScriptTarget.BOTH -> EmeraldContainer to EmeraldText
+        else -> ObsidianSurface to Color.White
     }
     val formatter = remember { SimpleDateFormat("HH:mm", Locale.FRANCE) }
 
@@ -1055,8 +1053,8 @@ fun ScriptEditorModal(
                         val accent = when (option) {
                             ScriptTarget.PR_SOCIAL -> PrSocialBlue
                             ScriptTarget.INSTAGRAM -> InstagramMagenta
-                            ScriptTarget.TIKTOK -> TikTokCyan
                             ScriptTarget.BOTH -> EmeraldPrimary
+                            else -> Color.Gray
                         }
                         Surface(
                             color = if (selected) accent.copy(alpha = 0.2f) else ObsidianSurface,

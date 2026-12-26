@@ -68,7 +68,6 @@ import com.example.ui.theme.RoyaleGold
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
-import com.example.ui.theme.TikTokCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -412,5 +411,5 @@ fun CookieManagerSheet(
 private fun siteAccent(site: SiteTarget): Color = when (site) {
     SiteTarget.PR_SOCIAL -> PrSocialBlue
     SiteTarget.INSTAGRAM -> InstagramMagenta
-    SiteTarget.TIKTOK -> TikTokCyan
+    else -> Color.Gray
 }
