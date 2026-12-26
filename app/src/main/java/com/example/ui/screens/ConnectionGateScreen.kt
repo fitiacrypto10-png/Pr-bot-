@@ -436,8 +436,9 @@ fun ConnectionGateScreen(
                         .height(48.dp)
                         .testTag("gate_cookie_manager_button"),
                 ) {
+                    val multiLocked = com.example.ui.MainViewModel.MULTI_ACCOUNT_LOCKED
                     Icon(
-                        imageVector = Icons.Filled.Key,
+                        imageVector = if (multiLocked) Icons.Filled.Lock else Icons.Filled.Key,
                         contentDescription = null,
                         tint = RoyaleGoldBright,
                         modifier = Modifier.size(18.dp),
@@ -445,6 +446,7 @@ fun ConnectionGateScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = when {
+                            multiLocked -> "Multi-compte · Bientôt"
                             uiState.activeBrowserSlot.isTemporary ->
                                 "Multi-compte avec cookies · ${uiState.activeBrowserSlot.shortLabel}"
                             uiState.readyMultiCount > 0 ->

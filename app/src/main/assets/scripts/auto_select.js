@@ -150,6 +150,105 @@
       return fm ? fm[0] : '';
     }
 
+    var otherNetworkIconRe = /\b(?:tik\s*tok|you\s*tube|youtu\.be|face\s*book|fb\.com|fb\.watch|twitter|x\.com|t\.me|tele\s*gram|threads|snap\s*chat|linked\s*in|reddit|pinterest|discord|spotify|twitch|vkontakte|vk\.com|rumble|kick)\b/i;
+    var instagramIconRe = /\b(?:instagram|ig_icon|insta)\b|instagram\.com/i;
+    var lockedHighRewardRe = /R[ée]mun[ée]ration plus [ée]lev[ée]e|d[ée]bloqu[ée]es? au niveau|Higher reward|unlocked at level/i;
+
+    function collectElementMarkers(el) {
+      if (!el) return '';
+      var parts = [];
+      try {
+        if (el.getAttribute) {
+          parts.push(
+            el.getAttribute('aria-label') || '',
+            el.getAttribute('title') || '',
+            el.getAttribute('data-platform') || '',
+            el.getAttribute('data-network') || '',
+            el.getAttribute('data-social') || '',
+            el.getAttribute('href') || '',
+            el.getAttribute('class') || ''
+          );
+        }
+      } catch (e0) {}
+      try {
+        var nodes = el.querySelectorAll ? el.querySelectorAll('img, svg, use, a[href], [data-platform], [data-network], [data-social], [aria-label]') : [];
+        var limit = Math.min(nodes.length, 30);
+        for (var ni = 0; ni < limit; ni++) {
+          var n = nodes[ni];
+          if (!n || !n.getAttribute) continue;
+          parts.push(
+            n.getAttribute('alt') || '',
+            n.getAttribute('src') || '',
+            n.getAttribute('href') || '',
+            n.getAttribute('xlink:href') || '',
+            n.getAttribute('aria-label') || '',
+            n.getAttribute('title') || '',
+            n.getAttribute('data-platform') || '',
+            n.getAttribute('data-network') || '',
+            n.getAttribute('data-social') || '',
+            n.getAttribute('class') || ''
+          );
+          if (n.tagName && n.tagName.toLowerCase() === 'svg') {
+            var svgTitle = n.querySelector && n.querySelector('title');
+            if (svgTitle && svgTitle.textContent) parts.push(svgTitle.textContent);
+          }
+        }
+      } catch (e1) {}
+      return parts.join(' ');
+    }
+
+    function hasInstagramGradientIcon(el) {
+      if (!el || !el.querySelectorAll) return false;
+      try {
+        var svgs = el.querySelectorAll('svg linearGradient stop, svg radialGradient stop');
+        var hasWarm = false;
+        var hasMagenta = false;
+        for (var i = 0; i < svgs.length; i++) {
+          var c = String(svgs[i].getAttribute('stop-color') || (svgs[i].style && svgs[i].style.stopColor) || '').toLowerCase();
+          if (/#f[0-9a-f]{5}|#e[0-9a-f]{5}|orange|yellow/.test(c)) hasWarm = true;
+          if (/#(?:c|d|e|8|9)[0-9a-f]{5}|magenta|purple|pink/.test(c)) hasMagenta = true;
+        }
+        if (hasWarm && hasMagenta) return true;
+        var boxes = el.querySelectorAll('div, span, img');
+        var lim = Math.min(boxes.length, 20);
+        for (var bi = 0; bi < lim; bi++) {
+          var bg = getComputedStyle(boxes[bi]).backgroundImage || '';
+          if (bg.indexOf('gradient') >= 0 && /(?:240|245|250|253|254|221|225|193|131)/.test(bg)) {
+            return true;
+          }
+        }
+      } catch (e) {}
+      return false;
+    }
+
+    function detectCardPlatform(card, fallbackBtn) {
+      var target = card || fallbackBtn;
+      if (!target) return 'unknown';
+      var cardText = (target.innerText || target.textContent || '').replace(/\s+/g, ' ').trim();
+      if (lockedHighRewardRe.test(cardText)) return 'locked';
+      var titleMatch = cardText.match(anyTaskTitleRe);
+      var titleText = titleMatch ? titleMatch[0] : '';
+      var markers = collectElementMarkers(target);
+
+      // Explicit other-network title or icon/href/metadata ALWAYS disqualifies the card!
+      if (titleText && otherNetworkRe.test(titleText)) return 'other';
+      if (otherNetworkIconRe.test(markers) && !instagramIconRe.test(titleText)) return 'other';
+      if (otherNetworkIconRe.test(cardText) && !instagramIconRe.test(titleText)) return 'other';
+      if (otherNetworkRe.test(cardText) && !targetTaskTitleRe.test(cardText)) return 'other';
+
+      // Positive Instagram detection by title OR card icon/metadata/gradient
+      if (targetTaskTitleRe.test(titleText || cardText)) {
+        if (otherNetworkIconRe.test(markers) && !instagramIconRe.test(markers) && !hasInstagramGradientIcon(target)) {
+          return 'other';
+        }
+        return 'instagram';
+      }
+      if (instagramIconRe.test(markers) || hasInstagramGradientIcon(target)) {
+        return 'instagram';
+      }
+      return 'unknown';
+    }
+
     function findTaskCard(btn) {
       var cur = btn;
       var best = btn;
@@ -158,10 +257,11 @@
         if (!parent || parent === document.body || parent === document.documentElement) break;
         var pt = (parent.innerText || '').replace(/\s+/g, ' ').trim();
         if (pt.length > 420) break;
+        if (/Tous les r[ée]seaux|All networks/i.test(pt)) break;
         var taskMatches = pt.match(/(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏]+/gi);
         if (taskMatches && taskMatches.length > 1) break;
         best = parent;
-        if (/\$\s*\d+[.,]\d+/.test(pt) && pt.length >= 25) {
+        if (/\$\s*\d+[.,]\d+/.test(pt) && pt.length >= 20) {
           return parent;
         }
         cur = parent;
@@ -354,15 +454,10 @@
       return JSON.stringify({ r: 'closed' });
     }
 
-    // Force PR.SOCIAL onto the active target filter tab before scanning tasks or Continuer buttons!
-    if (trySelectInstagramTab()) {
-      window.__pbScroll = 0;
-      window.__pbSorted = 0;
-      window.__pbSortAttempts = 0;
-      return JSON.stringify({ r: 'scrolled', tab: 'instagram' });
-    }
+    // Stay directly on the "Tous" tab (no wasted round-trips switching to the Instagram filter tab on reload!)
+    // Strict per-card icon + title filtering below picks ONLY Instagram tasks and ignores YouTube/TikTok/X/etc.
 
-    // Tache en cours : Continuer / Continue UNIQUEMENT si la carte appartient explicitement au reseau cible (Follow/Like)!
+    // Tache en cours : Continuer / Continue UNIQUEMENT si la carte appartient explicitement a Instagram (icone + titre)!
     if (!window.__pbSkipContinue) {
       var allElsCont = els();
       var contAllowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !window.__pbAllowLike;
@@ -374,11 +469,12 @@
         if (!/\b(?:Continuer|Continue)\b/i.test(cLbl)) continue;
         var cCard = findTaskCard(cBtn);
         var cCardText = cCard ? (cCard.innerText || '').replace(/\s+/g, ' ').trim() : cLbl;
+        var cPlatform = detectCardPlatform(cCard, cBtn);
+        if (cPlatform !== 'instagram' || screenshotTaskRe.test(cCardText)) {
+          continue; // Never reopen YouTube / TikTok / X / LinkedIn / locked / screenshot tasks!
+        }
         var cTitleMatch = cCardText.match(anyTaskTitleRe);
         var cTitle = cTitleMatch ? cTitleMatch[0] : cCardText;
-        if (otherNetworkRe.test(cTitle) || screenshotTaskRe.test(cCardText)) {
-          continue; // Never reopen LinkedIn / TikTok / X / screenshot tasks!
-        }
         var cIsFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(cTitle);
         var cIsLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(cTitle) && !cIsFollow;
         if ((!cIsFollow && !cIsLike) || (cIsFollow && !contAllowFollow) || (cIsLike && !contAllowLike)) {
@@ -768,8 +864,8 @@
 
       var card = findTaskCard(b);
       var cardText = card ? (card.innerText || '').replace(/\s+/g, ' ').trim() : t;
-      var cardTitleMatch = cardText.match(anyTaskTitleRe);
-      if ((cardTitleMatch && otherNetworkRe.test(cardTitleMatch[0])) || screenshotTaskRe.test(cardText)) {
+      var cardPlatform = detectCardPlatform(card, b);
+      if (cardPlatform !== 'instagram' || screenshotTaskRe.test(cardText) || lockedHighRewardRe.test(cardText)) {
         continue;
       }
       var priceMatch = cardText.match(/\$\s*(\d+[.,]\d+)/);

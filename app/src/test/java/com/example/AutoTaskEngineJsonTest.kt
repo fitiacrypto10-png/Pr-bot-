@@ -575,10 +575,11 @@ class AutoTaskEngineJsonTest {
         }
 
         val select = readFile("src/main/assets/scripts/auto_select.js")
-        assertTrue("auto_select must auto-select the Instagram filter tab", select.contains("function trySelectInstagramTab()"))
+        assertTrue("auto_select must detect card platform icon/markers directly in Tous", select.contains("function detectCardPlatform(card, fallbackBtn)"))
+        assertTrue("auto_select must stay on the Tous tab without calling trySelectInstagramTab()", !select.contains("if (trySelectInstagramTab())"))
         assertTrue("auto_select must check open task panel heading", select.contains("function findOpenTaskPanel()"))
-        assertTrue("auto_select must reject LinkedIn/TikTok/screenshot tasks", select.contains("Linked\\s*In") && select.contains("Tik\\s*Tok") && select.contains("screenshotTaskRe"))
-        assertTrue("auto_select must filter Continuer buttons to Instagram only", select.contains("Never reopen LinkedIn / TikTok / X / screenshot tasks!"))
+        assertTrue("auto_select must reject LinkedIn/TikTok/locked/screenshot tasks", select.contains("Linked\\s*In") && select.contains("Tik\\s*Tok") && select.contains("screenshotTaskRe") && select.contains("lockedHighRewardRe"))
+        assertTrue("auto_select must filter Continuer buttons to Instagram only", select.contains("cPlatform !== 'instagram' || screenshotTaskRe.test(cCardText)"))
         assertTrue("auto_select must support inner container scroll for end-of-list refresh", select.contains("didInnerScroll"))
 
         val panel = readFile("src/main/assets/scripts/auto_panel.js")

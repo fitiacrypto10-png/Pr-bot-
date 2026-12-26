@@ -62,10 +62,16 @@ class GateFlowTest {
                 BrowserSlot.MULTI_2 to multi2Incomplete,
             ),
         )
-        assertTrue(stateWithMulti.canUnlockBrowser)
+        if (com.example.ui.MainViewModel.MULTI_ACCOUNT_LOCKED) {
+            assertFalse(stateWithMulti.canUnlockBrowser)
+            assertEquals(BrowserSlot.PRINCIPAL, stateWithMulti.effectiveStartSlot)
+            assertTrue(stateWithMulti.readySlots.isEmpty())
+        } else {
+            assertTrue(stateWithMulti.canUnlockBrowser)
+            assertEquals(BrowserSlot.MULTI_1, stateWithMulti.effectiveStartSlot)
+        }
         assertEquals(1, stateWithMulti.readyMultiCount)
         assertEquals(2, stateWithMulti.configuredMultiCount)
-        assertEquals(BrowserSlot.MULTI_1, stateWithMulti.effectiveStartSlot)
 
         // Expired temporary session cookie revokes readiness until re-pasted
         val expiredMulti1 = multi1Ready.copy(prSessionExpired = true)

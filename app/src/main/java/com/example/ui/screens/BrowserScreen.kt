@@ -1416,21 +1416,30 @@ fun BrowserWorkspace(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                                 BrowserSlot.entries.forEach { slot ->
-                                    val isRunningSlot = uiState.runningSlots.contains(slot)
-                                    val isReadySlot = uiState.readySlots.contains(slot)
+                                    val isLockedSlot = com.example.ui.MainViewModel.MULTI_ACCOUNT_LOCKED && slot.isTemporary
+                                    val isRunningSlot = !isLockedSlot && uiState.runningSlots.contains(slot)
+                                    val isReadySlot = !isLockedSlot && uiState.readySlots.contains(slot)
                                     val count = uiState.slotRunnerStates[slot]?.completedInSession ?: 0
                                     Surface(
-                                        color = if (isRunningSlot) EmeraldContainer else ObsidianBg,
+                                        color = when {
+                                            isRunningSlot -> EmeraldContainer
+                                            isLockedSlot -> RoyaleGoldContainer.copy(alpha = 0.22f)
+                                            else -> ObsidianBg
+                                        },
                                         shape = RoundedCornerShape(10.dp),
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isRunningSlot) EmeraldPrimary else ObsidianBorder,
+                                            when {
+                                                isRunningSlot -> EmeraldPrimary
+                                                isLockedSlot -> RoyaleGold.copy(alpha = 0.48f)
+                                                else -> ObsidianBorder
+                                            },
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(48.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .clickable(enabled = isReadySlot || isRunningSlot) {
+                                            .clickable(enabled = isLockedSlot || isReadySlot || isRunningSlot) {
                                                 onToggleSlotRunner(slot)
                                             }
                                             .testTag("menu_slot_toggle_${slot.id.lowercase()}"),
@@ -1443,25 +1452,34 @@ fun BrowserWorkspace(
                                             Text(
                                                 text = slot.shortLabel.replace("Navigateur ", "Nav "),
                                                 style = MaterialTheme.typography.labelMedium,
-                                                color = if (isRunningSlot) EmeraldText else TextPrimary,
+                                                color = when {
+                                                    isRunningSlot -> EmeraldText
+                                                    isLockedSlot -> RoyaleGoldBright
+                                                    else -> TextPrimary
+                                                },
                                                 maxLines = 1,
                                             )
                                             Text(
                                                 text = when {
+                                                    isLockedSlot -> "Bientôt"
                                                     isRunningSlot -> "Actif · $count"
                                                     isReadySlot -> "Lancer"
                                                     else -> "Vide"
                                                 },
                                                 fontFamily = JetBrainsMonoFontFamily,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (isRunningSlot) EmeraldPrimary else TextTertiary,
+                                                color = when {
+                                                    isRunningSlot -> EmeraldPrimary
+                                                    isLockedSlot -> RoyaleGold
+                                                    else -> TextTertiary
+                                                },
                                                 maxLines = 1,
                                             )
                                         }
                                     }
                                 }
                             }
-                            if (uiState.readySlots.size > 1) {
+                            if (!com.example.ui.MainViewModel.MULTI_ACCOUNT_LOCKED && uiState.readySlots.size > 1) {
                                 OutlinedButton(
                                     onClick = {
                                         showMenuSheet = false
@@ -1734,15 +1752,20 @@ fun BrowserWorkspace(
                         .height(48.dp)
                         .testTag("menu_cookie_manager_button"),
                 ) {
+                    val multiLocked = com.example.ui.MainViewModel.MULTI_ACCOUNT_LOCKED
                     Icon(
-                        imageVector = Icons.Filled.Key,
+                        imageVector = if (multiLocked) Icons.Filled.Lock else Icons.Filled.Key,
                         contentDescription = null,
                         tint = RoyaleGoldBright,
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Multi-compte avec cookies · ${uiState.activeBrowserSlot.shortLabel}",
+                        text = if (multiLocked) {
+                            "Multi-compte · Bientôt"
+                        } else {
+                            "Multi-compte avec cookies · ${uiState.activeBrowserSlot.shortLabel}"
+                        },
                         color = TextPrimary,
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,

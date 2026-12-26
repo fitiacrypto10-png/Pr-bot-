@@ -77,6 +77,7 @@ import com.example.ui.components.BubbleCapabilities
 import com.example.ui.components.CookieManagerSheet
 import com.example.ui.components.FloatingAssistantBubbleOverlay
 import com.example.ui.components.CreatorSupportDialog
+import com.example.ui.components.MultiAccountLockedDonationDialog
 import com.example.ui.components.UpdateAnnouncementDialog
 import com.example.ui.screens.AccountLoginModal
 import com.example.ui.screens.BlockedDomainsSheet
@@ -296,6 +297,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             !uiState.isEditorOpen &&
             uiState.activeLoginSheet == null &&
             !uiState.showCookieManager &&
+            !uiState.showMultiAccountLockedDialog &&
             (!uiState.isBrowserUnlocked || uiState.activeMainTab == MainTab.BROWSER)
     ) {
         (context as? Activity)?.moveTaskToBack(true)
@@ -306,7 +308,8 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             uiState.activeMainTab != MainTab.BROWSER &&
             !uiState.isEditorOpen &&
             uiState.activeLoginSheet == null &&
-            !uiState.showCookieManager
+            !uiState.showCookieManager &&
+            !uiState.showMultiAccountLockedDialog
     ) {
         viewModel.selectMainTab(MainTab.BROWSER)
     }
@@ -335,7 +338,8 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     val noModalOpen = uiState.activeLoginSheet == null &&
         !uiState.isEditorOpen &&
         !uiState.showBlockedSheet &&
-        !uiState.showCookieManager
+        !uiState.showCookieManager &&
+        !uiState.showMultiAccountLockedDialog
     val isBrowserTabActive = uiState.isBrowserUnlocked && uiState.activeMainTab == MainTab.BROWSER
     val supportsAppBackdrop = BubbleCapabilities.effectiveBackdropBlur(uiState.bubbleForceClassic) &&
         uiState.bubbleEnabled &&
@@ -510,7 +514,9 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         isRunnerRunning = autoRunnerState.isRunning,
                         canDrawOverlays = canDrawOverlays,
                         isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
-                        backdropEffectsEnabled = uiState.activeLoginSheet == null && !uiState.showCookieManager,
+                        backdropEffectsEnabled = uiState.activeLoginSheet == null &&
+                            !uiState.showCookieManager &&
+                            !uiState.showMultiAccountLockedDialog,
                         onConnectClick = viewModel::openLoginSheet,
                         onOpenCookieManager = viewModel::openCookieManager,
                         onToggleBubbleEnabled = { enabled ->
@@ -725,6 +731,14 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                 },
                 onDeleteProfile = viewModel::deleteSavedCookieProfile,
                 onDismiss = viewModel::closeCookieManager,
+            )
+        }
+
+        // Locked Multi-compte notice + optional BNB Chain USDT creator donation dialog
+        if (uiState.showMultiAccountLockedDialog) {
+            MultiAccountLockedDonationDialog(
+                onDismiss = viewModel::dismissMultiAccountLockedDialog,
+                onAddressCopied = viewModel::showToast,
             )
         }
 

@@ -119,6 +119,7 @@ data class MainUiState(
     val updateFeedUrl: String = UpdateChecker.DEFAULT_FEED_URL,
     val autoUpdatePaused: Boolean = true,
     val showCookieManager: Boolean = false,
+    val showMultiAccountLockedDialog: Boolean = false,
     val cookieManagerSite: SiteTarget = SiteTarget.INSTAGRAM,
     val savedCookieProfileCount: Int = 0,
     val activeBrowserSlot: BrowserSlot = BrowserSlot.PRINCIPAL,
@@ -150,7 +151,8 @@ data class MainUiState(
         get() = BrowserSlot.entries.filter { slot ->
             when (slot) {
                 BrowserSlot.PRINCIPAL -> isPrincipalReady
-                BrowserSlot.MULTI_1, BrowserSlot.MULTI_2 -> slotStatuses[slot]?.isReady == true
+                BrowserSlot.MULTI_1, BrowserSlot.MULTI_2 ->
+                    !MainViewModel.MULTI_ACCOUNT_LOCKED && slotStatuses[slot]?.isReady == true
             }
         }
 
@@ -158,10 +160,16 @@ data class MainUiState(
         get() = runningSlots.size
 
     val readyMultiSlot: BrowserSlot?
-        get() = BrowserSlot.multiSlots.firstOrNull { slotStatuses[it]?.isReady == true }
+        get() = if (MainViewModel.MULTI_ACCOUNT_LOCKED) {
+            null
+        } else {
+            BrowserSlot.multiSlots.firstOrNull { slotStatuses[it]?.isReady == true }
+        }
 
     val effectiveStartSlot: BrowserSlot
-        get() = if (activeBrowserSlot == BrowserSlot.PRINCIPAL && !isPrincipalReady && readyMultiSlot != null) {
+        get() = if (MainViewModel.MULTI_ACCOUNT_LOCKED) {
+            BrowserSlot.PRINCIPAL
+        } else if (activeBrowserSlot == BrowserSlot.PRINCIPAL && !isPrincipalReady && readyMultiSlot != null) {
             readyMultiSlot!!
         } else {
             activeBrowserSlot
@@ -174,7 +182,11 @@ data class MainUiState(
         get() = BrowserSlot.multiSlots.count { slotStatuses[it]?.hasAnyData == true }
 
     val canUnlockBrowser: Boolean
-        get() = isPrincipalReady || activeSlotReady || readyMultiSlot != null
+        get() = if (MainViewModel.MULTI_ACCOUNT_LOCKED) {
+            isPrincipalReady
+        } else {
+            isPrincipalReady || activeSlotReady || readyMultiSlot != null
+        }
 
     val activeTabState: BrowserTabState
         get() = when (activeBrowserSite) {
@@ -630,7 +642,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             autoTaskEngine.start()
             startedLabels.add(BrowserSlot.PRINCIPAL.shortLabel)
         }
-        val multiReady = ready.filter { it.isTemporary }
+        val multiReady = if (MULTI_ACCOUNT_LOCKED) emptyList() else ready.filter { it.isTemporary }
         if (multiReady.isNotEmpty()) {
             val startedMulti = multiCoordinator.startSlots(multiReady)
             startedLabels.addAll(startedMulti.map { it.shortLabel })
@@ -662,6 +674,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 autoTaskEngine.start()
                 showToast("Principal démarré (tes scripts WebView)")
             }
+            return
+        }
+        if (MULTI_ACCOUNT_LOCKED && slot.isTemporary) {
+            _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
             return
         }
         if (multiCoordinator.runningSlots.value.contains(slot)) {
@@ -1179,7 +1195,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshDetectedSessions() {
-        val activeSlot = BrowserSlot.fromId(sessionPrefs.activeBrowserSlotId)
+        val rawActiveSlot = BrowserSlot.fromId(sessionPrefs.activeBrowserSlotId)
+        val activeSlot = if (MULTI_ACCOUNT_LOCKED && rawActiveSlot.isTemporary) {
+            sessionPrefs.activeBrowserSlotId = BrowserSlot.PRINCIPAL.id
+            BrowserSlot.PRINCIPAL
+        } else {
+            rawActiveSlot
+        }
         val checkLivePrincipal = cookieStore.isMultiProfileSupported() || activeSlot == BrowserSlot.PRINCIPAL
         val cm = if (checkLivePrincipal) cookieStore.resolveCookieManager(BrowserSlot.PRINCIPAL) else null
         val prCookies = try { cm?.getCookie(SiteTarget.PR_SOCIAL.homeUrl) } catch (_: Exception) { null }
@@ -1219,6 +1241,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectBrowserSlot(slot: BrowserSlot) {
+        if (MULTI_ACCOUNT_LOCKED && slot.isTemporary) {
+            _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
+            return
+        }
         val previousSlot = _uiState.value.activeBrowserSlot
         if (previousSlot == slot) {
             _uiState.update { it.copy(slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs)) }
@@ -1336,6 +1362,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startSlotFromCookieManager(slot: BrowserSlot) {
+        if (MULTI_ACCOUNT_LOCKED && slot.isTemporary) {
+            _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
+            return
+        }
         val status = cookieStore.buildSlotStatus(slot, sessionPrefs)
         if (!status.isReady) {
             val missing = buildList {
@@ -1377,6 +1407,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openCookieManager(site: SiteTarget = SiteTarget.INSTAGRAM) {
+        if (MULTI_ACCOUNT_LOCKED) {
+            _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
+            return
+        }
         _uiState.update {
             it.copy(
                 showCookieManager = true,
@@ -1388,6 +1422,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeCookieManager() {
         _uiState.update { it.copy(showCookieManager = false) }
+    }
+
+    fun dismissMultiAccountLockedDialog() {
+        _uiState.update { it.copy(showMultiAccountLockedDialog = false) }
     }
 
     fun reportSiteHttpAlert(site: SiteTarget, statusCode: Int, retryAfterHeader: String?) {
@@ -1582,7 +1620,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!snapshot.canUnlockBrowser) return
         cookieStore.snapshotPrincipalCookies(sessionPrefs)
 
-        val multiReady = snapshot.readySlots.filter { it.isTemporary }
+        val multiReady = if (MULTI_ACCOUNT_LOCKED) emptyList() else snapshot.readySlots.filter { it.isTemporary }
         if (multiReady.isNotEmpty() && !snapshot.isPrincipalReady) {
             if (!fromNightSchedule && sessionPrefs.nightModeEnabled) {
                 sessionPrefs.nightStoppedKey = ""
@@ -2094,6 +2132,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun showToast(message: String) {
         _uiState.update { it.copy(statusToast = message) }
+    }
+
+    companion object {
+        /** Temporarily locks Multi-compte access and displays the creator support donation dialog. */
+        const val MULTI_ACCOUNT_LOCKED = true
     }
 }
 
