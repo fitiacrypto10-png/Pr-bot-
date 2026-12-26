@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.data.BrowserSlot
+import com.example.data.BrowserSlotStatus
 import com.example.service.CreatorLinks
 import com.example.ui.MainUiState
 import org.junit.Assert.assertEquals
@@ -37,5 +39,43 @@ class GateFlowTest {
         assertFalse(bothConnected.isBrowserUnlocked)
         assertEquals(1, bothConnected.connectedSocialCount)
         assertEquals(2, bothConnected.connectedCount)
+    }
+
+    @Test
+    fun readyMultiCookieBrowserUnlocksHomeAndSelectsEffectiveStartSlot() {
+        val multi1Ready = BrowserSlotStatus(
+            slot = BrowserSlot.MULTI_1,
+            isPrConnected = true,
+            isIgConnected = true,
+        )
+        val multi2Incomplete = BrowserSlotStatus(
+            slot = BrowserSlot.MULTI_2,
+            isPrConnected = true,
+            isIgConnected = false,
+        )
+        val stateWithMulti = MainUiState(
+            isPrSocialConnected = false,
+            isInstagramConnected = false,
+            activeBrowserSlot = BrowserSlot.PRINCIPAL,
+            slotStatuses = mapOf(
+                BrowserSlot.MULTI_1 to multi1Ready,
+                BrowserSlot.MULTI_2 to multi2Incomplete,
+            ),
+        )
+        assertTrue(stateWithMulti.canUnlockBrowser)
+        assertEquals(1, stateWithMulti.readyMultiCount)
+        assertEquals(2, stateWithMulti.configuredMultiCount)
+        assertEquals(BrowserSlot.MULTI_1, stateWithMulti.effectiveStartSlot)
+
+        // Expired temporary session cookie revokes readiness until re-pasted
+        val expiredMulti1 = multi1Ready.copy(prSessionExpired = true)
+        val expiredState = stateWithMulti.copy(
+            slotStatuses = mapOf(
+                BrowserSlot.MULTI_1 to expiredMulti1,
+                BrowserSlot.MULTI_2 to multi2Incomplete,
+            ),
+        )
+        assertFalse(expiredMulti1.isReady)
+        assertFalse(expiredState.canUnlockBrowser)
     }
 }

@@ -11,12 +11,17 @@ import com.example.browser.AdminSecurity
 import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
 import com.example.browser.DataSaverPolicy
+import com.example.browser.MultiSlotTaskCoordinator
 import com.example.browser.NightModeScheduler
+import com.example.browser.PythonApiClient
+import com.example.browser.SlotCookieGateway
 import com.example.browser.TaskMode
 import com.example.browser.UpdateAnnouncement
 import com.example.browser.UpdateChecker
 import com.example.browser.WebViewAccessor
 import com.example.data.AppDatabase
+import com.example.data.BrowserSlot
+import com.example.data.BrowserSlotStatus
 import com.example.data.CookieAccountStore
 import com.example.data.ExecutionLogEntity
 import com.example.data.SavedCookieProfile
@@ -38,6 +43,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -110,6 +116,12 @@ data class MainUiState(
     val showCookieManager: Boolean = false,
     val cookieManagerSite: SiteTarget = SiteTarget.INSTAGRAM,
     val savedCookieProfileCount: Int = 0,
+    val activeBrowserSlot: BrowserSlot = BrowserSlot.PRINCIPAL,
+    val slotStatuses: Map<BrowserSlot, BrowserSlotStatus> = emptyMap(),
+    val domScriptsPaused: Boolean = true,
+    val useRapidJsonEngine: Boolean = true,
+    val runningSlots: Set<BrowserSlot> = emptySet(),
+    val slotRunnerStates: Map<BrowserSlot, AutoRunnerState> = emptyMap(),
 ) {
     val connectedSocialCount: Int
         get() = if (isInstagramConnected) 1 else 0
@@ -117,14 +129,52 @@ data class MainUiState(
     val connectedCount: Int
         get() = (if (isPrSocialConnected) 1 else 0) + connectedSocialCount
 
-    val canUnlockBrowser: Boolean
+    val isPrincipalReady: Boolean
         get() = isPrSocialConnected && isInstagramConnected
+
+    val activeSlotStatus: BrowserSlotStatus?
+        get() = slotStatuses[activeBrowserSlot]
+
+    val activeSlotReady: Boolean
+        get() = when (activeBrowserSlot) {
+            BrowserSlot.PRINCIPAL -> isPrincipalReady
+            BrowserSlot.MULTI_1, BrowserSlot.MULTI_2 -> activeSlotStatus?.isReady == true
+        }
+
+    val readySlots: List<BrowserSlot>
+        get() = BrowserSlot.entries.filter { slot ->
+            when (slot) {
+                BrowserSlot.PRINCIPAL -> isPrincipalReady
+                BrowserSlot.MULTI_1, BrowserSlot.MULTI_2 -> slotStatuses[slot]?.isReady == true
+            }
+        }
+
+    val runningSlotCount: Int
+        get() = runningSlots.size
+
+    val readyMultiSlot: BrowserSlot?
+        get() = BrowserSlot.multiSlots.firstOrNull { slotStatuses[it]?.isReady == true }
+
+    val effectiveStartSlot: BrowserSlot
+        get() = if (activeBrowserSlot == BrowserSlot.PRINCIPAL && !isPrincipalReady && readyMultiSlot != null) {
+            readyMultiSlot!!
+        } else {
+            activeBrowserSlot
+        }
+
+    val readyMultiCount: Int
+        get() = BrowserSlot.multiSlots.count { slotStatuses[it]?.isReady == true }
+
+    val configuredMultiCount: Int
+        get() = BrowserSlot.multiSlots.count { slotStatuses[it]?.hasAnyData == true }
+
+    val canUnlockBrowser: Boolean
+        get() = isPrincipalReady || activeSlotReady || readyMultiSlot != null
 
     val activeTabState: BrowserTabState
         get() = when (activeBrowserSite) {
             SiteTarget.PR_SOCIAL -> prTabState
             SiteTarget.INSTAGRAM -> igTabState
-            else -> igTabState
         }
 }
 
@@ -142,6 +192,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val savedCookieProfiles: StateFlow<List<SavedCookieProfile>> = cookieStore.profiles
 
     private val autoTaskEngine: AutoTaskEngine
+    private val pythonApiClient = PythonApiClient()
+    private val multiCoordinator: MultiSlotTaskCoordinator
     private var accessorRef: WebViewAccessor? = null
     private var pendingAutoStart: Boolean = false
     private var pendingAutoStartJob: kotlinx.coroutines.Job? = null
@@ -169,7 +221,96 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoTaskEngine.onPauseAnalysisChanged = { summary ->
             sessionPrefs.pauseAnalysisJson = summary.toJsonString()
         }
-        autoRunnerState = autoTaskEngine.state
+
+        multiCoordinator = MultiSlotTaskCoordinator(
+            scope = viewModelScope,
+            apiClient = pythonApiClient,
+            cookieGateway = object : SlotCookieGateway {
+                override fun getPrCookie(slot: BrowserSlot): String =
+                    cookieStore.resolveSlotCookieHeader(slot, SiteTarget.PR_SOCIAL, sessionPrefs)
+
+                override fun getIgCookie(slot: BrowserSlot): String =
+                    cookieStore.resolveSlotCookieHeader(slot, SiteTarget.INSTAGRAM, sessionPrefs)
+
+                override fun onCookiesUpdated(slot: BrowserSlot, site: SiteTarget, updatedCookie: String) {
+                    cookieStore.persistSlotUpdatedCookie(slot, site, updatedCookie, sessionPrefs)
+                }
+
+                override fun onSessionExpired(slot: BrowserSlot, site: SiteTarget, reason: String) {
+                    if (slot.isTemporary) {
+                        when (site) {
+                            SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrExpired(slot.id, true)
+                            SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgExpired(slot.id, true)
+                        }
+                        _uiState.update {
+                            it.copy(
+                                slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
+                                statusToast = "${slot.shortLabel} : ${site.displayName} expiré — à recoller",
+                            )
+                        }
+                    } else {
+                        when (site) {
+                            SiteTarget.PR_SOCIAL -> sessionPrefs.prSocialConfirmed = false
+                            SiteTarget.INSTAGRAM -> sessionPrefs.instagramConfirmed = false
+                        }
+                        _uiState.update {
+                            it.copy(
+                                isPrSocialConnected = if (site == SiteTarget.PR_SOCIAL) false else it.isPrSocialConnected,
+                                isInstagramConnected = if (site == SiteTarget.INSTAGRAM) false else it.isInstagramConnected,
+                                slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
+                                statusToast = "Principal : reconnexion ${site.displayName} requise",
+                            )
+                        }
+                    }
+                }
+            },
+            log = { level, source, site, message -> logEvent(level, source, site, message) },
+            onToast = { message -> showToast(message) },
+        )
+
+        autoRunnerState = combine(
+            autoTaskEngine.state,
+            multiCoordinator.slotStates,
+            multiCoordinator.runningSlots,
+            _uiState,
+        ) { domRunner, slotStates, runningSlots, ui ->
+            if (!ui.useRapidJsonEngine && domRunner.isRunning) {
+                domRunner
+            } else {
+                val activeSlotState = slotStates[ui.activeBrowserSlot] ?: AutoRunnerState()
+                val primaryRunning = if (activeSlotState.isRunning || runningSlots.isEmpty()) {
+                    activeSlotState
+                } else {
+                    runningSlots.firstOrNull()?.let { slotStates[it] } ?: activeSlotState
+                }
+                if (runningSlots.size > 1) {
+                    val sumSessionDone = runningSlots.sumOf { slotStates[it]?.completedInSession ?: 0 }
+                    val sumTotalDone = runningSlots.sumOf { slotStates[it]?.completedTotal ?: 0 }
+                    primaryRunning.copy(
+                        isRunning = true,
+                        completedInSession = sumSessionDone,
+                        completedTotal = sumTotalDone,
+                        lastDetail = "${runningSlots.size} navigateurs actifs · $sumTotalDone tâches",
+                    )
+                } else if (!ui.useRapidJsonEngine) {
+                    domRunner
+                } else {
+                    primaryRunning
+                }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = AutoRunnerState(),
+        )
+
+        viewModelScope.launch {
+            combine(multiCoordinator.slotStates, multiCoordinator.runningSlots) { map, running ->
+                map to running
+            }.collect { (map, running) ->
+                _uiState.update { it.copy(slotRunnerStates = map, runningSlots = running) }
+            }
+        }
 
         scripts = repository.scripts.stateIn(
             scope = viewModelScope,
@@ -221,13 +362,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         lastCompleted = runner.completedInSession
                         lastShowOverlay = state.bubbleEnabled
                         val badge = AutoTaskEngine.formatCycleBadge(runner)
+                        val activeCount = state.runningSlots.size
+                        val multiPrefix = if (activeCount > 1) "$activeCount navig. · " else ""
                         val title = when {
-                            runner.isPaused -> "PR SRY · En pause ($badge)"
-                            runner.batchRestRemainingSeconds > 0 && runner.isNightModeActive -> "PR SRY Nuit · Pause $badge"
-                            runner.batchRestRemainingSeconds > 0 -> "PR SRY · Pause $badge"
-                            runner.isNightModeActive -> "PR SRY Nuit · Cycle #${runner.cycleNumber} ($badge)"
-                            !runner.cycleArmed -> "PR SRY · $badge"
-                            else -> "PR SRY · Cycle #${runner.cycleNumber} ($badge)"
+                            runner.isPaused -> "PR SRY · En pause ($multiPrefix$badge)"
+                            runner.batchRestRemainingSeconds > 0 && runner.isNightModeActive -> "PR SRY Nuit · Pause $multiPrefix$badge"
+                            runner.batchRestRemainingSeconds > 0 -> "PR SRY · Pause $multiPrefix$badge"
+                            runner.isNightModeActive -> "PR SRY Nuit · $multiPrefix Cycle #${runner.cycleNumber} ($badge)"
+                            !runner.cycleArmed -> "PR SRY · $multiPrefix$badge"
+                            else -> "PR SRY · ${multiPrefix}Cycle #${runner.cycleNumber} ($badge)"
                         }
                         AutoRunnerForegroundService.startOrUpdate(
                             context = application,
@@ -261,6 +404,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (autoRunnerState.value.isNightModeActive) {
                     NightModeScheduler.computeNightKey()?.let { sessionPrefs.nightStoppedKey = it }
                 }
+                multiCoordinator.stopAll("Arrêté depuis la notification")
                 autoTaskEngine.stop("Arrêté depuis la notification")
                 _uiState.update { it.copy(showCreatorSupportBanner = true) }
                 evaluateNightModeSchedule()
@@ -347,11 +491,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         evaluateNightModeSchedule()
         _uiState.update { it.copy(showCreatorSupportBanner = false) }
-        autoTaskEngine.start()
+        if (sessionPrefs.useRapidJsonEngine) {
+            cookieStore.snapshotPrincipalCookies(sessionPrefs)
+            val targets = _uiState.value.readySlots.ifEmpty { listOf(_uiState.value.activeBrowserSlot) }
+            val started = multiCoordinator.startSlots(targets)
+            if (started.isNotEmpty()) {
+                showToast(
+                    if (started.size > 1) {
+                        "${started.size} navigateurs lancés en simultané !"
+                    } else {
+                        "Moteur rapide démarré (${started.first().shortLabel})"
+                    }
+                )
+            }
+        } else {
+            autoTaskEngine.start()
+        }
+    }
+
+    fun startAllReadySlots() {
+        val pending = _uiState.value.availableUpdate
+        if (pending != null && pending.mandatory) {
+            showToast("Mise à jour obligatoire requise (${pending.versionName})")
+            return
+        }
+        cookieStore.snapshotPrincipalCookies(sessionPrefs)
+        val ready = _uiState.value.readySlots
+        if (ready.isEmpty()) {
+            showToast("Aucun navigateur complet prêt (PR.SOCIAL + Instagram requis)")
+            return
+        }
+        if (!sessionPrefs.useRapidJsonEngine) {
+            setUseRapidJsonEngine(true)
+        }
+        if (sessionPrefs.nightModeEnabled) {
+            sessionPrefs.nightStoppedKey = ""
+        }
+        evaluateNightModeSchedule()
+        _uiState.update {
+            it.copy(
+                isBrowserUnlocked = true,
+                showCreatorSupportBanner = false,
+            )
+        }
+        syncExternalOverlay()
+        val started = multiCoordinator.startSlots(ready)
+        if (started.isNotEmpty()) {
+            showToast(
+                if (started.size > 1) {
+                    "🚀 ${started.size} navigateurs lancés simultanément !"
+                } else {
+                    "Démarré sur ${started.first().shortLabel}"
+                }
+            )
+        }
+    }
+
+    fun toggleSlotRunner(slot: BrowserSlot) {
+        if (multiCoordinator.runningSlots.value.contains(slot)) {
+            multiCoordinator.stopSlot(slot, "Arrêté (${slot.shortLabel})")
+            showToast("${slot.shortLabel} arrêté")
+            return
+        }
+        val status = cookieStore.buildSlotStatus(slot, sessionPrefs)
+        if (!status.isReady) {
+            showToast("${slot.shortLabel} incomplet : ajoutez PR.SOCIAL + Instagram")
+            return
+        }
+        cookieStore.snapshotPrincipalCookies(sessionPrefs)
+        if (!sessionPrefs.useRapidJsonEngine) {
+            setUseRapidJsonEngine(true)
+        }
+        if (multiCoordinator.startSlot(slot)) {
+            showToast("${slot.shortLabel} démarré en parallèle")
+        }
+    }
+
+    fun stopAllMultiSlots() {
+        stopAutoRunner("Arrêté par l'utilisateur")
     }
 
     fun togglePauseAutoRunner() {
-        autoTaskEngine.togglePause()
+        if (multiCoordinator.runningSlots.value.isNotEmpty()) {
+            multiCoordinator.togglePauseAll()
+        } else {
+            autoTaskEngine.togglePause()
+        }
     }
 
     fun stopAutoRunner() {
@@ -359,10 +584,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopAutoRunner(reason: String) {
-        val wasRunning = autoRunnerState.value.isRunning
+        val wasRunning = autoRunnerState.value.isRunning || multiCoordinator.runningSlots.value.isNotEmpty()
         if (autoRunnerState.value.isNightModeActive) {
             NightModeScheduler.computeNightKey()?.let { sessionPrefs.nightStoppedKey = it }
         }
+        multiCoordinator.stopAll(reason)
         autoTaskEngine.stop(reason)
         if (wasRunning) {
             AutoRunnerForegroundService.showCreatorSupportNotification(getApplication())
@@ -455,6 +681,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             active = decision.shouldBeNightActive,
             label = decision.statusLabel,
         )
+        multiCoordinator.setNightModeStatus(
+            enabled = sessionPrefs.nightModeEnabled,
+            active = decision.shouldBeNightActive,
+            label = decision.statusLabel,
+        )
         if (ui.nightModeEnabled != sessionPrefs.nightModeEnabled ||
             ui.nightStatusLabel != decision.statusLabel
         ) {
@@ -468,6 +699,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (decision.shouldStopForMorning) {
             val doneTonight = runner.completedTotal
+            multiCoordinator.stopAll("Mode Nuit terminé à 06h00 ($doneTonight tâches)")
             autoTaskEngine.stop("Mode Nuit terminé à 06h00 ($doneTonight tâches)")
             showToast("Mode Nuit terminé à 06h00 · $doneTonight tâches")
             logEvent(
@@ -482,6 +714,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (decision.shouldAutoStart && !pendingAutoStart) {
             val pendingUpdate = _uiState.value.availableUpdate
             if (pendingUpdate != null && pendingUpdate.mandatory) return
+            if (sessionPrefs.useRapidJsonEngine) {
+                cookieStore.snapshotPrincipalCookies(sessionPrefs)
+                val ready = _uiState.value.readySlots
+                if (ready.isNotEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isBrowserUnlocked = true,
+                            activeMainTab = MainTab.BROWSER,
+                            activeBrowserSite = SiteTarget.PR_SOCIAL,
+                            showCreatorSupportBanner = false,
+                            statusToast = "Mode Nuit démarré (${ready.size} navig.)",
+                        )
+                    }
+                    syncExternalOverlay()
+                    multiCoordinator.startSlots(ready)
+                    return
+                }
+            }
             if (requiredWebViewsReady(accessorRef, _uiState.value)) {
                 _uiState.update {
                     it.copy(
@@ -502,14 +752,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTaskMode(mode: TaskMode) {
         autoTaskEngine.setMode(mode)
+        multiCoordinator.setMode(mode)
     }
 
     fun setCooldownSeconds(seconds: Int) {
         autoTaskEngine.setCooldownSeconds(seconds)
+        multiCoordinator.setCooldownSeconds(seconds)
     }
 
     fun setVibrationEnabled(enabled: Boolean) {
         autoTaskEngine.setVibrationEnabled(enabled)
+        multiCoordinator.setVibrationEnabled(enabled)
+    }
+
+    fun setDomScriptsPaused(paused: Boolean) {
+        sessionPrefs.domScriptsPaused = paused
+        sessionPrefs.useRapidJsonEngine = paused
+        if (paused && autoTaskEngine.state.value.isRunning) {
+            autoTaskEngine.stop("Scripts DOM mis en pause")
+        }
+        _uiState.update {
+            it.copy(
+                domScriptsPaused = paused,
+                useRapidJsonEngine = paused,
+                statusToast = if (paused) {
+                    "Scripts DOM en pause — moteur Python/JSON léger actif"
+                } else {
+                    "Scripts DOM réactivés sur WebView"
+                },
+            )
+        }
+        logEvent(
+            level = "INFO",
+            source = "Moteur",
+            site = "Système",
+            message = if (paused) {
+                "Scripts DOM auto-tâche mis en pause (isolés). Bascule sur le moteur HTTP/JSON multi-navigateurs."
+            } else {
+                "Scripts DOM auto-tâche réactivés en mode WebView."
+            },
+        )
+    }
+
+    fun setUseRapidJsonEngine(enabled: Boolean) {
+        setDomScriptsPaused(enabled)
     }
 
     fun toggleRunnerPanel() {
@@ -716,7 +1002,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshDetectedSessions() {
-        val cm = try { CookieManager.getInstance() } catch (_: Throwable) { null }
+        val activeSlot = BrowserSlot.fromId(sessionPrefs.activeBrowserSlotId)
+        val checkLivePrincipal = cookieStore.isMultiProfileSupported() || activeSlot == BrowserSlot.PRINCIPAL
+        val cm = if (checkLivePrincipal) cookieStore.resolveCookieManager(BrowserSlot.PRINCIPAL) else null
         val prCookies = try { cm?.getCookie(SiteTarget.PR_SOCIAL.homeUrl) } catch (_: Exception) { null }
         val igCookies = try { cm?.getCookie(SiteTarget.INSTAGRAM.homeUrl) } catch (_: Exception) { null }
         val prConnected = sessionPrefs.prSocialConfirmed ||
@@ -726,10 +1014,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sessionPrefs.prSocialConfirmed = prConnected
         sessionPrefs.instagramConfirmed = igConnected
 
+        if (activeSlot.isTemporary && cookieStore.isMultiProfileSupported()) {
+            cookieStore.activateSlotCookies(activeSlot, activeSlot, sessionPrefs)
+        }
+        val statuses = cookieStore.buildAllSlotStatuses(sessionPrefs)
+
         _uiState.update { state ->
             state.copy(
                 isPrSocialConnected = prConnected,
                 isInstagramConnected = igConnected,
+                activeBrowserSlot = activeSlot,
+                slotStatuses = statuses,
                 bubbleEnabled = sessionPrefs.bubbleEnabled,
                 bubbleForceClassic = sessionPrefs.bubbleForceClassic,
                 webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
@@ -737,10 +1032,160 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 dataSaverBlockedCount = DataSaverPolicy.blockedRequestsCount.get(),
                 nightModeEnabled = sessionPrefs.nightModeEnabled,
                 updateFeedUrl = sessionPrefs.updateFeedUrl,
+                domScriptsPaused = sessionPrefs.domScriptsPaused,
+                useRapidJsonEngine = sessionPrefs.useRapidJsonEngine,
             )
         }
         evaluateNightModeSchedule()
         publishOverlaySnapshot()
+    }
+
+    fun selectBrowserSlot(slot: BrowserSlot) {
+        val previousSlot = _uiState.value.activeBrowserSlot
+        if (previousSlot == slot) {
+            _uiState.update { it.copy(slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs)) }
+            return
+        }
+        if (autoTaskEngine.state.value.isRunning) {
+            autoTaskEngine.stop("Changement de navigateur (${slot.shortLabel})")
+        }
+        cookieStore.activateSlotCookies(previousSlot, slot, sessionPrefs)
+        sessionPrefs.activeBrowserSlotId = slot.id
+        autoTaskEngine.onCookieAccountSwitched(SiteTarget.PR_SOCIAL)
+        autoTaskEngine.onCookieAccountSwitched(SiteTarget.INSTAGRAM)
+
+        val statuses = cookieStore.buildAllSlotStatuses(sessionPrefs)
+        _uiState.update { state ->
+            state.copy(
+                activeBrowserSlot = slot,
+                slotStatuses = statuses,
+                prTabState = BrowserTabState(currentUrl = SiteTarget.PR_SOCIAL.homeUrl),
+                igTabState = BrowserTabState(currentUrl = SiteTarget.INSTAGRAM.homeUrl),
+                statusToast = "Vue WebView : ${slot.displayName}",
+            )
+        }
+        accessorRef?.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
+        accessorRef?.loadUrl(SiteTarget.INSTAGRAM, SiteTarget.INSTAGRAM.homeUrl)
+        publishOverlaySnapshot()
+        logEvent(
+            level = "INFO",
+            source = "Multi-compte",
+            site = "Système",
+            message = "Bascule vue sur ${slot.displayName} (données WebView séparées).",
+        )
+    }
+
+    fun setMultiSlotCookie(
+        slot: BrowserSlot,
+        site: SiteTarget,
+        rawCookieInput: String,
+    ) {
+        val injectLive = _uiState.value.activeBrowserSlot == slot
+        val result = cookieStore.applyCookiesToMultiSlot(
+            slot = slot,
+            site = site,
+            rawCookieInput = rawCookieInput,
+            sessionPrefs = sessionPrefs,
+            injectLiveWebView = injectLive,
+        ).getOrElse { err ->
+            showToast(err.message ?: "Cookie invalide")
+            return
+        }
+
+        val statuses = cookieStore.buildAllSlotStatuses(sessionPrefs)
+        _uiState.update { state ->
+            state.copy(
+                slotStatuses = statuses,
+                statusToast = "${slot.shortLabel} · ${site.displayName} prêt (${result.cookieCount} cookies)",
+            )
+        }
+        if (injectLive) {
+            autoTaskEngine.onCookieAccountSwitched(site)
+            accessorRef?.loadUrl(site, site.homeUrl)
+            if (site == SiteTarget.INSTAGRAM) {
+                viewModelScope.launch {
+                    delay(1800)
+                    autoTaskEngine.refreshIgUsername()
+                }
+            }
+        }
+        multiCoordinator.onSlotCookieUpdated(slot)
+        logEvent(
+            level = "INFO",
+            source = "Multi-compte",
+            site = site.displayName,
+            message = "${slot.shortLabel} : cookie ${site.displayName} mis à jour (${result.cookieCount} cookie(s)" +
+                "${if (result.hasAuthCookie) " · session prête" else ""}).",
+        )
+    }
+
+    fun clearMultiSlot(slot: BrowserSlot) {
+        if (!slot.isTemporary) return
+        val wasActive = _uiState.value.activeBrowserSlot == slot
+        multiCoordinator.stopSlot(slot, "${slot.shortLabel} vidé")
+        if (wasActive && autoTaskEngine.state.value.isRunning) {
+            autoTaskEngine.stop("${slot.shortLabel} vidé")
+        }
+        cookieStore.clearMultiSlotData(
+            slot = slot,
+            sessionPrefs = sessionPrefs,
+            alsoWipeDefaultIfActive = wasActive,
+        )
+        if (wasActive) {
+            cookieStore.activateSlotCookies(slot, BrowserSlot.PRINCIPAL, sessionPrefs)
+            sessionPrefs.activeBrowserSlotId = BrowserSlot.PRINCIPAL.id
+            autoTaskEngine.onCookieAccountSwitched(SiteTarget.PR_SOCIAL)
+            autoTaskEngine.onCookieAccountSwitched(SiteTarget.INSTAGRAM)
+        }
+        val statuses = cookieStore.buildAllSlotStatuses(sessionPrefs)
+        _uiState.update { state ->
+            state.copy(
+                activeBrowserSlot = if (wasActive) BrowserSlot.PRINCIPAL else state.activeBrowserSlot,
+                slotStatuses = statuses,
+                prTabState = if (wasActive) BrowserTabState(currentUrl = SiteTarget.PR_SOCIAL.homeUrl) else state.prTabState,
+                igTabState = if (wasActive) BrowserTabState(currentUrl = SiteTarget.INSTAGRAM.homeUrl) else state.igTabState,
+                statusToast = "${slot.shortLabel} vidé",
+            )
+        }
+        logEvent(
+            level = "INFO",
+            source = "Multi-compte",
+            site = "Système",
+            message = "Données et cookies de ${slot.shortLabel} effacés.",
+        )
+    }
+
+    fun startSlotFromCookieManager(slot: BrowserSlot) {
+        val status = cookieStore.buildSlotStatus(slot, sessionPrefs)
+        if (!status.isReady) {
+            val missing = buildList {
+                if (!status.isPrConnected || status.prSessionExpired) add("PR.SOCIAL (cookie de session)")
+                if (!status.isIgConnected || status.igSessionExpired) add("Instagram (cookie)")
+            }.joinToString(" + ")
+            showToast("${slot.shortLabel} incomplet : ajoutez $missing")
+            return
+        }
+        if (sessionPrefs.useRapidJsonEngine) {
+            cookieStore.snapshotPrincipalCookies(sessionPrefs)
+            closeCookieManager()
+            _uiState.update {
+                it.copy(
+                    isBrowserUnlocked = true,
+                    activeMainTab = MainTab.BROWSER,
+                    showCreatorSupportBanner = false,
+                )
+            }
+            syncExternalOverlay()
+            if (multiCoordinator.startSlot(slot)) {
+                showToast("${slot.shortLabel} démarré en parallèle !")
+            }
+            return
+        }
+        if (_uiState.value.activeBrowserSlot != slot) {
+            selectBrowserSlot(slot)
+        }
+        closeCookieManager()
+        startFromGate()
     }
 
     fun openLoginSheet(site: SiteTarget) {
@@ -756,6 +1201,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 showCookieManager = true,
                 cookieManagerSite = site,
+                slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
             )
         }
     }
@@ -768,8 +1214,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoTaskEngine.reportSiteHttpAlert(site, statusCode, retryAfterHeader)
     }
 
-    fun exportLiveCookiesForSite(site: SiteTarget, onCopied: (String) -> Unit) {
-        cookieStore.exportLiveCookies(site)
+    fun exportLiveCookiesForSite(
+        site: SiteTarget,
+        slot: BrowserSlot = _uiState.value.activeBrowserSlot,
+        onCopied: (String) -> Unit,
+    ) {
+        cookieStore.exportLiveCookies(site, slot)
             .onSuccess { (header, count) ->
                 onCopied(header)
                 showToast("$count cookie(s) ${site.displayName} copié(s)")
@@ -777,7 +1227,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     level = "INFO",
                     source = "Cookies",
                     site = site.displayName,
-                    message = "Export de $count cookie(s) actifs vers le presse-papiers.",
+                    message = "Export de $count cookie(s) actifs (${slot.shortLabel}) vers le presse-papiers.",
                 )
             }
             .onFailure { err ->
@@ -792,7 +1242,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         saveProfile: Boolean,
         onReloadSite: (SiteTarget, String) -> Unit = { _, _ -> },
     ) {
-        val applied = cookieStore.applyCookiesToWebView(site, rawCookieInput).getOrElse { err ->
+        val activeSlot = _uiState.value.activeBrowserSlot
+        if (activeSlot.isTemporary) {
+            setMultiSlotCookie(activeSlot, site, rawCookieInput)
+            onReloadSite(site, site.homeUrl)
+            closeCookieManager()
+            return
+        }
+        val applied = cookieStore.applyCookiesToWebView(site, rawCookieInput, BrowserSlot.PRINCIPAL).getOrElse { err ->
             showToast(err.message ?: "Cookie invalide")
             return
         }
@@ -815,7 +1272,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         profile: SavedCookieProfile,
         onReloadSite: (SiteTarget, String) -> Unit = { _, _ -> },
     ) {
-        val applied = cookieStore.applyCookiesToWebView(profile.site, profile.cookieHeader).getOrElse { err ->
+        val applied = cookieStore.applyCookiesToWebView(profile.site, profile.cookieHeader, BrowserSlot.PRINCIPAL).getOrElse { err ->
             showToast(err.message ?: "Impossible d'appliquer ce profil cookie")
             return
         }
@@ -843,13 +1300,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (site) {
             SiteTarget.PR_SOCIAL -> sessionPrefs.prSocialConfirmed = true
             SiteTarget.INSTAGRAM -> sessionPrefs.instagramConfirmed = true
-            else -> {}
         }
         autoTaskEngine.onCookieAccountSwitched(site)
         _uiState.update { state ->
             state.copy(
                 isPrSocialConnected = if (site == SiteTarget.PR_SOCIAL) true else state.isPrSocialConnected,
                 isInstagramConnected = if (site == SiteTarget.INSTAGRAM) true else state.isInstagramConnected,
+                slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
                 showCookieManager = false,
                 activeLoginSheet = null,
                 statusToast = "Compte « $profileLabel » activé ($cookieCount cookies)",
@@ -875,7 +1332,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkAutoSessionOnLoginPage(site: SiteTarget, currentUrl: String) {
         val state = _uiState.value
-        val cm = try { CookieManager.getInstance() } catch (_: Throwable) { null } ?: return
+        val cm = cookieStore.resolveCookieManager(BrowserSlot.PRINCIPAL) ?: return
         val cookies = try { cm.getCookie(currentUrl) } catch (_: Exception) { null }
         val detected = DomainWhitelist.detectSessionFromCookies(site, cookies) &&
             !DomainWhitelist.looksLikeLoginPath(currentUrl)
@@ -888,7 +1345,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 SiteTarget.INSTAGRAM -> if (!state.isInstagramConnected) {
                     confirmAccountConnected(site, autoDetected = true)
                 }
-                else -> {}
             }
         }
     }
@@ -897,12 +1353,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (site) {
             SiteTarget.PR_SOCIAL -> sessionPrefs.prSocialConfirmed = true
             SiteTarget.INSTAGRAM -> sessionPrefs.instagramConfirmed = true
-            else -> {}
         }
+        cookieStore.snapshotPrincipalCookies(sessionPrefs)
         _uiState.update { state ->
             state.copy(
                 isPrSocialConnected = if (site == SiteTarget.PR_SOCIAL) true else state.isPrSocialConnected,
                 isInstagramConnected = if (site == SiteTarget.INSTAGRAM) true else state.isInstagramConnected,
+                slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
                 activeLoginSheet = if (autoDetected) state.activeLoginSheet else null,
                 statusToast = if (autoDetected) {
                     "Session ${site.displayName} détectée"
@@ -943,12 +1400,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startFromGate(fromNightSchedule: Boolean = false) {
         val snapshot = _uiState.value
         if (!snapshot.canUnlockBrowser) return
+        cookieStore.snapshotPrincipalCookies(sessionPrefs)
+
+        if (sessionPrefs.useRapidJsonEngine) {
+            val ready = snapshot.readySlots
+            if (ready.isNotEmpty()) {
+                if (!fromNightSchedule && sessionPrefs.nightModeEnabled) {
+                    sessionPrefs.nightStoppedKey = ""
+                    evaluateNightModeSchedule()
+                }
+                val toastText = if (fromNightSchedule || autoRunnerState.value.isNightModeActive) {
+                    "Mode Nuit démarré (${ready.size} navig.)..."
+                } else if (ready.size > 1) {
+                    "🚀 ${ready.size} navigateurs lancés en simultané !"
+                } else {
+                    "Démarrage PR SRY (${ready.first().shortLabel})..."
+                }
+                _uiState.update {
+                    it.copy(
+                        isBrowserUnlocked = true,
+                        activeMainTab = MainTab.BROWSER,
+                        activeBrowserSite = SiteTarget.PR_SOCIAL,
+                        showCreatorSupportBanner = false,
+                        statusToast = toastText,
+                    )
+                }
+                syncExternalOverlay()
+                multiCoordinator.startSlots(ready)
+                return
+            }
+        }
+
+        val targetSlot = snapshot.effectiveStartSlot
+        if (targetSlot != snapshot.activeBrowserSlot) {
+            selectBrowserSlot(targetSlot)
+        }
         if (!fromNightSchedule && sessionPrefs.nightModeEnabled) {
             sessionPrefs.nightStoppedKey = ""
             evaluateNightModeSchedule()
         }
         val toastText = if (fromNightSchedule || autoRunnerState.value.isNightModeActive) {
             "Mode Nuit démarré (23h00 → 06h00)..."
+        } else if (targetSlot.isTemporary) {
+            "Démarrage PR SRY (${targetSlot.shortLabel})..."
         } else {
             "Démarrage automatique PR SRY..."
         }
@@ -967,7 +1461,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             level = "INFO",
             source = "PR SRY",
             site = "Système",
-            message = "Démarrage lancé depuis l'accueil (API Direct PR.SOCIAL + Instagram).",
+            message = "Démarrage lancé depuis l'accueil (${targetSlot.shortLabel} · PR.SOCIAL + Instagram).",
         )
         pendingAutoStartJob = viewModelScope.launch {
             // Wait up to ~3.5s for WebViews to mount and pr.social to settle, then start automatically
@@ -988,7 +1482,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun requiredWebViewsReady(acc: WebViewAccessor?, state: MainUiState): Boolean {
         if (acc == null) return false
         if (acc.getWebView(SiteTarget.PR_SOCIAL) == null) return false
-        if (state.isInstagramConnected && acc.getWebView(SiteTarget.INSTAGRAM) == null) return false
+        val igReady = if (state.activeBrowserSlot.isTemporary) {
+            state.slotStatuses[state.activeBrowserSlot]?.isIgConnected == true
+        } else {
+            state.isInstagramConnected
+        }
+        if (igReady && acc.getWebView(SiteTarget.INSTAGRAM) == null) return false
         return true
     }
 
@@ -1034,7 +1533,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (state.igTabState.currentUrl == url) state
                     else state.copy(igTabState = state.igTabState.copy(currentUrl = url))
                 }
-                else -> state
             }
         }
     }
@@ -1050,7 +1548,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (state.igTabState.progress == progress) state
                     else state.copy(igTabState = state.igTabState.copy(progress = progress))
                 }
-                else -> state
             }
         }
     }
@@ -1082,7 +1579,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
-                else -> state
             }
         }
     }
@@ -1139,14 +1635,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pendingAutoStart = false
         pendingAutoStartJob?.cancel()
         pendingAutoStartJob = null
+        multiCoordinator.stopAll("Déconnexion — PR SRY arrêté")
         autoTaskEngine.stop("Déconnexion — PR SRY arrêté")
         clearCookiesAction {
+            BrowserSlot.multiSlots.forEach { slot ->
+                cookieStore.clearMultiSlotData(slot, sessionPrefs, alsoWipeDefaultIfActive = false)
+            }
             sessionPrefs.clearAll()
             sessionPrefs.nightActivatedKey = ""
             sessionPrefs.nightStoppedKey = ""
             _uiState.update {
                 MainUiState(
                     isBrowserUnlocked = false,
+                    activeBrowserSlot = BrowserSlot.PRINCIPAL,
+                    slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
                     bubbleEnabled = sessionPrefs.bubbleEnabled,
                     bubbleForceClassic = sessionPrefs.bubbleForceClassic,
                     webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
@@ -1154,6 +1656,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     dataSaverBlockedCount = DataSaverPolicy.blockedRequestsCount.get(),
                     nightModeEnabled = sessionPrefs.nightModeEnabled,
                     updateFeedUrl = sessionPrefs.updateFeedUrl,
+                    domScriptsPaused = sessionPrefs.domScriptsPaused,
+                    useRapidJsonEngine = sessionPrefs.useRapidJsonEngine,
                     statusToast = "Sessions déconnectées et cookies effacés",
                 )
             }
@@ -1173,6 +1677,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onPageFinishedInBrowser(site: SiteTarget, url: String) {
+        val currentSlot = _uiState.value.activeBrowserSlot
+        if (currentSlot.isTemporary && DomainWhitelist.looksLikeLoginPath(url)) {
+            val alreadyFlagged = when (site) {
+                SiteTarget.PR_SOCIAL -> sessionPrefs.isMultiSlotPrExpired(currentSlot.id)
+                SiteTarget.INSTAGRAM -> sessionPrefs.isMultiSlotIgExpired(currentSlot.id)
+            }
+            if (!alreadyFlagged) {
+                when (site) {
+                    SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrExpired(currentSlot.id, true)
+                    SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgExpired(currentSlot.id, true)
+                }
+                _uiState.update {
+                    it.copy(
+                        slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
+                        statusToast = "Cookie ${site.displayName} expiré dans ${currentSlot.shortLabel} — à recoller",
+                    )
+                }
+                logEvent(
+                    level = "WARN",
+                    source = "Multi-compte",
+                    site = site.displayName,
+                    message = "Session temporaire expirée dans ${currentSlot.shortLabel} (redirection vers login).",
+                )
+            }
+        }
         autoTaskEngine.onPageFinished(site, url)
         val blocked = DataSaverPolicy.blockedRequestsCount.get()
         if (blocked != _uiState.value.dataSaverBlockedCount) {
@@ -1184,6 +1713,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 triggerPendingAutoStart()
             }
         }
+        if (sessionPrefs.domScriptsPaused) return
         val matchingAutoScripts = scripts.value.filter {
             it.isEnabled && it.runOnPageLoad && ScriptTarget.fromKey(it.targetSite).matches(site)
         }

@@ -18,7 +18,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.ProfileStore
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.domain.DomainWhitelist
 import com.example.domain.SiteTarget
@@ -195,14 +197,14 @@ object RestrictedWebViewFactory {
     private val cookieFlushExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val lastCookieFlushAtMs = java.util.concurrent.atomic.AtomicLong(0L)
 
-    private fun flushCookiesAsync() {
+    private fun flushCookiesAsync(cookieManager: CookieManager) {
         val now = android.os.SystemClock.elapsedRealtime()
         val prev = lastCookieFlushAtMs.get()
         if (now - prev < 4_000L) return
         if (!lastCookieFlushAtMs.compareAndSet(prev, now)) return
         cookieFlushExecutor.execute {
             try {
-                CookieManager.getInstance().flush()
+                cookieManager.flush()
             } catch (_: Exception) {
                 // Safe best-effort flush
             }
@@ -243,12 +245,25 @@ object RestrictedWebViewFactory {
         attachScriptBridge: Boolean,
         useSoftwareRendering: Boolean = false,
         disableDataSaver: Boolean = false,
+        profileName: String? = null,
         callbacks: WebViewCallbacks,
     ): KeepAliveWebView {
         return KeepAliveWebView(context).apply {
-            val cookieManager = CookieManager.getInstance()
+            var cookieManager = CookieManager.getInstance()
+            if (!profileName.isNullOrBlank()) {
+                try {
+                    if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                        ProfileStore.getInstance().getOrCreateProfile(profileName)
+                        WebViewCompat.setProfile(this, profileName)
+                        cookieManager = WebViewCompat.getProfile(this).cookieManager
+                    }
+                } catch (_: Throwable) {
+                    // Fall back cleanly to default profile if provider rejects multi-profile
+                }
+            }
+            val activeCookieManager = cookieManager
             try {
-                cookieManager.setAcceptCookie(true)
+                activeCookieManager.setAcceptCookie(true)
             } catch (_: Exception) {
                 // Safe fallback if system WebView restricts cookie toggles
             }
@@ -282,7 +297,7 @@ object RestrictedWebViewFactory {
             isFocusableInTouchMode = true
 
             try {
-                cookieManager.setAcceptThirdPartyCookies(this, true)
+                activeCookieManager.setAcceptThirdPartyCookies(this, true)
             } catch (_: Exception) {
                 // Safe fallback
             }
@@ -481,7 +496,6 @@ object RestrictedWebViewFactory {
                         when (site) {
                             SiteTarget.INSTAGRAM -> view?.evaluateJavascript(WebViewApiHooks.IG_SHIELD_HOOK_JS, null)
                             SiteTarget.PR_SOCIAL -> view?.evaluateJavascript(WebViewApiHooks.PR_API_HOOK_JS, null)
-                            else -> {}
                         }
                         if (!disableDataSaver && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
                             view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)
@@ -492,13 +506,12 @@ object RestrictedWebViewFactory {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    flushCookiesAsync()
+                    flushCookiesAsync(activeCookieManager)
                     if (!url.isNullOrBlank() && !url.startsWith("about:")) {
                         (view as? KeepAliveWebView)?.lastPageUrl = url
                         when (site) {
                             SiteTarget.INSTAGRAM -> view?.evaluateJavascript(WebViewApiHooks.IG_SHIELD_HOOK_JS, null)
                             SiteTarget.PR_SOCIAL -> view?.evaluateJavascript(WebViewApiHooks.PR_API_HOOK_JS, null)
-                            else -> {}
                         }
                         if (!disableDataSaver && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
                             view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)

@@ -117,7 +117,6 @@ import com.example.ui.components.PrSryAuroraBackdrop
 import com.example.ui.components.PrSryCtaShimmerOverlay
 import com.example.ui.components.PrSryHeroFrame
 import com.example.ui.components.PrSryMotionHeader
-import com.example.ui.components.SocialNetworksSection
 import com.example.ui.components.staggeredEntrance
 import com.example.ui.theme.BlockedRose
 import com.example.ui.theme.BlockedRoseContainer
@@ -225,68 +224,6 @@ fun ConnectionGateScreen(
                     isNormalMode = isNormalMode,
                     screenBackdrop = screenBackdrop,
                 )
-
-                Spacer(Modifier.height(10.dp))
-
-                // Prominent always-visible Cookie connection CTA above the fold
-                OutlinedButton(
-                    onClick = { onOpenCookieManager(SiteTarget.INSTAGRAM) },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.65f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = RoyaleGoldContainer.copy(alpha = 0.36f),
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("gate_top_cookie_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Key,
-                        contentDescription = null,
-                        tint = RoyaleGoldBright,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (uiState.savedCookieProfileCount > 0) {
-                            "Connecter avec Cookie (${uiState.savedCookieProfileCount} enregistré(s))"
-                        } else {
-                            "Connecter avec Cookie"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                // 3rd Button: Multi-compte Cookie Associé (PR.SOCIAL + Instagram liés)
-                OutlinedButton(
-                    onClick = { onOpenCookieManager(SiteTarget.PR_SOCIAL) },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.65f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = EmeraldContainer.copy(alpha = 0.36f),
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("gate_paired_cookie_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Key,
-                        contentDescription = null,
-                        tint = EmeraldPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Association Multi-compte (PR.SOCIAL + IG Liés)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                    )
-                }
 
                 Spacer(Modifier.height(14.dp))
 
@@ -450,20 +387,50 @@ fun ConnectionGateScreen(
 
                 Spacer(Modifier.height(12.dp))
 
-                // Social Networks Selector Card (02): Instagram + locked "Bientôt"
-                SocialNetworksSection(
+                // Instagram Card (02)
+                AccountGateCard(
                     backdrop = screenBackdrop,
-                    isInstagramConnected = uiState.isInstagramConnected,
-                    onConnectClick = onConnectClick,
+                    enablePressPhysics = !isNormalMode,
+                    stepNumber = stringResource(R.string.gate_step_ig),
+                    title = stringResource(R.string.gate_ig_name),
+                    domain = stringResource(R.string.gate_ig_domain),
+                    description = stringResource(R.string.gate_ig_desc),
+                    accentColor = InstagramMagenta,
+                    accentContainer = InstagramContainer,
+                    isConnected = uiState.isInstagramConnected,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Outlined.PhotoCamera,
+                            contentDescription = null,
+                            tint = InstagramMagenta,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    },
+                    testTag = "connect_instagram_button",
                     modifier = Modifier.staggeredEntrance(index = 5, animateMotion = animateMotion),
+                    onClick = { onConnectClick(SiteTarget.INSTAGRAM) },
                 )
 
                 Spacer(Modifier.height(10.dp))
 
                 OutlinedButton(
-                    onClick = { onOpenCookieManager(SiteTarget.INSTAGRAM) },
+                    onClick = { onOpenCookieManager(SiteTarget.PR_SOCIAL) },
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.55f)),
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.readyMultiCount > 0 || uiState.activeBrowserSlot.isTemporary) {
+                            RoyaleGold.copy(alpha = 0.78f)
+                        } else {
+                            RoyaleGold.copy(alpha = 0.55f)
+                        },
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (uiState.readyMultiCount > 0 || uiState.activeBrowserSlot.isTemporary) {
+                            RoyaleGoldContainer.copy(alpha = 0.32f)
+                        } else {
+                            Color.Transparent
+                        },
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -477,13 +444,19 @@ fun ConnectionGateScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (uiState.savedCookieProfileCount > 0) {
-                            "Cookies / Multi-compte (${uiState.savedCookieProfileCount})"
-                        } else {
-                            "Connexion rapide par Cookie / Multi-compte"
+                        text = when {
+                            uiState.activeBrowserSlot.isTemporary ->
+                                "Multi-compte avec cookies · ${uiState.activeBrowserSlot.shortLabel}"
+                            uiState.readyMultiCount > 0 ->
+                                "Multi-compte avec cookies (${uiState.readyMultiCount}/2 prêts)"
+                            uiState.configuredMultiCount > 0 ->
+                                "Multi-compte avec cookies (${uiState.configuredMultiCount}/2)"
+                            else -> "Multi-compte avec cookies"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -628,9 +601,9 @@ fun ConnectionGateScreen(
                             )
                             Text(
                                 text = if (uiState.nightModeEnabled) {
-                                    "${uiState.nightStatusLabel} · Blocs 20 / pause 11 min"
+                                    uiState.nightStatusLabel
                                 } else {
-                                    "Démarre à 23h (si en ligne 22h–01h) · arrêt 06h"
+                                    "Planification nocturne automatique"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (uiState.nightModeEnabled) RoyaleGoldBright else TextSecondary,
@@ -897,6 +870,8 @@ fun ConnectionGateScreen(
                         Text(
                             text = when {
                                 isRunnerRunning -> "Retour au navigateur (PR SRY actif)"
+                                uiState.canUnlockBrowser && uiState.effectiveStartSlot.isTemporary ->
+                                    "Démarrer PR SRY (${uiState.effectiveStartSlot.shortLabel})"
                                 uiState.canUnlockBrowser -> stringResource(R.string.gate_start_pr_sry)
                                 else -> stringResource(R.string.gate_open_browser_locked)
                             },
@@ -1217,7 +1192,6 @@ fun AccountLoginModal(
     val accent = when (site) {
         SiteTarget.PR_SOCIAL -> PrSocialBlue
         SiteTarget.INSTAGRAM -> InstagramMagenta
-        else -> Color.Gray
     }
 
     // Cleanly recreate WebView when toggling compatibility software rendering mode

@@ -67,6 +67,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.browser.RestrictedWebViewFactory
+import com.example.data.BrowserSlot
 import com.example.domain.ScriptTarget
 import com.example.domain.SiteTarget
 import com.example.service.CreatorLinks
@@ -124,6 +125,8 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     val context = LocalContext.current
 
     var pendingLaunchFromGate by remember { mutableStateOf(false) }
+    var pendingLaunchSlot by remember { mutableStateOf<BrowserSlot?>(null) }
+    var pendingLaunchAllSlots by remember { mutableStateOf(false) }
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var isIgnoringBatteryOptimizations by remember {
         mutableStateOf(checkIgnoringBatteryOptimizations(context))
@@ -132,7 +135,17 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { _ ->
-        if (pendingLaunchFromGate) {
+        val slotToStart = pendingLaunchSlot
+        val launchAll = pendingLaunchAllSlots
+        pendingLaunchSlot = null
+        pendingLaunchAllSlots = false
+        if (launchAll) {
+            pendingLaunchFromGate = false
+            viewModel.startAllReadySlots()
+        } else if (slotToStart != null) {
+            pendingLaunchFromGate = false
+            viewModel.startSlotFromCookieManager(slotToStart)
+        } else if (pendingLaunchFromGate) {
             pendingLaunchFromGate = false
             viewModel.startFromGate()
         } else {
@@ -229,10 +242,39 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
+            pendingLaunchSlot = null
             pendingLaunchFromGate = true
             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             viewModel.startFromGate()
+        }
+    }
+
+    val startSlotWithNotificationCheck: (BrowserSlot) -> Unit = { slot ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingLaunchSlot = slot
+            pendingLaunchAllSlots = false
+            pendingLaunchFromGate = false
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.startSlotFromCookieManager(slot)
+        }
+    }
+
+    val startAllSlotsWithNotificationCheck: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingLaunchAllSlots = true
+            pendingLaunchSlot = null
+            pendingLaunchFromGate = false
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.startAllReadySlots()
         }
     }
 
@@ -443,6 +485,9 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                             onVibrationChange = viewModel::setVibrationEnabled,
                             onToggleDataSaver = viewModel::setDataSaverEnabled,
                             onToggleNightMode = viewModel::setNightModeEnabled,
+                            onToggleDomScriptsPaused = viewModel::setDomScriptsPaused,
+                            onStartAllSlots = startAllSlotsWithNotificationCheck,
+                            onToggleSlotRunner = viewModel::toggleSlotRunner,
                             onToggleWebViewSoftwareMode = viewModel::setWebViewSoftwareMode,
                             onReturnToGate = viewModel::returnToGate,
                             onOpenScriptsTab = { viewModel.selectMainTab(MainTab.SCRIPTS) },
@@ -486,6 +531,8 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         scripts = scripts,
                         isAdminUnlocked = uiState.isAdminUnlocked,
                         updateFeedUrl = uiState.updateFeedUrl,
+                        domScriptsPaused = uiState.domScriptsPaused,
+                        onToggleDomScriptsPaused = viewModel::setDomScriptsPaused,
                         onUnlockAdmin = viewModel::unlockAdmin,
                         onLockAdmin = viewModel::lockAdmin,
                         onSaveUpdateFeedUrl = viewModel::setUpdateFeedUrl,
@@ -594,7 +641,6 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                     isConnected = when (targetSite) {
                         SiteTarget.PR_SOCIAL -> uiState.isPrSocialConnected
                         SiteTarget.INSTAGRAM -> uiState.isInstagramConnected
-                        else -> false
                     },
                     useSoftwareRendering = uiState.webViewSoftwareMode,
                     lastBlockedHost = uiState.lastBlockedBannerHost,
@@ -637,12 +683,29 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             )
         }
 
-        // Cookie Import / Export & Multi-Account Switcher Sheet
+        // Cookie Import / Export & 2 Separated Cookie Browsers Sheet
         if (uiState.showCookieManager) {
             CookieManagerSheet(
                 initialSite = uiState.cookieManagerSite,
+                activeBrowserSlot = uiState.activeBrowserSlot,
+                slotStatuses = uiState.slotStatuses,
+                runningSlots = uiState.runningSlots,
+                slotRunnerStates = uiState.slotRunnerStates,
                 profiles = savedCookieProfiles,
-                onExportSiteCookies = viewModel::exportLiveCookiesForSite,
+                onSelectSlot = viewModel::selectBrowserSlot,
+                onSetMultiSlotCookie = viewModel::setMultiSlotCookie,
+                onClearMultiSlot = viewModel::clearMultiSlot,
+                onStartSlot = startSlotWithNotificationCheck,
+                onStartAllReadySlots = startAllSlotsWithNotificationCheck,
+                onStopAllSlots = viewModel::stopAllMultiSlots,
+                onToggleSlotRunner = viewModel::toggleSlotRunner,
+                onExportSiteCookies = { site, onCopied ->
+                    viewModel.exportLiveCookiesForSite(
+                        site = site,
+                        slot = uiState.activeBrowserSlot,
+                        onCopied = onCopied,
+                    )
+                },
                 onImportAndConnectCookie = { site, label, raw, save ->
                     viewModel.importAndApplyCookies(site, label, raw, save) { reloadedSite, url ->
                         webViewHolder.get(reloadedSite)?.post {

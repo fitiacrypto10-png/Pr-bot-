@@ -2,6 +2,8 @@ package com.example.data
 
 import android.content.Context
 import android.webkit.CookieManager
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewFeature
 import com.example.domain.DomainWhitelist
 import com.example.domain.SiteTarget
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,6 +13,60 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.util.UUID
+
+enum class BrowserSlot(
+    val id: String,
+    val webViewProfileName: String?,
+    val displayName: String,
+    val shortLabel: String,
+    val isTemporary: Boolean,
+) {
+    PRINCIPAL(
+        id = "PRINCIPAL",
+        webViewProfileName = null,
+        displayName = "Compte Principal (Accueil)",
+        shortLabel = "Principal",
+        isTemporary = false,
+    ),
+    MULTI_1(
+        id = "MULTI_1",
+        webViewProfileName = "pr_sry_multi_1",
+        displayName = "Navigateur 1 (Temporaire)",
+        shortLabel = "Navigateur 1",
+        isTemporary = true,
+    ),
+    MULTI_2(
+        id = "MULTI_2",
+        webViewProfileName = "pr_sry_multi_2",
+        displayName = "Navigateur 2 (Temporaire)",
+        shortLabel = "Navigateur 2",
+        isTemporary = true,
+    );
+
+    companion object {
+        val multiSlots: List<BrowserSlot> = listOf(MULTI_1, MULTI_2)
+
+        fun fromId(raw: String?): BrowserSlot =
+            entries.firstOrNull { it.id == raw } ?: PRINCIPAL
+    }
+}
+
+data class BrowserSlotStatus(
+    val slot: BrowserSlot,
+    val isPrConnected: Boolean = false,
+    val isIgConnected: Boolean = false,
+    val prSessionExpired: Boolean = false,
+    val igSessionExpired: Boolean = false,
+    val prCookieCount: Int = 0,
+    val igCookieCount: Int = 0,
+    val updatedAtMs: Long = 0L,
+) {
+    val isReady: Boolean
+        get() = isPrConnected && isIgConnected && !prSessionExpired && !igSessionExpired
+
+    val hasAnyData: Boolean
+        get() = isPrConnected || isIgConnected || prSessionExpired || igSessionExpired
+}
 
 data class SavedCookieProfile(
     val id: String,
@@ -156,7 +212,6 @@ object CookieCodec {
                 if (id != null) "IG #$id" else "Compte Instagram"
             }
             SiteTarget.PR_SOCIAL -> "Compte PR.SOCIAL"
-            else -> "Compte TikTok"
         }
     }
 
@@ -167,7 +222,6 @@ object CookieCodec {
             "https://instagram.com",
             "https://i.instagram.com",
         )
-        else -> listOf("https://www.tiktok.com", "https://tiktok.com")
     }
 }
 
@@ -175,6 +229,28 @@ class CookieAccountStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val _profiles = MutableStateFlow(loadProfiles())
     val profiles: StateFlow<List<SavedCookieProfile>> = _profiles.asStateFlow()
+
+    fun isMultiProfileSupported(): Boolean = try {
+        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+    } catch (_: Throwable) {
+        false
+    }
+
+    fun resolveCookieManager(slot: BrowserSlot = BrowserSlot.PRINCIPAL): CookieManager? {
+        val profileName = slot.webViewProfileName
+        if (profileName != null && isMultiProfileSupported()) {
+            try {
+                return ProfileStore.getInstance().getOrCreateProfile(profileName).cookieManager
+            } catch (_: Throwable) {
+                // Fall back to default CookieManager if WebView provider declines multi-profile
+            }
+        }
+        return try {
+            CookieManager.getInstance()
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     fun saveProfile(
         site: SiteTarget,
@@ -219,9 +295,13 @@ class CookieAccountStore(context: Context) {
         persistProfiles(updated)
     }
 
-    fun exportLiveCookies(site: SiteTarget): Result<Pair<String, Int>> {
+    fun exportLiveCookies(
+        site: SiteTarget,
+        slot: BrowserSlot = BrowserSlot.PRINCIPAL,
+    ): Result<Pair<String, Int>> {
         return try {
-            val cm = CookieManager.getInstance()
+            val cm = resolveCookieManager(slot)
+                ?: return Result.failure(IllegalStateException("CookieManager indisponible."))
             val merged = LinkedHashMap<String, String>()
             for (origin in CookieCodec.targetOriginsForSite(site)) {
                 val raw = cm.getCookie(origin)
@@ -243,42 +323,25 @@ class CookieAccountStore(context: Context) {
     fun applyCookiesToWebView(
         site: SiteTarget,
         rawCookieInput: String,
+        slot: BrowserSlot = BrowserSlot.PRINCIPAL,
     ): Result<CookieApplyResult> {
         val pairs = CookieCodec.parseCookieInput(rawCookieInput)
         if (pairs.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Format de cookie invalide ou vide."))
+            return Result.failure(
+                IllegalArgumentException(
+                    if (site == SiteTarget.PR_SOCIAL) {
+                        "Collez un cookie de session PR.SOCIAL valide (pas de mot de passe)."
+                    } else {
+                        "Format de cookie invalide ou vide."
+                    }
+                )
+            )
         }
         val normalizedHeader = CookieCodec.buildCookieHeader(pairs)
         return try {
-            val cm = CookieManager.getInstance()
-            cm.setAcceptCookie(true)
-            val origins = CookieCodec.targetOriginsForSite(site)
-            val rootDomain = ".${site.primaryDomain}"
-
-            // Clear only the switched site's previous cookies without affecting the other 2 networks
-            for (origin in origins) {
-                val existing = cm.getCookie(origin)
-                for ((oldName, _) in CookieCodec.parseCookieInput(existing)) {
-                    cm.setCookie(
-                        origin,
-                        "$oldName=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/",
-                    )
-                    cm.setCookie(
-                        origin,
-                        "$oldName=; Domain=$rootDomain; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/",
-                    )
-                }
-            }
-
-            // Inject every parsed cookie cleanly onto official HTTPS origins & base domain
-            for (origin in origins) {
-                for ((name, value) in pairs) {
-                    cm.setCookie(origin, "$name=$value; Path=/; Secure")
-                    cm.setCookie(origin, "$name=$value; Domain=$rootDomain; Path=/; Secure")
-                }
-            }
-            cm.flush()
-
+            val cm = resolveCookieManager(slot)
+                ?: return Result.failure(IllegalStateException("CookieManager indisponible."))
+            injectCookiesIntoManager(cm, site, pairs)
             val hasAuthCookie = DomainWhitelist.detectSessionFromCookies(site, normalizedHeader)
             Result.success(
                 CookieApplyResult(
@@ -290,6 +353,307 @@ class CookieAccountStore(context: Context) {
         } catch (t: Throwable) {
             Result.failure(t)
         }
+    }
+
+    /**
+     * Applies a session cookie into one of the isolated temporary multi-browsers
+     * (MULTI_1 or MULTI_2), keeping its PR.SOCIAL & Instagram data strictly separate
+     * from Principal and from the other multi-browser.
+     */
+    fun applyCookiesToMultiSlot(
+        slot: BrowserSlot,
+        site: SiteTarget,
+        rawCookieInput: String,
+        sessionPrefs: SessionPreferences,
+        injectLiveWebView: Boolean,
+    ): Result<CookieApplyResult> {
+        require(slot.isTemporary) { "Utilisez un navigateur multi-compte (Navigateur 1 ou 2)." }
+        val pairs = CookieCodec.parseCookieInput(rawCookieInput)
+        if (pairs.isEmpty()) {
+            return Result.failure(
+                IllegalArgumentException(
+                    if (site == SiteTarget.PR_SOCIAL) {
+                        "Cookie de session PR.SOCIAL requis (format cookie ou JSON SiKuki, sans email ni mot de passe)."
+                    } else {
+                        "Cookie Instagram invalide ou vide."
+                    }
+                )
+            )
+        }
+        val normalizedHeader = CookieCodec.buildCookieHeader(pairs)
+        when (site) {
+            SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrCookie(slot.id, normalizedHeader)
+            SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgCookie(slot.id, normalizedHeader)
+        }
+        if (isMultiProfileSupported() || injectLiveWebView) {
+            val cm = resolveCookieManager(slot)
+            if (cm != null) {
+                try {
+                    injectCookiesIntoManager(cm, site, pairs)
+                } catch (_: Throwable) {
+                    // Saved in prefs and will be restored when activating slot
+                }
+            }
+        }
+        val hasAuth = DomainWhitelist.detectSessionFromCookies(site, normalizedHeader)
+        return Result.success(
+            CookieApplyResult(
+                cookieCount = pairs.size,
+                hasAuthCookie = hasAuth,
+                normalizedHeader = normalizedHeader,
+            )
+        )
+    }
+
+    /**
+     * Re-applies both saved temporary cookies for a multi-browser slot into its CookieManager.
+     * On devices without Chromium MULTI_PROFILE, first snapshots the previous slot's live cookies
+     * and swaps the shared CookieManager cleanly.
+     */
+    fun activateSlotCookies(
+        fromSlot: BrowserSlot,
+        toSlot: BrowserSlot,
+        sessionPrefs: SessionPreferences,
+    ) {
+        if (isMultiProfileSupported()) {
+            if (toSlot.isTemporary) {
+                val cm = resolveCookieManager(toSlot) ?: return
+                ensureSlotCookiesPresent(cm, SiteTarget.PR_SOCIAL, sessionPrefs.getMultiSlotPrCookie(toSlot.id))
+                ensureSlotCookiesPresent(cm, SiteTarget.INSTAGRAM, sessionPrefs.getMultiSlotIgCookie(toSlot.id))
+            }
+            return
+        }
+
+        // Snapshot fallback for older WebView providers without MULTI_PROFILE
+        if (fromSlot == toSlot) return
+        val cm = try { CookieManager.getInstance() } catch (_: Throwable) { null } ?: return
+        SiteTarget.entries.forEach { site ->
+            val currentLive = exportLiveHeaderOrNull(cm, site)
+            if (fromSlot.isTemporary) {
+                val savedHeader = when (site) {
+                    SiteTarget.PR_SOCIAL -> sessionPrefs.getMultiSlotPrCookie(fromSlot.id)
+                    SiteTarget.INSTAGRAM -> sessionPrefs.getMultiSlotIgCookie(fromSlot.id)
+                }
+                if (!currentLive.isNullOrBlank() && savedHeader.isNotBlank()) {
+                    when (site) {
+                        SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrCookie(fromSlot.id, currentLive)
+                        SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgCookie(fromSlot.id, currentLive)
+                    }
+                }
+            } else {
+                sessionPrefs.setFallbackSnapshotCookie(fromSlot.id, site.name, currentLive.orEmpty())
+            }
+            clearSiteCookies(cm, site)
+            val targetHeader = if (toSlot.isTemporary) {
+                when (site) {
+                    SiteTarget.PR_SOCIAL -> sessionPrefs.getMultiSlotPrCookie(toSlot.id)
+                    SiteTarget.INSTAGRAM -> sessionPrefs.getMultiSlotIgCookie(toSlot.id)
+                }
+            } else {
+                sessionPrefs.getFallbackSnapshotCookie(toSlot.id, site.name)
+            }
+            val parsed = CookieCodec.parseCookieInput(targetHeader)
+            if (parsed.isNotEmpty()) {
+                injectCookiesIntoManager(cm, site, parsed)
+            }
+        }
+    }
+
+    fun clearMultiSlotData(
+        slot: BrowserSlot,
+        sessionPrefs: SessionPreferences,
+        alsoWipeDefaultIfActive: Boolean = false,
+    ) {
+        sessionPrefs.clearMultiSlot(slot.id)
+        val profileName = slot.webViewProfileName
+        if (profileName != null && isMultiProfileSupported()) {
+            try {
+                val cm = ProfileStore.getInstance().getProfile(profileName)?.cookieManager
+                if (cm != null) {
+                    SiteTarget.entries.forEach { clearSiteCookies(cm, it) }
+                    cm.removeAllCookies {
+                        try { cm.flush() } catch (_: Throwable) {}
+                    }
+                }
+            } catch (_: Throwable) {
+                // Safe best-effort wipe
+            }
+        } else if (alsoWipeDefaultIfActive) {
+            try {
+                val cm = CookieManager.getInstance()
+                SiteTarget.entries.forEach { clearSiteCookies(cm, it) }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun buildSlotStatus(
+        slot: BrowserSlot,
+        sessionPrefs: SessionPreferences,
+    ): BrowserSlotStatus {
+        if (slot == BrowserSlot.PRINCIPAL) {
+            val cm = resolveCookieManager(BrowserSlot.PRINCIPAL)
+            val prLive = exportLiveHeaderOrNull(cm, SiteTarget.PR_SOCIAL)
+            val igLive = exportLiveHeaderOrNull(cm, SiteTarget.INSTAGRAM)
+            val prPairs = CookieCodec.parseCookieInput(prLive)
+            val igPairs = CookieCodec.parseCookieInput(igLive)
+            val isPr = sessionPrefs.prSocialConfirmed ||
+                DomainWhitelist.detectSessionFromCookies(SiteTarget.PR_SOCIAL, prLive)
+            val isIg = sessionPrefs.instagramConfirmed ||
+                DomainWhitelist.detectSessionFromCookies(SiteTarget.INSTAGRAM, igLive)
+            return BrowserSlotStatus(
+                slot = slot,
+                isPrConnected = isPr,
+                isIgConnected = isIg,
+                prCookieCount = prPairs.size,
+                igCookieCount = igPairs.size,
+            )
+        }
+
+        val prSaved = sessionPrefs.getMultiSlotPrCookie(slot.id)
+        val igSaved = sessionPrefs.getMultiSlotIgCookie(slot.id)
+        val prPairs = CookieCodec.parseCookieInput(prSaved)
+        val igPairs = CookieCodec.parseCookieInput(igSaved)
+        return BrowserSlotStatus(
+            slot = slot,
+            isPrConnected = prPairs.isNotEmpty(),
+            isIgConnected = igPairs.isNotEmpty(),
+            prSessionExpired = prPairs.isNotEmpty() && sessionPrefs.isMultiSlotPrExpired(slot.id),
+            igSessionExpired = igPairs.isNotEmpty() && sessionPrefs.isMultiSlotIgExpired(slot.id),
+            prCookieCount = prPairs.size,
+            igCookieCount = igPairs.size,
+            updatedAtMs = sessionPrefs.getMultiSlotUpdatedAt(slot.id),
+        )
+    }
+
+    fun buildAllSlotStatuses(sessionPrefs: SessionPreferences): Map<BrowserSlot, BrowserSlotStatus> =
+        BrowserSlot.entries.associateWith { buildSlotStatus(it, sessionPrefs) }
+
+    fun snapshotPrincipalCookies(sessionPrefs: SessionPreferences) {
+        val cm = resolveCookieManager(BrowserSlot.PRINCIPAL) ?: return
+        SiteTarget.entries.forEach { site ->
+            val live = exportLiveHeaderOrNull(cm, site)
+            if (!live.isNullOrBlank()) {
+                sessionPrefs.setFallbackSnapshotCookie(BrowserSlot.PRINCIPAL.id, site.name, live)
+            }
+        }
+    }
+
+    fun resolveSlotCookieHeader(
+        slot: BrowserSlot,
+        site: SiteTarget,
+        sessionPrefs: SessionPreferences,
+    ): String {
+        if (slot.isTemporary) {
+            val saved = when (site) {
+                SiteTarget.PR_SOCIAL -> sessionPrefs.getMultiSlotPrCookie(slot.id)
+                SiteTarget.INSTAGRAM -> sessionPrefs.getMultiSlotIgCookie(slot.id)
+            }
+            if (isMultiProfileSupported()) {
+                val live = exportLiveHeaderOrNull(resolveCookieManager(slot), site)
+                if (!live.isNullOrBlank()) return live
+            }
+            return saved
+        }
+        val activeSlot = BrowserSlot.fromId(sessionPrefs.activeBrowserSlotId)
+        if (isMultiProfileSupported() || activeSlot == BrowserSlot.PRINCIPAL) {
+            val live = exportLiveHeaderOrNull(resolveCookieManager(BrowserSlot.PRINCIPAL), site)
+            if (!live.isNullOrBlank()) {
+                sessionPrefs.setFallbackSnapshotCookie(BrowserSlot.PRINCIPAL.id, site.name, live)
+                return live
+            }
+        }
+        return sessionPrefs.getFallbackSnapshotCookie(BrowserSlot.PRINCIPAL.id, site.name)
+    }
+
+    fun persistSlotUpdatedCookie(
+        slot: BrowserSlot,
+        site: SiteTarget,
+        updatedCookie: String,
+        sessionPrefs: SessionPreferences,
+    ) {
+        if (updatedCookie.isBlank()) return
+        if (slot.isTemporary) {
+            when (site) {
+                SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrCookie(slot.id, updatedCookie)
+                SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgCookie(slot.id, updatedCookie)
+            }
+        } else {
+            sessionPrefs.setFallbackSnapshotCookie(BrowserSlot.PRINCIPAL.id, site.name, updatedCookie)
+        }
+    }
+
+    fun hasLiveSessionCookies(slot: BrowserSlot, site: SiteTarget): Boolean {
+        val cm = resolveCookieManager(slot) ?: return false
+        val header = exportLiveHeaderOrNull(cm, site) ?: return false
+        return DomainWhitelist.detectSessionFromCookies(site, header)
+    }
+
+    private fun ensureSlotCookiesPresent(cm: CookieManager, site: SiteTarget, rawHeader: String) {
+        if (rawHeader.isBlank()) return
+        val existing = exportLiveHeaderOrNull(cm, site)
+        if (!existing.isNullOrBlank()) return
+        val pairs = CookieCodec.parseCookieInput(rawHeader)
+        if (pairs.isNotEmpty()) {
+            injectCookiesIntoManager(cm, site, pairs)
+        }
+    }
+
+    private fun exportLiveHeaderOrNull(cm: CookieManager?, site: SiteTarget): String? {
+        if (cm == null) return null
+        return try {
+            val merged = LinkedHashMap<String, String>()
+            for (origin in CookieCodec.targetOriginsForSite(site)) {
+                val raw = cm.getCookie(origin)
+                for ((name, value) in CookieCodec.parseCookieInput(raw)) {
+                    merged[name] = value
+                }
+            }
+            if (merged.isEmpty()) null
+            else CookieCodec.buildCookieHeader(merged.entries.map { it.key to it.value })
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun clearSiteCookies(cm: CookieManager, site: SiteTarget) {
+        val origins = CookieCodec.targetOriginsForSite(site)
+        val rootDomain = ".${site.primaryDomain}"
+        for (origin in origins) {
+            val existing = try { cm.getCookie(origin) } catch (_: Throwable) { null }
+            for ((oldName, _) in CookieCodec.parseCookieInput(existing)) {
+                cm.setCookie(
+                    origin,
+                    "$oldName=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/",
+                )
+                cm.setCookie(
+                    origin,
+                    "$oldName=; Domain=$rootDomain; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/",
+                )
+            }
+        }
+        try { cm.flush() } catch (_: Throwable) {}
+    }
+
+    private fun injectCookiesIntoManager(
+        cm: CookieManager,
+        site: SiteTarget,
+        pairs: List<Pair<String, String>>,
+    ) {
+        cm.setAcceptCookie(true)
+        val origins = CookieCodec.targetOriginsForSite(site)
+        val rootDomain = ".${site.primaryDomain}"
+
+        // Clear only this site's previous cookies inside this CookieManager
+        clearSiteCookies(cm, site)
+
+        for (origin in origins) {
+            for ((name, value) in pairs) {
+                cm.setCookie(origin, "$name=$value; Path=/; Secure")
+                cm.setCookie(origin, "$name=$value; Domain=$rootDomain; Path=/; Secure")
+            }
+        }
+        try { cm.flush() } catch (_: Throwable) {}
     }
 
     private fun loadProfiles(): List<SavedCookieProfile> {

@@ -20,25 +20,17 @@ enum class SiteTarget(
         homeUrl = "https://www.instagram.com/",
         loginUrl = "https://www.instagram.com/",
     ),
-    TIKTOK(
-        displayName = "TikTok",
-        primaryDomain = "tiktok.com",
-        homeUrl = "https://www.tiktok.com/",
-        loginUrl = "https://www.tiktok.com/",
-    ),
 }
 
 enum class ScriptTarget(val storageKey: String, val displayLabel: String) {
     PR_SOCIAL("PR_SOCIAL", "PR.SOCIAL"),
     INSTAGRAM("INSTAGRAM", "Instagram"),
-    TIKTOK("TIKTOK", "TikTok"),
     BOTH("BOTH", "Tous");
 
     fun matches(site: SiteTarget): Boolean = when (this) {
         BOTH -> true
         PR_SOCIAL -> site == SiteTarget.PR_SOCIAL
         INSTAGRAM -> site == SiteTarget.INSTAGRAM
-        TIKTOK -> site == SiteTarget.TIKTOK
     }
 
     companion object {
@@ -62,7 +54,6 @@ object DomainWhitelist {
     private val allowedDomains: Map<String, SiteTarget> = mapOf(
         "pr.social" to SiteTarget.PR_SOCIAL,
         "instagram.com" to SiteTarget.INSTAGRAM,
-        "tiktok.com" to SiteTarget.TIKTOK,
     )
 
     val allowedDomainList: List<String> = allowedDomains.keys.toList()
@@ -152,9 +143,6 @@ object DomainWhitelist {
                         key == "remember_web" ||
                         key == "uid"
                 }
-            }
-            SiteTarget.TIKTOK -> {
-                pairs.containsKey("sessionid") || pairs.containsKey("sid_tt")
             }
         }
     }

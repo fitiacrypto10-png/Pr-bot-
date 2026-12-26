@@ -4,7 +4,6 @@ import android.webkit.WebView
 import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
 import com.example.browser.BundledScripts
-import com.example.browser.NetworkPriority
 import com.example.browser.PrPauseAnalysisSummary
 import com.example.browser.PrPauseEvent
 import com.example.browser.RunnerPhase
@@ -562,9 +561,8 @@ class AutoTaskEngineJsonTest {
 
         val engine = readFile("src/main/java/com/example/browser/AutoTaskEngine.kt")
         val callCount = Regex("""cancelCurrentPrTask\(prView\)""").findAll(engine).count()
-        assertEquals("AutoTaskEngine must only cancel on unavailable (restricted/broken IG/TT) and expired", 4, callCount)
+        assertEquals("AutoTaskEngine must only cancel on unavailable (restricted/broken IG) and expired", 3, callCount)
         assertTrue(engine.contains("Profil Instagram restreint / limite d'âge — tâche annulée sur PR.SOCIAL."))
-        assertTrue(engine.contains("Compte ou vidéo TikTok introuvable/privée — tâche annulée sur PR.SOCIAL."))
     }
 
     @Test

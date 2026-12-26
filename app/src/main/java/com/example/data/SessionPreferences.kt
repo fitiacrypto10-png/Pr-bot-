@@ -108,6 +108,76 @@ class SessionPreferences(context: Context) {
         get() = prefs.getString(KEY_NIGHT_ONLINE_WINDOW_KEY, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_NIGHT_ONLINE_WINDOW_KEY, value).apply()
 
+    var activeBrowserSlotId: String
+        get() = prefs.getString(KEY_ACTIVE_BROWSER_SLOT, "PRINCIPAL")?.ifBlank { "PRINCIPAL" } ?: "PRINCIPAL"
+        set(value) = prefs.edit().putString(KEY_ACTIVE_BROWSER_SLOT, value).apply()
+
+    var domScriptsPaused: Boolean
+        get() = prefs.getBoolean(KEY_DOM_SCRIPTS_PAUSED, true)
+        set(value) = prefs.edit().putBoolean(KEY_DOM_SCRIPTS_PAUSED, value).apply()
+
+    var useRapidJsonEngine: Boolean
+        get() = prefs.getBoolean(KEY_USE_RAPID_JSON_ENGINE, true)
+        set(value) = prefs.edit().putBoolean(KEY_USE_RAPID_JSON_ENGINE, value).apply()
+
+    fun getMultiSlotPrCookie(slotId: String): String =
+        prefs.getString("multi_${slotId}_pr_cookie", "").orEmpty()
+
+    fun setMultiSlotPrCookie(slotId: String, value: String) {
+        prefs.edit()
+            .putString("multi_${slotId}_pr_cookie", value)
+            .putBoolean("multi_${slotId}_pr_expired", false)
+            .putLong("multi_${slotId}_updated_at", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun getMultiSlotIgCookie(slotId: String): String =
+        prefs.getString("multi_${slotId}_ig_cookie", "").orEmpty()
+
+    fun setMultiSlotIgCookie(slotId: String, value: String) {
+        prefs.edit()
+            .putString("multi_${slotId}_ig_cookie", value)
+            .putBoolean("multi_${slotId}_ig_expired", false)
+            .putLong("multi_${slotId}_updated_at", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun isMultiSlotPrExpired(slotId: String): Boolean =
+        prefs.getBoolean("multi_${slotId}_pr_expired", false)
+
+    fun setMultiSlotPrExpired(slotId: String, expired: Boolean) {
+        prefs.edit().putBoolean("multi_${slotId}_pr_expired", expired).apply()
+    }
+
+    fun isMultiSlotIgExpired(slotId: String): Boolean =
+        prefs.getBoolean("multi_${slotId}_ig_expired", false)
+
+    fun setMultiSlotIgExpired(slotId: String, expired: Boolean) {
+        prefs.edit().putBoolean("multi_${slotId}_ig_expired", expired).apply()
+    }
+
+    fun getMultiSlotUpdatedAt(slotId: String): Long =
+        prefs.getLong("multi_${slotId}_updated_at", 0L)
+
+    fun getFallbackSnapshotCookie(slotId: String, siteKey: String): String =
+        prefs.getString("fallback_${slotId}_${siteKey}_cookie", "").orEmpty()
+
+    fun setFallbackSnapshotCookie(slotId: String, siteKey: String, value: String) {
+        prefs.edit().putString("fallback_${slotId}_${siteKey}_cookie", value).apply()
+    }
+
+    fun clearMultiSlot(slotId: String) {
+        prefs.edit()
+            .remove("multi_${slotId}_pr_cookie")
+            .remove("multi_${slotId}_ig_cookie")
+            .remove("multi_${slotId}_pr_expired")
+            .remove("multi_${slotId}_ig_expired")
+            .remove("multi_${slotId}_updated_at")
+            .remove("fallback_${slotId}_PR_SOCIAL_cookie")
+            .remove("fallback_${slotId}_INSTAGRAM_cookie")
+            .apply()
+    }
+
     fun clearAll() {
         val keepBubble = bubbleEnabled
         val keepClassic = bubbleForceClassic
@@ -119,6 +189,8 @@ class SessionPreferences(context: Context) {
         val keepLastSeenUpdate = lastSeenUpdateUrl
         val keepPauseAnalysis = pauseAnalysisJson
         val keepNightMode = nightModeEnabled
+        val keepDomScriptsPaused = domScriptsPaused
+        val keepRapidJsonEngine = useRapidJsonEngine
         prefs.edit().clear().apply()
         bubbleEnabled = keepBubble
         bubbleForceClassic = keepClassic
@@ -130,9 +202,12 @@ class SessionPreferences(context: Context) {
         lastSeenUpdateUrl = keepLastSeenUpdate
         pauseAnalysisJson = keepPauseAnalysis
         nightModeEnabled = keepNightMode
+        domScriptsPaused = keepDomScriptsPaused
+        useRapidJsonEngine = keepRapidJsonEngine
     }
 
     companion object {
+        private const val KEY_ACTIVE_BROWSER_SLOT = "active_browser_slot"
         private const val KEY_PR_CONFIRMED = "pr_social_confirmed"
         private const val KEY_IG_CONFIRMED = "instagram_confirmed"
         private const val KEY_PR_SOCIAL_ACCOUNT_ID = "pr_social_account_id"
@@ -151,5 +226,7 @@ class SessionPreferences(context: Context) {
         private const val KEY_NIGHT_ACTIVATED_KEY = "night_activated_key"
         private const val KEY_NIGHT_STOPPED_KEY = "night_stopped_key"
         private const val KEY_NIGHT_ONLINE_WINDOW_KEY = "night_online_window_key"
+        private const val KEY_DOM_SCRIPTS_PAUSED = "dom_scripts_paused"
+        private const val KEY_USE_RAPID_JSON_ENGINE = "use_rapid_json_engine"
     }
 }

@@ -3,7 +3,10 @@ package com.example
 import com.example.browser.CabTaskStatus
 import com.example.browser.PrSmartSessionTracker
 import com.example.browser.WebViewApiHooks
+import com.example.data.BrowserSlot
+import com.example.data.CookieAccountStore
 import com.example.data.CookieCodec
+import com.example.data.SessionPreferences
 import com.example.domain.SiteTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -112,5 +115,37 @@ class CookieAndSmartEngineTest {
         assertTrue(WebViewApiHooks.PR_API_HOOK_JS.contains("__pbLastPrApi"))
         assertTrue(WebViewApiHooks.PR_API_HOOK_JS.contains("followLock"))
         assertTrue(WebViewApiHooks.PR_API_HOOK_JS.contains("eligible"))
+    }
+
+    @Test
+    fun twoMultiCookieBrowsersAreStrictAndCompletelySeparated() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val prefs = SessionPreferences(ctx)
+        val store = CookieAccountStore(ctx)
+        prefs.clearAll()
+
+        assertEquals(2, BrowserSlot.multiSlots.size)
+        assertEquals(null, BrowserSlot.PRINCIPAL.webViewProfileName)
+        assertEquals("pr_sry_multi_1", BrowserSlot.MULTI_1.webViewProfileName)
+        assertEquals("pr_sry_multi_2", BrowserSlot.MULTI_2.webViewProfileName)
+
+        prefs.setMultiSlotPrCookie(BrowserSlot.MULTI_1.id, "laravel_session=slot1_pr_token")
+        prefs.setMultiSlotIgCookie(BrowserSlot.MULTI_1.id, "sessionid=slot1_ig_token; ds_user_id=111")
+        prefs.setMultiSlotPrCookie(BrowserSlot.MULTI_2.id, "laravel_session=slot2_pr_token")
+
+        val statuses = store.buildAllSlotStatuses(prefs)
+        assertTrue(statuses[BrowserSlot.MULTI_1]?.isReady == true)
+        assertTrue(statuses[BrowserSlot.MULTI_2]?.isPrConnected == true)
+        assertFalse(statuses[BrowserSlot.MULTI_2]?.isReady == true)
+        assertEquals("laravel_session=slot1_pr_token", prefs.getMultiSlotPrCookie(BrowserSlot.MULTI_1.id))
+        assertEquals("laravel_session=slot2_pr_token", prefs.getMultiSlotPrCookie(BrowserSlot.MULTI_2.id))
+
+        prefs.setMultiSlotPrExpired(BrowserSlot.MULTI_1.id, true)
+        assertFalse(store.buildSlotStatus(BrowserSlot.MULTI_1, prefs).isReady)
+
+        prefs.clearMultiSlot(BrowserSlot.MULTI_1.id)
+        val afterClear = store.buildAllSlotStatuses(prefs)
+        assertFalse(afterClear[BrowserSlot.MULTI_1]?.hasAnyData == true)
+        assertTrue(afterClear[BrowserSlot.MULTI_2]?.isPrConnected == true)
     }
 }

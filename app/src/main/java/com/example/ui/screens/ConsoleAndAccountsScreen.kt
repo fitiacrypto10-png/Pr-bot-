@@ -259,13 +259,11 @@ fun ConsoleAndAccountsScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (uiState.savedCookieProfileCount > 0) {
-                                    "Changer de compte par Cookie (${uiState.savedCookieProfileCount})"
-                                } else {
-                                    "Gérer / Importer des comptes par Cookie"
-                                },
+                                text = "Multi-compte avec cookies · ${uiState.activeBrowserSlot.shortLabel}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
 

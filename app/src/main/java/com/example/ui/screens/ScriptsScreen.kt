@@ -134,6 +134,8 @@ fun ScriptsScreen(
     scripts: List<ScriptEntity>,
     isAdminUnlocked: Boolean,
     updateFeedUrl: String,
+    domScriptsPaused: Boolean = true,
+    onToggleDomScriptsPaused: (Boolean) -> Unit = {},
     onUnlockAdmin: (String) -> Boolean,
     onLockAdmin: () -> Unit,
     onSaveUpdateFeedUrl: (String) -> Boolean,
@@ -302,6 +304,58 @@ fun ScriptsScreen(
                             text = stringResource(R.string.scripts_import_file),
                             style = MaterialTheme.typography.labelLarge,
                             color = TextPrimary,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Surface(
+                    color = if (domScriptsPaused) WarnAmberContainer.copy(alpha = 0.48f) else EmeraldContainer.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (domScriptsPaused) WarnAmber.copy(alpha = 0.55f) else EmeraldPrimary.copy(alpha = 0.55f),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (domScriptsPaused) {
+                                    "Scripts DOM en pause (isolés)"
+                                } else {
+                                    "Scripts DOM actifs sur WebView"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = if (domScriptsPaused) {
+                                    "Le moteur rapide HTTP/JSON gère les 3 navigateurs sans injecter les scripts DOM."
+                                } else {
+                                    "Exécution classique par injection JavaScript dans le WebView."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = domScriptsPaused,
+                            onCheckedChange = onToggleDomScriptsPaused,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = ObsidianBg,
+                                checkedTrackColor = WarnAmber,
+                                uncheckedThumbColor = EmeraldOnPrimary,
+                                uncheckedTrackColor = EmeraldPrimary,
+                            ),
+                            modifier = Modifier.testTag("scripts_pause_dom_switch"),
                         )
                     }
                 }
@@ -1054,7 +1108,6 @@ fun ScriptEditorModal(
                             ScriptTarget.PR_SOCIAL -> PrSocialBlue
                             ScriptTarget.INSTAGRAM -> InstagramMagenta
                             ScriptTarget.BOTH -> EmeraldPrimary
-                            else -> Color.Gray
                         }
                         Surface(
                             color = if (selected) accent.copy(alpha = 0.2f) else ObsidianSurface,

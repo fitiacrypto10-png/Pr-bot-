@@ -179,7 +179,7 @@ fun SocialNetworksSection(
             }
         }
 
-        // Active selectable network card (Instagram Direct API + Cookie)
+        // Active selectable network card (Instagram)
         NetworkSelectableCard(
             title = stringResource(R.string.gate_ig_name),
             domain = stringResource(R.string.gate_ig_domain),
@@ -200,132 +200,6 @@ fun SocialNetworksSection(
             onClick = { onConnectClick(SiteTarget.INSTAGRAM) },
             modifier = Modifier.fillMaxWidth(),
         )
-
-        // Subtle roadmap strip: Coming Soon locked platforms (compact tiles, expandable on tap)
-        var selectedComingSoon by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Lock,
-                    contentDescription = null,
-                    tint = TextTertiary,
-                    modifier = Modifier.size(12.dp),
-                )
-                Text(
-                    text = "Autres réseaux (Bientôt disponibles - Seul Instagram actif)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextTertiary,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ComingSoonNetworkTile(
-                    label = "TikTok",
-                    monogram = "tt",
-                    isSelected = selectedComingSoon == "TikTok",
-                    onClick = { selectedComingSoon = if (selectedComingSoon == "TikTok") null else "TikTok" },
-                    modifier = Modifier.weight(1f),
-                )
-                ComingSoonNetworkTile(
-                    label = "X",
-                    icon = Icons.Outlined.Tag,
-                    isSelected = selectedComingSoon == "X",
-                    onClick = { selectedComingSoon = if (selectedComingSoon == "X") null else "X" },
-                    modifier = Modifier.weight(1f),
-                )
-                ComingSoonNetworkTile(
-                    label = "YouTube",
-                    icon = Icons.Outlined.PlayArrow,
-                    isSelected = selectedComingSoon == "YouTube",
-                    onClick = { selectedComingSoon = if (selectedComingSoon == "YouTube") null else "YouTube" },
-                    modifier = Modifier.weight(1f),
-                )
-                ComingSoonNetworkTile(
-                    label = "Facebook",
-                    monogram = "f",
-                    isSelected = selectedComingSoon == "Facebook",
-                    onClick = { selectedComingSoon = if (selectedComingSoon == "Facebook") null else "Facebook" },
-                    modifier = Modifier.weight(1f),
-                )
-                ComingSoonNetworkTile(
-                    label = "Telegram",
-                    icon = Icons.AutoMirrored.Outlined.Send,
-                    isSelected = selectedComingSoon == "Telegram",
-                    onClick = { selectedComingSoon = if (selectedComingSoon == "Telegram") null else "Telegram" },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            AnimatedVisibility(
-                visible = selectedComingSoon != null,
-                enter = fadeIn() + androidx.compose.animation.expandVertically(),
-                exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically(),
-            ) {
-                Surface(
-                    color = ObsidianSurfaceElevated,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "$selectedComingSoon : Bientôt disponible. Seul Instagram est disponible pour le moment.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = RoyaleGold,
-                            fontSize = 11.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Fermer",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
-                            fontSize = 10.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { selectedComingSoon = null }
-                                .padding(4.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        // Concise readiness note for 100% Direct API Instagram execution
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(InstagramContainer.copy(alpha = 0.55f))
-                .border(1.dp, InstagramMagenta.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.PhotoCamera,
-                contentDescription = null,
-                tint = InstagramMagenta,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "API Direct PR.SOCIAL + Instagram activée : suivi, j'aime et rotation multi-compte rapides sans latence DOM.",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                lineHeight = 16.sp,
-            )
-        }
     }
 }
 
@@ -471,72 +345,6 @@ private fun NetworkSelectableCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun ComingSoonNetworkTile(
-    label: String,
-    icon: ImageVector? = null,
-    monogram: String? = null,
-    isSelected: Boolean = false,
-    onClick: () -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        color = if (isSelected) ObsidianSurfaceElevated else ObsidianBg.copy(alpha = 0.5f),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (isSelected) RoyaleGold.copy(alpha = 0.6f) else ObsidianBorder.copy(alpha = 0.6f)),
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 2.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(ObsidianSurfaceElevated.copy(alpha = 0.7f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (icon != null) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = TextTertiary.copy(alpha = 0.75f),
-                        modifier = Modifier.size(12.dp),
-                    )
-                } else if (monogram != null) {
-                    Text(
-                        text = monogram,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = TextTertiary.copy(alpha = 0.8f),
-                    )
-                }
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 9.sp,
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "Bientôt",
-                fontSize = 8.sp,
-                color = RoyaleGold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }

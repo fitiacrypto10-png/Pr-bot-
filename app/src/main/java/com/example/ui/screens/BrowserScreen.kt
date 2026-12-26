@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Home
@@ -111,6 +112,7 @@ import com.example.browser.ScriptExecutor
 import com.example.browser.TaskMode
 import com.example.browser.WebViewAccessor
 import com.example.browser.WebViewCallbacks
+import com.example.data.BrowserSlot
 import com.example.data.ScriptEntity
 import com.example.domain.ScriptTarget
 import com.example.domain.SiteTarget
@@ -150,7 +152,6 @@ class DualWebViewHolder {
     fun get(site: SiteTarget): WebView? = when (site) {
         SiteTarget.PR_SOCIAL -> prWebView
         SiteTarget.INSTAGRAM -> igWebView
-        else -> null
     }
 
     fun destroyAll() {
@@ -201,6 +202,9 @@ fun BrowserWorkspace(
     onVibrationChange: (Boolean) -> Unit,
     onToggleDataSaver: (Boolean) -> Unit,
     onToggleNightMode: (Boolean) -> Unit,
+    onToggleDomScriptsPaused: (Boolean) -> Unit = {},
+    onStartAllSlots: () -> Unit = {},
+    onToggleSlotRunner: (BrowserSlot) -> Unit = {},
     onToggleWebViewSoftwareMode: (Boolean) -> Unit,
     onReturnToGate: () -> Unit,
     onOpenScriptsTab: () -> Unit,
@@ -235,8 +239,27 @@ fun BrowserWorkspace(
         mutableStateOf(uiState.igTabState.currentUrl.ifBlank { SiteTarget.INSTAGRAM.homeUrl })
     }
     var lastSoftwareMode by remember { mutableStateOf(uiState.webViewSoftwareMode) }
+    var lastBrowserSlot by remember { mutableStateOf(uiState.activeBrowserSlot) }
     var sessionSoftwareFallback by remember { mutableStateOf(false) }
     val effectiveSoftwareMode = uiState.webViewSoftwareMode || sessionSoftwareFallback
+
+    // Reset pending URLs cleanly when switching between Principal / Navigateur 1 / Navigateur 2
+    LaunchedEffect(uiState.activeBrowserSlot) {
+        if (lastBrowserSlot != uiState.activeBrowserSlot) {
+            lastBrowserSlot = uiState.activeBrowserSlot
+            prPendingUrl = SiteTarget.PR_SOCIAL.homeUrl
+            igPendingUrl = SiteTarget.INSTAGRAM.homeUrl
+            prFrameCommitted = false
+            igFrameCommitted = false
+            prErrorMessage = null
+            igErrorMessage = null
+            showBlackScreenHint = false
+            RestrictedWebViewFactory.safeDestroy(webViewHolder.prWebView)
+            RestrictedWebViewFactory.safeDestroy(webViewHolder.igWebView)
+            webViewHolder.prWebView = null
+            webViewHolder.igWebView = null
+        }
+    }
 
     // Recreate WebViews cleanly when toggling software rendering, keeping current URLs
     LaunchedEffect(uiState.webViewSoftwareMode) {
@@ -276,7 +299,6 @@ fun BrowserWorkspace(
                         igFrameCommitted = false
                         igLoadToken++
                     }
-                    else -> {}
                 }
                 showBlackScreenHint = false
             },
@@ -284,7 +306,6 @@ fun BrowserWorkspace(
                 when (site) {
                     SiteTarget.PR_SOCIAL -> prFrameCommitted = true
                     SiteTarget.INSTAGRAM -> igFrameCommitted = true
-                    else -> {}
                 }
                 showBlackScreenHint = false
                 onPageFinished(site, url)
@@ -301,7 +322,6 @@ fun BrowserWorkspace(
                         igErrorMessage = null
                         igFrameCommitted = true
                     }
-                    else -> {}
                 }
                 showBlackScreenHint = false
             },
@@ -309,7 +329,6 @@ fun BrowserWorkspace(
                 when (site) {
                     SiteTarget.PR_SOCIAL -> prErrorMessage = message
                     SiteTarget.INSTAGRAM -> igErrorMessage = message
-                    else -> {}
                 }
             },
             onRendererGone = { crashedSite, didCrash ->
@@ -350,7 +369,6 @@ fun BrowserWorkspace(
                             igErrorMessage = "Le moteur web s'est arrêté de façon répétée. Appuyez sur Réessayer."
                         }
                     }
-                    else -> {}
                 }
             },
             onRouteToSite = { targetSite, url ->
@@ -363,7 +381,6 @@ fun BrowserWorkspace(
                         igErrorMessage = null
                         igPendingUrl = url
                     }
-                    else -> {}
                 }
                 val targetView = webViewHolder.get(targetSite)
                 onSelectSite(targetSite)
@@ -383,12 +400,10 @@ fun BrowserWorkspace(
     val currentActiveCommitted = when (uiState.activeBrowserSite) {
         SiteTarget.PR_SOCIAL -> prFrameCommitted
         SiteTarget.INSTAGRAM -> igFrameCommitted
-        else -> false
     }
     val currentActiveLoadToken = when (uiState.activeBrowserSite) {
         SiteTarget.PR_SOCIAL -> prLoadToken
         SiteTarget.INSTAGRAM -> igLoadToken
-        else -> 0
     }
     LaunchedEffect(
         isVisible,
@@ -403,7 +418,6 @@ fun BrowserWorkspace(
         val stillUncommitted = when (uiState.activeBrowserSite) {
             SiteTarget.PR_SOCIAL -> !prFrameCommitted
             SiteTarget.INSTAGRAM -> !igFrameCommitted
-            else -> false
         }
         if (stillUncommitted) {
             showBlackScreenHint = true
@@ -419,7 +433,6 @@ fun BrowserWorkspace(
                     when (command.site) {
                         SiteTarget.PR_SOCIAL -> prErrorMessage = null
                         SiteTarget.INSTAGRAM -> igErrorMessage = null
-                        else -> {}
                     }
                     webViewHolder.get(command.site)?.apply {
                         onResume()
@@ -431,7 +444,6 @@ fun BrowserWorkspace(
                     when (command.site) {
                         SiteTarget.PR_SOCIAL -> prErrorMessage = null
                         SiteTarget.INSTAGRAM -> igErrorMessage = null
-                        else -> {}
                     }
                     webViewHolder.get(command.site)?.loadUrl(command.site.homeUrl)
                 }
@@ -519,7 +531,6 @@ fun BrowserWorkspace(
                     when (site) {
                         SiteTarget.PR_SOCIAL -> prErrorMessage = null
                         SiteTarget.INSTAGRAM -> igErrorMessage = null
-                        else -> {}
                     }
                     webViewHolder.get(site)?.let { wv ->
                         wv.post {
@@ -542,12 +553,10 @@ fun BrowserWorkspace(
     val activeError = when (activeSite) {
         SiteTarget.PR_SOCIAL -> prErrorMessage
         SiteTarget.INSTAGRAM -> igErrorMessage
-        else -> null
     }
     val activeAccent = when (activeSite) {
         SiteTarget.PR_SOCIAL -> PrSocialBlue
         SiteTarget.INSTAGRAM -> InstagramMagenta
-        else -> Color.Gray
     }
     val availableSites = remember {
         listOf(SiteTarget.PR_SOCIAL, SiteTarget.INSTAGRAM)
@@ -622,8 +631,42 @@ fun BrowserWorkspace(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
+                        if (uiState.activeBrowserSlot.isTemporary) {
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                color = RoyaleGoldContainer,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.55f)),
+                            ) {
+                                Text(
+                                    text = uiState.activeBrowserSlot.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = RoyaleGoldBright,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        if (uiState.runningSlots.size > 1) {
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                color = EmeraldContainer,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.65f)),
+                                modifier = Modifier.testTag("browser_multi_running_badge"),
+                            ) {
+                                Text(
+                                    text = "${uiState.runningSlots.size}/3",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldText,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                         if (autoRunnerState.isRunning) {
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(6.dp))
                             val badge = AutoTaskEngine.formatCycleBadge(autoRunnerState)
                             Surface(
                                 color = if (autoRunnerState.phase == RunnerPhase.BATCH_COOLDOWN) {
@@ -750,13 +793,14 @@ fun BrowserWorkspace(
             val igIsActive = isVisible && activeSite == SiteTarget.INSTAGRAM
             val keepBothAwake = autoRunnerState.isRunning
 
-            key(prGeneration) {
+            key(prGeneration, uiState.activeBrowserSlot) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         RestrictedWebViewFactory.create(
                             context = ctx,
                             site = SiteTarget.PR_SOCIAL,
+                            profileName = uiState.activeBrowserSlot.webViewProfileName,
                             attachScriptBridge = true,
                             useSoftwareRendering = effectiveSoftwareMode,
                             callbacks = callbacks,
@@ -807,13 +851,14 @@ fun BrowserWorkspace(
                 )
             }
 
-            key(igGeneration) {
+            key(igGeneration, uiState.activeBrowserSlot) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         RestrictedWebViewFactory.create(
                             context = ctx,
                             site = SiteTarget.INSTAGRAM,
+                            profileName = uiState.activeBrowserSlot.webViewProfileName,
                             attachScriptBridge = true,
                             useSoftwareRendering = effectiveSoftwareMode,
                             callbacks = callbacks,
@@ -1099,7 +1144,6 @@ fun BrowserWorkspace(
                                     when (activeSite) {
                                         SiteTarget.PR_SOCIAL -> prErrorMessage = null
                                         SiteTarget.INSTAGRAM -> igErrorMessage = null
-                                        else -> {}
                                     }
                                 },
                                 modifier = Modifier.height(48.dp),
@@ -1190,7 +1234,7 @@ fun BrowserWorkspace(
                                         autoRunnerState.isRunning && autoRunnerState.isNightModeActive ->
                                             "PR SRY Nuit · Cycle #${autoRunnerState.cycleNumber.coerceAtLeast(1)}"
                                         autoRunnerState.isRunning -> "PR SRY · Cycle #${autoRunnerState.cycleNumber.coerceAtLeast(1)}"
-                                        else -> "PR SRY · API Direct PR.SOCIAL + IG"
+                                        else -> "PR SRY · PR.SOCIAL + Instagram"
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary,
@@ -1199,11 +1243,11 @@ fun BrowserWorkspace(
                                     text = when {
                                         autoRunnerState.phase == RunnerPhase.BATCH_COOLDOWN &&
                                             autoRunnerState.batchRestRemainingSeconds > 0 ->
-                                            "${if (autoRunnerState.isNightModeActive) "Pause Nuit 11 min" else "Pause 25 min"} · ${AutoTaskEngine.formatCountdownMmSs(autoRunnerState.batchRestRemainingSeconds)}"
+                                            "En pause · ${AutoTaskEngine.formatCountdownMmSs(autoRunnerState.batchRestRemainingSeconds)}"
                                         autoRunnerState.isRunning ->
                                             "${autoRunnerState.phase.label} · ${AutoTaskEngine.formatCycleBadge(autoRunnerState)}"
                                         else ->
-                                            "45 tâches puis pause 25 min · API Directe Python"
+                                            "Exécution automatique · ${uiState.activeBrowserSlot.shortLabel}"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
@@ -1316,6 +1360,142 @@ fun BrowserWorkspace(
                     }
                 }
 
+                // Multi-browser simultaneous card + Rapid Engine / DOM-pause toggle
+                Surface(
+                    color = ObsidianSurfaceElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.useRapidJsonEngine) EmeraldPrimary.copy(alpha = 0.55f) else ObsidianBorder,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Bolt,
+                                contentDescription = null,
+                                tint = if (uiState.useRapidJsonEngine) EmeraldPrimary else TextSecondary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Moteur léger (Python/JSON)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                )
+                                Text(
+                                    text = if (uiState.domScriptsPaused) {
+                                        "Scripts DOM en pause · 3 navigateurs simultanés"
+                                    } else {
+                                        "Mode WebView DOM classique (1 navigateur)"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (uiState.domScriptsPaused) EmeraldText else TextSecondary,
+                                )
+                            }
+                            Switch(
+                                checked = uiState.useRapidJsonEngine,
+                                onCheckedChange = onToggleDomScriptsPaused,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = EmeraldOnPrimary,
+                                    checkedTrackColor = EmeraldPrimary,
+                                ),
+                                modifier = Modifier.testTag("menu_rapid_engine_switch"),
+                            )
+                        }
+
+                        if (uiState.useRapidJsonEngine) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                BrowserSlot.entries.forEach { slot ->
+                                    val isRunningSlot = uiState.runningSlots.contains(slot)
+                                    val isReadySlot = uiState.readySlots.contains(slot)
+                                    val count = uiState.slotRunnerStates[slot]?.completedInSession ?: 0
+                                    Surface(
+                                        color = if (isRunningSlot) EmeraldContainer else ObsidianBg,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isRunningSlot) EmeraldPrimary else ObsidianBorder,
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(enabled = isReadySlot || isRunningSlot) {
+                                                onToggleSlotRunner(slot)
+                                            }
+                                            .testTag("menu_slot_toggle_${slot.id.lowercase()}"),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                        ) {
+                                            Text(
+                                                text = slot.shortLabel.replace("Navigateur ", "Nav "),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (isRunningSlot) EmeraldText else TextPrimary,
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = when {
+                                                    isRunningSlot -> "Actif · $count"
+                                                    isReadySlot -> "Lancer"
+                                                    else -> "Vide"
+                                                },
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isRunningSlot) EmeraldPrimary else TextTertiary,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (uiState.readySlots.size > 1) {
+                                OutlinedButton(
+                                    onClick = {
+                                        showMenuSheet = false
+                                        onStartAllSlots()
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.65f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("menu_start_all_slots_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        tint = EmeraldPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Tout lancer en parallèle (${uiState.readySlots.size}/3)",
+                                        color = EmeraldText,
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Night Mode Auto Switch (23:00 start if online 22:00-01:00, stops at 06:00)
                 Surface(
                     color = ObsidianSurfaceElevated,
@@ -1347,9 +1527,9 @@ fun BrowserWorkspace(
                             )
                             Text(
                                 text = if (uiState.nightModeEnabled) {
-                                    "${uiState.nightStatusLabel} · Blocs 20 / pause 11 min"
+                                    uiState.nightStatusLabel
                                 } else {
-                                    "Démarre à 23h (si en ligne 22h–01h) · arrêt 06h"
+                                    "Planification nocturne automatique"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (uiState.nightModeEnabled) RoyaleGoldBright else TextSecondary,
@@ -1567,11 +1747,7 @@ fun BrowserWorkspace(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (uiState.savedCookieProfileCount > 0) {
-                            "Comptes & Cookies · ${uiState.savedCookieProfileCount} enregistré(s)"
-                        } else {
-                            "Comptes & Cookies (Importer / Switcher)"
-                        },
+                        text = "Multi-compte avec cookies · ${uiState.activeBrowserSlot.shortLabel}",
                         color = TextPrimary,
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
