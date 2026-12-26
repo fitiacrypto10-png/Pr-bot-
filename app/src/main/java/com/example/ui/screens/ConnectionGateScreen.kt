@@ -259,6 +259,35 @@ fun ConnectionGateScreen(
                     )
                 }
 
+                Spacer(Modifier.height(8.dp))
+
+                // 3rd Button: Multi-compte Cookie Associé (PR.SOCIAL + Instagram liés)
+                OutlinedButton(
+                    onClick = { onOpenCookieManager(SiteTarget.PR_SOCIAL) },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = EmeraldContainer.copy(alpha = 0.36f),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("gate_paired_cookie_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Key,
+                        contentDescription = null,
+                        tint = EmeraldPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Association Multi-compte (PR.SOCIAL + IG Liés)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                }
+
                 Spacer(Modifier.height(14.dp))
 
                 // Hero Banner Showcase (16:9 anime artwork 100% visible, uncropped, kinetic perimeter glow)
