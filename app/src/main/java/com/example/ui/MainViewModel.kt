@@ -241,19 +241,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         autoTaskEngine.pythonApiClient = pythonApiClient
-        autoTaskEngine.hybridModeProvider = {
-            sessionPrefs.useRapidJsonEngine && !sessionPrefs.domScriptsPaused
-        }
         autoTaskEngine.prCookieProvider = {
             cookieStore.resolveSlotCookieHeader(_uiState.value.activeBrowserSlot, SiteTarget.PR_SOCIAL, sessionPrefs)
-        }
-        autoTaskEngine.onPrCookieUpdated = { updatedCookie ->
-            cookieStore.persistSlotUpdatedCookie(
-                slot = _uiState.value.activeBrowserSlot,
-                site = SiteTarget.PR_SOCIAL,
-                updatedCookie = updatedCookie,
-                sessionPrefs = sessionPrefs,
-            )
         }
 
         multiIgRunner = MultiSlotIgWebViewRunner(

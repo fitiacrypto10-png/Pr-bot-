@@ -156,10 +156,6 @@ class AutoTaskEngine(
     var onPauseAnalysisChanged: ((PrPauseAnalysisSummary) -> Unit)? = null
     var pythonApiClient: PythonApiClient? = null
     var prCookieProvider: (() -> String)? = null
-    var onPrCookieUpdated: ((String) -> Unit)? = null
-    var hybridModeProvider: (() -> Boolean)? = null
-    private var hybridEmptyPollCount: Int = 0
-    private var hybridCooldownUntilMs: Long = 0L
 
     fun reportSiteHttpAlert(site: SiteTarget, statusCode: Int, retryAfterHeader: String?) {
         if (site == SiteTarget.INSTAGRAM && statusCode == 429) {
@@ -889,36 +885,6 @@ class AutoTaskEngine(
                 }
                 keepWebViewsAwake(prView, igView, awake = true)
 
-                // STEP 1A (HYBRID FAST PATH): Python API finds/starts IG tasks directly -> user's real IG WebView scripts execute -> Python API validates (with automatic DOM fallback on network/API failure!)
-                when (
-                    tryRunHybridPythonCycle(
-                        acc = acc,
-                        prView = prView,
-                        igView = igView,
-                        activeMode = activeMode,
-                        followPausedNow = followPausedNow,
-                        skippedRetryCountByUrl = skippedRetryCountByUrl,
-                    )
-                ) {
-                    HybridCycleOutcome.HANDLED_CONTINUE -> {
-                        consecutiveStuckSkips = 0
-                        lastSelectedKey = null
-                        continue
-                    }
-                    HybridCycleOutcome.HANDLED_SKIP -> {
-                        consecutiveStuckSkips++
-                        if (consecutiveStuckSkips >= 4) {
-                            consecutiveStuckSkips = 0
-                            triedTaskKeys.clear()
-                        }
-                        continue
-                    }
-                    HybridCycleOutcome.SHOULD_BREAK -> break
-                    HybridCycleOutcome.FALLBACK_TO_DOM -> {
-                        // Seamless silent fallback to the classic WebView DOM scripts below
-                    }
-                }
-
                 // Sync live mode & Instagram target flags into PR.SOCIAL page context
                 evalRaw(
                     prView,
@@ -1277,282 +1243,6 @@ class AutoTaskEngine(
                     )
                 }
                 delay(4000)
-            }
-        }
-    }
-
-    private enum class HybridCycleOutcome {
-        FALLBACK_TO_DOM,
-        HANDLED_CONTINUE,
-        HANDLED_SKIP,
-        SHOULD_BREAK,
-    }
-
-    private suspend fun tryRunHybridPythonCycle(
-        acc: WebViewAccessor,
-        prView: WebView,
-        igView: WebView,
-        activeMode: TaskMode,
-        followPausedNow: Boolean,
-        skippedRetryCountByUrl: MutableMap<String, Int>,
-    ): HybridCycleOutcome {
-        val client = pythonApiClient ?: return HybridCycleOutcome.FALLBACK_TO_DOM
-        if (hybridModeProvider?.invoke() != true) return HybridCycleOutcome.FALLBACK_TO_DOM
-        val nowWall = System.currentTimeMillis()
-        if (nowWall < hybridCooldownUntilMs) return HybridCycleOutcome.FALLBACK_TO_DOM
-
-        var workingCookie = prCookieProvider?.invoke().orEmpty()
-        if (workingCookie.isBlank()) return HybridCycleOutcome.FALLBACK_TO_DOM
-
-        updatePhase(RunnerPhase.SELECTING_TASK, "API rapide · Recherche tâche Instagram...")
-        val fetch = withContext(Dispatchers.IO) { client.fetchPrTasks(workingCookie) }
-        val tasksSuccess = when (fetch) {
-            is PrTasksFetchResult.SessionExpired -> {
-                hybridCooldownUntilMs = System.currentTimeMillis() + HYBRID_FALLBACK_BACKOFF_MS
-                log("WARN", "HybrideAPI", "PR.SOCIAL", "Session API à confirmer (${fetch.reason}) — secours scripts WebView.")
-                return HybridCycleOutcome.FALLBACK_TO_DOM
-            }
-            is PrTasksFetchResult.RateLimited -> {
-                handleRate429(fetch.waitSeconds, fetch.reason)
-                return HybridCycleOutcome.HANDLED_CONTINUE
-            }
-            is PrTasksFetchResult.NetworkError -> {
-                hybridCooldownUntilMs = System.currentTimeMillis() + HYBRID_FALLBACK_BACKOFF_MS
-                log("INFO", "HybrideAPI", "PR.SOCIAL", "API rapide indisponible (${fetch.message.take(40)}) — bascule temporaire sur tes scripts.")
-                return HybridCycleOutcome.FALLBACK_TO_DOM
-            }
-            is PrTasksFetchResult.Success -> fetch
-        }
-
-        if (tasksSuccess.updatedPrCookie.isNotBlank() && tasksSuccess.updatedPrCookie != workingCookie) {
-            workingCookie = tasksSuccess.updatedPrCookie
-            onPrCookieUpdated?.invoke(workingCookie)
-        }
-        tasksSuccess.stats?.let { applyPythonStatsSnapshot(it, setAsBaseline = false) }
-
-        val pauseHint = tasksSuccess.pauseHint
-        if (!pauseHint.isNullOrBlank() && !isPauseForOtherPlatform(pauseHint, tasksSuccess.pausePlatform)) {
-            hybridEmptyPollCount = 0
-            val pauseObj = JSONObject().apply {
-                put("pauseSeconds", tasksSuccess.pauseSeconds ?: RATE_LIMIT_COOLDOWN_SECONDS)
-                put("scope", "all")
-                put("durationSource", "api")
-                put("hint", pauseHint)
-            }
-            val keepGoing = handlePrPauseBanner(acc, prView, pauseObj)
-            return if (keepGoing) HybridCycleOutcome.HANDLED_CONTINUE else HybridCycleOutcome.SHOULD_BREAK
-        }
-
-        val excluded = triedTaskKeys + smartTracker.activeTaskKeys()
-        val candidate = PythonApiClient.sortAndFilterCandidates(
-            tasks = tasksSuccess.tasks,
-            mode = activeMode,
-            followPaused = followPausedNow,
-            excludedIds = excluded,
-        ).firstOrNull()
-
-        if (candidate == null) {
-            hybridEmptyPollCount++
-            if (tasksSinceMyTasksSync > 0 || hybridEmptyPollCount % 12 == 1) {
-                syncStatsFromMyTasks(acc, prView, setAsBaseline = false)
-                tasksSinceMyTasksSync = 0
-                return if (currentCoroutineContext().isActive && _state.value.isRunning) {
-                    HybridCycleOutcome.HANDLED_CONTINUE
-                } else {
-                    HybridCycleOutcome.SHOULD_BREAK
-                }
-            }
-            for (sec in 3 downTo 1) {
-                awaitIfPaused()
-                if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
-                    return HybridCycleOutcome.SHOULD_BREAK
-                }
-                updatePhase(RunnerPhase.NO_TASKS, "API rapide · Aucune tâche · vérif. ${sec}s")
-                delay(1000)
-            }
-            return HybridCycleOutcome.HANDLED_CONTINUE
-        }
-
-        hybridEmptyPollCount = 0
-        rememberTriedTaskKey(candidate.id)
-        _state.update {
-            it.copy(
-                phase = RunnerPhase.STARTING_TASK,
-                currentTaskKind = candidate.kind,
-                currentTargetUrl = candidate.targetUrl,
-                lastDetail = "API rapide · #${candidate.id} (${candidate.kind})",
-            )
-        }
-
-        val resolvedUrl = when (val startRes = withContext(Dispatchers.IO) { client.startPrTask(candidate.id, workingCookie) }) {
-            is PrStartResult.SessionExpired -> {
-                hybridCooldownUntilMs = System.currentTimeMillis() + HYBRID_FALLBACK_BACKOFF_MS
-                log("WARN", "HybrideAPI", "PR.SOCIAL", "Start API session à confirmer — secours scripts WebView.")
-                return HybridCycleOutcome.FALLBACK_TO_DOM
-            }
-            is PrStartResult.RateLimited -> {
-                handleRate429(startRes.waitSeconds, startRes.reason)
-                return HybridCycleOutcome.HANDLED_CONTINUE
-            }
-            is PrStartResult.Unavailable -> {
-                _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Places prises · #${candidate.id}") }
-                log("INFO", "HybrideAPI", "PR.SOCIAL", "Tâche #${candidate.id} indisponible (${startRes.reason}) — passage rapide.")
-                delay(200)
-                return HybridCycleOutcome.HANDLED_SKIP
-            }
-            is PrStartResult.Failed -> {
-                hybridCooldownUntilMs = System.currentTimeMillis() + HYBRID_FALLBACK_BACKOFF_MS
-                log("WARN", "HybrideAPI", "PR.SOCIAL", "Start API #${candidate.id} échoué (${startRes.reason}) — secours scripts WebView.")
-                return HybridCycleOutcome.FALLBACK_TO_DOM
-            }
-            is PrStartResult.Started -> {
-                if (startRes.updatedPrCookie.isNotBlank() && startRes.updatedPrCookie != workingCookie) {
-                    workingCookie = startRes.updatedPrCookie
-                    onPrCookieUpdated?.invoke(workingCookie)
-                }
-                startRes.taskUrl?.takeIf { it.isNotBlank() } ?: candidate.targetUrl
-            }
-        }
-
-        val verdict = DomainWhitelist.validateUrl(resolvedUrl)
-        if (resolvedUrl.isBlank() || !verdict.isAllowed || verdict.matchedSite != SiteTarget.INSTAGRAM || isBlockedTargetInstagramUrl(resolvedUrl)) {
-            withContext(Dispatchers.IO) { client.cancelPrTask(candidate.id, workingCookie) }
-            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Lien hors Instagram annulé") }
-            log("WARN", "HybrideAPI", "PR.SOCIAL", "Lien invalide/hors IG annulé (#${candidate.id}) : $resolvedUrl")
-            delay(180)
-            return HybridCycleOutcome.HANDLED_SKIP
-        }
-
-        awaitIfPaused()
-        if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
-            return HybridCycleOutcome.SHOULD_BREAK
-        }
-
-        log(
-            "INFO",
-            "HybrideAPI",
-            "PR.SOCIAL",
-            "⚡ [Python → Script] #${candidate.id} (${candidate.kind}) → ${resolvedUrl.removePrefix("https://www.")}",
-        )
-        val outcome = performInstagramTaskAction(
-            acc = acc,
-            prView = prView,
-            igView = igView,
-            igUrl = resolvedUrl,
-            taskKind = candidate.kind,
-            forceReload = true,
-            onCancelTask = {
-                withContext(Dispatchers.IO) { client.cancelPrTask(candidate.id, workingCookie) }
-            },
-        )
-        when (outcome) {
-            TaskExecutionOutcome.SUCCESS -> skippedRetryCountByUrl.remove(resolvedUrl)
-            TaskExecutionOutcome.SKIPPED -> {
-                val tries = (skippedRetryCountByUrl[resolvedUrl] ?: 0) + 1
-                skippedRetryCountByUrl[resolvedUrl] = tries
-                return HybridCycleOutcome.HANDLED_SKIP
-            }
-            TaskExecutionOutcome.RATE_LIMITED,
-            TaskExecutionOutcome.NEEDS_LOGIN -> return HybridCycleOutcome.HANDLED_CONTINUE
-        }
-
-        awaitIfPaused()
-        if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
-            return HybridCycleOutcome.SHOULD_BREAK
-        }
-
-        // Fast Python validation while displaying PR.SOCIAL live
-        updatePhase(RunnerPhase.VERIFYING_PR, "Validation rapide #${candidate.id}...")
-        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-        val actionTs = lastIgFreshActionAtMs
-        if (actionTs > 0L) {
-            val elapsed = (SystemClock.elapsedRealtime() - actionTs).coerceAtLeast(0L)
-            val remainingAntiRejectMs = (MIN_VERIFY_WINDOW_MS - elapsed).coerceAtLeast(0L)
-            if (remainingAntiRejectMs > 0L) {
-                delay(remainingAntiRejectMs)
-                awaitIfPaused()
-            }
-        }
-
-        var verifyAttempts = 0
-        var verifiedOk = false
-        while (verifyAttempts < 3 && currentCoroutineContext().isActive && _state.value.isRunning) {
-            verifyAttempts++
-            when (val checkRes = withContext(Dispatchers.IO) { client.checkPrTask(candidate.id, workingCookie) }) {
-                is PrCheckResult.Verified -> {
-                    if (checkRes.updatedPrCookie.isNotBlank() && checkRes.updatedPrCookie != workingCookie) {
-                        workingCookie = checkRes.updatedPrCookie
-                        onPrCookieUpdated?.invoke(workingCookie)
-                    }
-                    verifiedOk = true
-                    break
-                }
-                is PrCheckResult.TooFast -> {
-                    if (checkRes.updatedPrCookie.isNotBlank() && checkRes.updatedPrCookie != workingCookie) {
-                        workingCookie = checkRes.updatedPrCookie
-                        onPrCookieUpdated?.invoke(workingCookie)
-                    }
-                    val waitSecs = checkRes.waitSeconds.coerceIn(2, 12)
-                    updatePhase(RunnerPhase.VERIFYING_PR, "Trop vite — revérif. dans ${waitSecs}s...")
-                    log("INFO", "HybrideAPI", "PR.SOCIAL", "Un peu trop vite (#${candidate.id}) — attente ${waitSecs}s avant Revérifier.")
-                    delay(waitSecs * 1000L)
-                }
-                is PrCheckResult.FollowReviewLock -> {
-                    handleFollowReviewLock(prView, checkRes.message)
-                    return HybridCycleOutcome.HANDLED_CONTINUE
-                }
-                is PrCheckResult.TargetUnavailable -> {
-                    log("WARN", "HybrideAPI", "PR.SOCIAL", "Cible indisponible (#${candidate.id}) — tâche annulée.")
-                    withContext(Dispatchers.IO) { client.cancelPrTask(candidate.id, workingCookie) }
-                    _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
-                    return HybridCycleOutcome.HANDLED_SKIP
-                }
-                is PrCheckResult.RateLimited -> {
-                    handleRate429(checkRes.waitSeconds, checkRes.reason)
-                    return HybridCycleOutcome.HANDLED_CONTINUE
-                }
-                is PrCheckResult.SessionExpired -> {
-                    hybridCooldownUntilMs = System.currentTimeMillis() + HYBRID_FALLBACK_BACKOFF_MS
-                    return HybridCycleOutcome.FALLBACK_TO_DOM
-                }
-                is PrCheckResult.NotCompleted -> {
-                    if (verifyAttempts < 2) {
-                        log("INFO", "HybrideAPI", "PR.SOCIAL", "Validation #${candidate.id} en attente (${checkRes.reason}) — nouvelle tentative dans 3s...")
-                        delay(3_000L)
-                        continue
-                    }
-                    log("WARN", "HybrideAPI", "PR.SOCIAL", "Validation #${candidate.id} non confirmée (${checkRes.reason}) — conservée sans annulation.")
-                    break
-                }
-            }
-        }
-
-        return if (verifiedOk) {
-            handleVerifiedTaskCompletion(acc, prView)
-            HybridCycleOutcome.HANDLED_CONTINUE
-        } else {
-            _state.update {
-                it.copy(
-                    skippedInSession = it.skippedInSession + 1,
-                    lastDetail = "Passée — tâche suivante",
-                    currentTargetUrl = "",
-                )
-            }
-            HybridCycleOutcome.HANDLED_SKIP
-        }
-    }
-
-    private fun rememberTriedTaskKey(key: String) {
-        if (key.isBlank()) return
-        triedTaskKeys.add(key)
-        smartTracker.rememberTaskKey(key)
-        while (triedTaskKeys.size > 200) {
-            val it = triedTaskKeys.iterator()
-            if (it.hasNext()) {
-                it.next()
-                it.remove()
-            } else {
-                break
             }
         }
     }
@@ -1945,7 +1635,6 @@ class AutoTaskEngine(
         igUrl: String,
         taskKind: String,
         forceReload: Boolean,
-        onCancelTask: (suspend () -> Unit)? = null,
     ): TaskExecutionOutcome {
         val currentKey = normalizeIgUrlKey(lastLoadedIgUrl)
         val targetKey = normalizeIgUrlKey(igUrl)
@@ -2036,11 +1725,7 @@ class AutoTaskEngine(
                 _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
                 acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
                 delay(250)
-                if (onCancelTask != null) {
-                    onCancelTask()
-                } else {
-                    cancelCurrentPrTask(prView)
-                }
+                cancelCurrentPrTask(prView)
                 delay(350)
                 return TaskExecutionOutcome.SKIPPED
             }
@@ -3007,8 +2692,6 @@ class AutoTaskEngine(
         }
 
         const val MAX_ANTI_BAN_PAUSE_SECONDS = 120 * 60 // 2h safety cap
-        const val HYBRID_FALLBACK_BACKOFF_MS = 25_000L
-        const val MIN_VERIFY_WINDOW_MS = 4_200L
 
         /**
          * Adds a safety buffer on top of a PR.SOCIAL pause duration to protect accounts from bans:
