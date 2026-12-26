@@ -1627,12 +1627,7 @@ class AutoTaskEngine(
             tasksSinceMyTasksSync = 0
             return currentCoroutineContext().isActive && _state.value.isRunning
         }
-        val backoffSec = when {
-            emptyReloadCount <= 1 -> 3
-            emptyReloadCount == 2 -> 6
-            emptyReloadCount == 3 -> 10
-            else -> 15
-        }
+        val backoffSec = 3
         log("INFO", "auto_select", "PR.SOCIAL", "Aucune tâche ${activeNetwork.displayName} restante — actualisation automatique dans ${backoffSec}s.")
         for (sec in backoffSec downTo 1) {
             awaitIfPaused()
@@ -1793,8 +1788,8 @@ class AutoTaskEngine(
                 // For Instagram Follow: switch directly back to PR.SOCIAL verifier right after tapping Follow
                 if (isFollowTask) {
                     lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
-                    log("LOG", actionScript, "Instagram", "Suivi cliqué — bascule directe vers vérificateur PR.SOCIAL.")
-                    delay(80)
+                    log("LOG", actionScript, "Instagram", "Suivi cliqué — attente 3s avant bascule vers PR.SOCIAL.")
+                    delay(3000)
                     return TaskExecutionOutcome.SUCCESS
                 }
 
@@ -1856,10 +1851,12 @@ class AutoTaskEngine(
                     return TaskExecutionOutcome.SKIPPED
                 }
                 lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
+                delay(3000)
                 return TaskExecutionOutcome.SUCCESS
             }
             "already" -> {
-                log("INFO", actionScript, "Instagram", "Déjà suivi ($taskKind) — bascule directe vers PR.SOCIAL.")
+                log("INFO", actionScript, "Instagram", "Déjà suivi ($taskKind) — attente 3s avant bascule vers PR.SOCIAL.")
+                delay(3000)
                 return TaskExecutionOutcome.SUCCESS
             }
             else -> {
