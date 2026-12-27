@@ -586,11 +586,7 @@
     function detectPrPauseBanner() {
       var headlineRe = /Une pause pour prot[ée]ger vos comptes|Limite horaire atteinte|Limite journali[èe]re atteinte|pause to protect your accounts|hourly limit reached|daily limit reached/i;
       var stopExpandRe = /\$\s*\d+[.,]\d+|(?:Commentaire|Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+(?:Instagram|X|Twitter|TikTok|YouTube|Facebook|Snapchat|Telegram)|il y a\s+\d+\s*(?:min|h|heure|jour|sec)|\bago\b/i;
-
-      // Determine whether the page currently shows target tasks vs only other-platform tasks.
-      var hasVisibleTargetTasks = /(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment)\s+(?:sur|on)\s+Instagram/i.test(bodyTextNow);
-      var hasVisibleOtherTasks = /(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment)\s+(?:sur|on)\s+(?:X|Twitter|TikTok|YouTube|Facebook|Snapchat|Telegram|Threads|LinkedIn|Reddit|Pinterest)\b/i.test(bodyTextNow);
-      var onlyOtherPlatformFeed = hasVisibleOtherTasks && !hasVisibleTargetTasks;
+      var multiNetworkHeaderRe = /Tous les r[ée]seaux|All networks/i;
 
       var nodes = document.querySelectorAll('div, section, article, aside, p, span, h2, h3, h4');
       var candidates = [];
@@ -608,8 +604,6 @@
       candidates.sort(function (a, b) { return a.len - b.len; });
 
       var seenCards = [];
-      var targetMatchResult = null;
-      var genericMatchResult = null;
 
       for (var ci = 0; ci < candidates.length; ci++) {
         var card = candidates[ci].el;
@@ -617,35 +611,57 @@
           var par = card.parentElement;
           if (!par || par === document.body || par === document.documentElement) break;
           var pt = (par.innerText || '').replace(/\s+/g, ' ').trim();
-          if (pt.length > 260 || stopExpandRe.test(pt)) break;
+          if (pt.length > 260 || stopExpandRe.test(pt) || multiNetworkHeaderRe.test(pt)) break;
           card = par;
         }
         if (seenCards.indexOf(card) >= 0) continue;
         seenCards.push(card);
 
         var cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
-        var cardHasTarget = isTargetPlatformText(cardText);
-        var cardHasOther = isOtherPlatformText(cardText);
+        var cardMarkers = collectElementMarkers(card);
+        var cardHasTarget = isTargetPlatformText(cardText)
+          || instagramIconRe.test(cardMarkers)
+          || hasInstagramGradientIcon(card);
+        var cardHasOther = isOtherPlatformText(cardText)
+          || otherNetworkIconRe.test(cardMarkers)
+          || otherNetworkIconRe.test(cardText);
 
-        // HARD FILTER: Ignore any pause banner targeting a non-target platform.
-        if (cardHasOther && !cardHasTarget) {
+        // HARD FILTER 1: Any mention/icon of X/Twitter/YouTube/TikTok/etc. disqualifies this pause card.
+        if (cardHasOther) {
           continue;
         }
 
-        // Also inspect immediate parent context (short header wrapper) for non-target platform labels.
-        if (!cardHasTarget && card.parentElement && card.parentElement !== document.body) {
-          var parentTxt = (card.parentElement.innerText || '').replace(/\s+/g, ' ').trim();
-          if (parentTxt.length <= 320 && isOtherPlatformText(parentTxt) && !isTargetPlatformText(parentTxt)) {
-            continue;
+        // Inspect up to 3 short ancestor section wrappers (never crossing "Tous les réseaux" or task prices)
+        // in case the platform icon or label sits just outside the inner alert box.
+        var anc = card.parentElement;
+        var blockedByAncestor = false;
+        for (var ad = 0; ad < 3 && anc && anc !== document.body && anc !== document.documentElement; ad++) {
+          var ancTxt = (anc.innerText || '').replace(/\s+/g, ' ').trim();
+          if (ancTxt.length > 420 || multiNetworkHeaderRe.test(ancTxt) || stopExpandRe.test(ancTxt)) break;
+          var ancMarkers = collectElementMarkers(anc);
+          var ancHasOther = isOtherPlatformText(ancTxt)
+            || otherNetworkIconRe.test(ancMarkers)
+            || otherNetworkIconRe.test(ancTxt);
+          var ancHasTarget = isTargetPlatformText(ancTxt)
+            || instagramIconRe.test(ancMarkers)
+            || hasInstagramGradientIcon(anc);
+          if (ancHasOther && !cardHasTarget) {
+            blockedByAncestor = true;
+            break;
           }
+          if (!cardHasTarget && ancHasTarget && !ancHasOther) {
+            cardHasTarget = true;
+          }
+          anc = anc.parentElement;
         }
-
-        // If a banner does not explicitly mention target network and the visible feed is strictly another platform, ignore it.
-        if (!cardHasTarget && onlyOtherPlatformFeed) {
+        if (blockedByAncestor) {
           continue;
         }
 
-        if (!cardHasTarget && cardHasOther) {
+        // HARD FILTER 2 (STRICT INSTAGRAM-ONLY):
+        // Never treat an unidentified/generic pause banner in "Tous" as Instagram —
+        // X (Twitter), YouTube, TikTok and others often show generic banners or icon-only badges.
+        if (!cardHasTarget) {
           continue;
         }
 
@@ -722,24 +738,17 @@
         var hasLike = /J['’]aime|Like/i.test(cardText);
         var scope = (hasFollow && !hasLike) ? 'follow' : (hasLike && !hasFollow) ? 'like' : 'all';
 
-        var parsed = {
+        return {
           pauseSeconds: secs,
           scope: scope,
-          platform: cardHasTarget ? 'instagram' : 'generic',
+          platform: 'instagram',
           durationSource: durationSource,
           durationText: durationText,
           hint: cardText.slice(0, 140)
         };
-
-        if (cardHasTarget) {
-          targetMatchResult = parsed;
-          break; // Highest priority: explicit target network pause banner
-        } else if (!genericMatchResult) {
-          genericMatchResult = parsed;
-        }
       }
 
-      return targetMatchResult || genericMatchResult;
+      return null;
     }
 
     var prPause = detectPrPauseBanner();

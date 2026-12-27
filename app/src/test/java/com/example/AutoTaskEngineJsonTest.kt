@@ -476,23 +476,38 @@ class AutoTaskEngineJsonTest {
     }
 
     @Test
-    fun filtersOutNonInstagramPauseBannersButKeepsInstagramAndGeneric() {
-        // Non-Instagram platforms MUST be ignored
+    fun filtersOutNonInstagramAndGenericPauseBannersKeepingOnlyInstagram() {
+        // Non-Instagram platforms (including 10h Twitter/X, YouTube, TikTok, VK) MUST be ignored
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · X · Limite journalière atteinte · 10 h"))
         assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · X · Limite journalière atteinte · 12 h"))
         assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes Abonnements · X Limite horaire atteinte: 12 h"))
         assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes sur X · 2 h 8 min"))
-        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · Twitter · 12 h"))
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · Twitter · 10 h"))
         assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · TikTok · 1 h 36 min"))
         assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · YouTube · 45 min"))
         assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · Snapchat · 30 min"))
-        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Pause 𝕏 · 12 h"))
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · VK · 1 h"))
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Pause 𝕏 · 10 h"))
         assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Pause", platform = "other"))
+        // Mixed banner naming both Twitter/X and Instagram MUST be ignored safely
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Pause Twitter & Instagram · 10 h", platform = "instagram"))
 
-        // Instagram & neutral banners MUST be kept
+        // Generic/unidentified banners (no Instagram label or icon verified) MUST be ignored in "Tous"
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · Limite horaire atteinte: 50. 5 min"))
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · 10x plus vite"))
+        assertTrue(AutoTaskEngine.isNonInstagramPauseHint("", platform = "generic"))
+
+        // Strictly verified Instagram banners MUST be kept
         assertFalse(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes Abonnements · Instagram Limite horaire atteinte: 50. 6 min"))
         assertFalse(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · Instagram · 15 min", platform = "instagram"))
-        assertFalse(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · Limite horaire atteinte: 50. 5 min"))
-        assertFalse(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · 10x plus vite"))
+        assertFalse(AutoTaskEngine.isNonInstagramPauseHint("Une pause pour protéger vos comptes · Limite horaire atteinte: 50. 6 min", platform = "instagram"))
+
+        val f = java.io.File("src/main/assets/scripts/auto_select.js")
+        val selectJs = (if (f.exists()) f else java.io.File("app/src/main/assets/scripts/auto_select.js")).readText()
+        assertTrue("detectPrPauseBanner must inspect element markers/icons", selectJs.contains("var cardMarkers = collectElementMarkers(card);"))
+        assertTrue("detectPrPauseBanner must check Instagram gradient icon", selectJs.contains("hasInstagramGradientIcon(card)"))
+        assertTrue("detectPrPauseBanner must never fall back to genericMatchResult", !selectJs.contains("genericMatchResult"))
+        assertTrue("detectPrPauseBanner must strictly skip unverified non-Instagram banners", selectJs.contains("if (!cardHasTarget) {\n          continue;\n        }"))
     }
 
     @Test

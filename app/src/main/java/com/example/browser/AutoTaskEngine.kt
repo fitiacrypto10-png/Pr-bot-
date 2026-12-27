@@ -3127,24 +3127,33 @@ class AutoTaskEngine(
             platform: String = "generic",
         ): Boolean {
             if (platform.equals("other", ignoreCase = true)) return true
-            if (hint.isBlank()) return false
-            val targetRe = Regex("""\binstagram\b|\big\b""", RegexOption.IGNORE_CASE)
-            if (targetRe.containsMatchIn(hint)) return false
 
             val otherRe = Regex(
-                """\b(?:twitter|tik\s*tok|you\s*tube|face\s*book|snap\s*chat|tele\s*gram|threads|linked\s*in|reddit|pinterest|discord|spotify|twitch|vkontakte|rumble|kick)\b|𝕏""",
+                """\b(?:twitter|tik\s*tok|you\s*tube|face\s*book|snap\s*chat|tele\s*gram|threads|linked\s*in|reddit|pinterest|discord|spotify|twitch|vk(?:ontakte)?|rumble|kick)\b|𝕏""",
                 RegexOption.IGNORE_CASE,
             )
-            if (otherRe.containsMatchIn(hint)) return true
             val hasDelimitedX = Regex(
                 """(?:^|[·•|:\-/(,\s])X(?=\s*(?:[·•|:\-/),]|$|\(|limite|limit|pause|abonnements?|j['’]aime|follow|like|comment|post|repost|retweet|t[âa]ches?|tasks?))""",
                 RegexOption.IGNORE_CASE,
             ).containsMatchIn(hint)
-            if (hasDelimitedX) return true
-            return Regex(
+            val hasPrepositionX = Regex(
                 """\b(?:sur|on|pour|for|compte(?:s)?|account(?:s)?)\s+X\b""",
                 RegexOption.IGNORE_CASE,
             ).containsMatchIn(hint)
+
+            // Reject immediately if ANY other platform is mentioned in the pause banner.
+            if (hint.isNotBlank() && (otherRe.containsMatchIn(hint) || hasDelimitedX || hasPrepositionX)) {
+                return true
+            }
+
+            // STRICT INSTAGRAM-ONLY ALLOWLIST:
+            // Only accept a pause banner when Instagram is explicitly confirmed either by the JS icon/section
+            // detector (platform == "instagram") or by explicit "Instagram"/"IG" text in the banner hint.
+            if (platform.equals("instagram", ignoreCase = true)) {
+                return false
+            }
+            val targetRe = Regex("""\binstagram\b|\big\b""", RegexOption.IGNORE_CASE)
+            return !targetRe.containsMatchIn(hint)
         }
 
         const val MAX_ANTI_BAN_PAUSE_SECONDS = 120 * 60 // 2h safety cap
