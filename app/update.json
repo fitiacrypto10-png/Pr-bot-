@@ -2,16 +2,16 @@
   "paused": false,
   "versionCode": 4,
   "versionName": "2.2",
-  "title": "PR SRY 2.2 · Nouvelle version imminente",
-  "message": "Le créateur est sur le point de poster une nouvelle version.",
+  "title": "Mise à jour obligatoire · PR SRY 2.2",
+  "message": "Mise à jour obligatoire pour mieux protéger votre compte et éviter le rejet des tâches. Veuillez installer cette nouvelle version avant de continuer.",
   "changelog": [
-    "Confirmation anti-retour au bleu du bouton Suivre (re-clic automatique si non confirmé)",
-    "Réglage Vitesse de vérification (Prudente / Auto / Haute vitesse) dans le menu 3 points",
-    "Détection réelle de la vitesse réseau (ms) pour adapter les délais à chaque opérateur",
-    "Filtrage direct des tâches Instagram dans l'onglet Tous (YouTube, TikTok et X ignorés)",
-    "Actualisation automatique fiable sur tous les téléphones quand il n'y a plus de tâches"
+    "Meilleure protection de votre compte et réduction des tâches rejetées",
+    "Confirmation plus fiable avant chaque validation",
+    "Meilleure adaptation lorsque la connexion est lente",
+    "Plus de blocages liés aux pauses inutiles ou aux pages vides",
+    "Corrections générales de stabilité sur tous les téléphones"
   ],
   "downloadUrl": "https://www.mediafire.com/file/pljta4wtu0g6g38/PR-SRY+(8).apk/file",
-  "mandatory": false,
-  "publishedAt": "2026-12-26"
+  "mandatory": true,
+  "publishedAt": "2026-12-27"
 }

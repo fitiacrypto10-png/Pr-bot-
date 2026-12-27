@@ -200,15 +200,24 @@ class UpdateCheckerTest {
         assertFalse(parsed!!.paused)
         assertEquals(4, parsed.versionCode)
         assertEquals("2.2", parsed.versionName)
-        assertFalse(parsed.mandatory)
-        assertEquals("Le créateur est sur le point de poster une nouvelle version.", parsed.message)
+        assertTrue(parsed.mandatory)
+        assertTrue(parsed.message.contains("protéger votre compte"))
+        assertTrue(parsed.message.contains("rejet des tâches"))
         assertTrue(parsed.downloadUrl.contains("mediafire.com"))
-        // Users on older public builds (versionCode 1..3) see the notice
+
+        val visibleText = (listOf(parsed.title, parsed.message) + parsed.changelog).joinToString(" ").lowercase()
+        val forbiddenTerms = listOf("python", "script", "api", "webview", "javascript", "cache", "dom", "selecteur", "sélecteur")
+        forbiddenTerms.forEach { term ->
+            assertFalse("Public announcement must not leak '$term'", visibleText.contains(term))
+        }
+
+        // Users on older public builds (versionCode 1..3) see the mandatory notice
         assertTrue(
             UpdateChecker.isUpdateAvailable(
                 announcement = parsed,
                 currentVersionCode = 3,
-                dismissedKey = "",
+                dismissedKey = parsed.key,
+                lastSeenUrl = parsed.downloadUrl,
             )
         )
         // Users already on versionCode 4 do NOT get nagged again
