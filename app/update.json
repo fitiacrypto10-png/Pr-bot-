@@ -5,9 +5,10 @@
   "title": "PR SRY 2.2 · Nouvelle version imminente",
   "message": "Le créateur est sur le point de poster une nouvelle version.",
   "changelog": [
-    "Filtrage direct des tâches Instagram dans l'onglet Tous (YouTube, TikTok et X ignorés)",
-    "Exécution principale 100 % scripts d'origine (plus stable et sans blocage API)",
-    "Multi-compte temporairement verrouillé avec page de soutien au créateur"
+    "Confirmation anti-retour au bleu du bouton Suivre (re-clic automatique si non confirmé)",
+    "Réglage Vitesse de vérification (Prudente / Auto / Haute vitesse) dans le menu 3 points",
+    "Détection réelle de la vitesse réseau (ms) pour adapter les délais à chaque opérateur",
+    "Filtrage direct des tâches Instagram dans l'onglet Tous (YouTube, TikTok et X ignorés)"
   ],
   "downloadUrl": "https://www.mediafire.com/file/pljta4wtu0g6g38/PR-SRY+(8).apk/file",
   "mandatory": false,

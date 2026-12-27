@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
@@ -57,6 +58,8 @@ import androidx.compose.material.icons.filled.DataSaverOn
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
+import com.example.browser.NetworkLatencyMonitor
+import com.example.browser.VerifySpeedMode
 import com.example.ui.components.PauseAnalysisDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -202,6 +205,8 @@ fun BrowserWorkspace(
     onVibrationChange: (Boolean) -> Unit,
     onToggleDataSaver: (Boolean) -> Unit,
     onToggleNightMode: (Boolean) -> Unit,
+    onSetVerifySpeedMode: (VerifySpeedMode) -> Unit = {},
+    onMeasureNetworkSpeed: () -> Unit = {},
     onToggleDomScriptsPaused: (Boolean) -> Unit = {},
     onToggleRapidJsonEngine: (Boolean) -> Unit = {},
     onStartAllSlots: () -> Unit = {},
@@ -1559,6 +1564,124 @@ fun BrowserWorkspace(
                             ),
                             modifier = Modifier.testTag("menu_night_mode_switch"),
                         )
+                    }
+                }
+
+                // Verification Speed ("Haute vitesse de vérification") & Live Network Latency (ms)
+                val adaptiveTimings = remember(uiState.networkLatencyMs, uiState.verifySpeedMode) {
+                    NetworkLatencyMonitor.computeTimings(
+                        latencyMs = uiState.networkLatencyMs,
+                        speedMode = uiState.verifySpeedMode,
+                    )
+                }
+                val isHighSpeed = uiState.verifySpeedMode == VerifySpeedMode.HIGH
+                Surface(
+                    color = ObsidianSurfaceElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isHighSpeed) EmeraldPrimary.copy(alpha = 0.6f) else ObsidianBorder,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Speed,
+                                contentDescription = null,
+                                tint = when (uiState.verifySpeedMode) {
+                                    VerifySpeedMode.HIGH -> EmeraldPrimary
+                                    VerifySpeedMode.SAFE -> RoyaleGoldBright
+                                    VerifySpeedMode.AUTO -> TextPrimary
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Vitesse de vérification",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                )
+                                val pingLabel = uiState.networkLatencyMs?.let { "$it ms · ${uiState.networkQualityLabel}" }
+                                    ?: "Réseau non testé"
+                                Text(
+                                    text = "$pingLabel · IG ~${adaptiveTimings.displayConfirmSeconds} · PR ~${adaptiveTimings.displayPrWaitSeconds}",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (uiState.networkLatencyMs != null) EmeraldText else TextSecondary,
+                                    maxLines = 2,
+                                )
+                            }
+                            IconButton(
+                                onClick = onMeasureNetworkSpeed,
+                                enabled = !uiState.isMeasuringLatency,
+                                modifier = Modifier.testTag("menu_network_test_button"),
+                            ) {
+                                if (uiState.isMeasuringLatency) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = EmeraldPrimary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = "Tester la vitesse réseau (ms)",
+                                        tint = EmeraldPrimary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            VerifySpeedMode.entries.forEach { mode ->
+                                val selected = uiState.verifySpeedMode == mode
+                                val activeBorder = if (mode == VerifySpeedMode.SAFE) RoyaleGold else EmeraldPrimary
+                                val activeBg = if (mode == VerifySpeedMode.SAFE) {
+                                    RoyaleGoldContainer.copy(alpha = 0.35f)
+                                } else {
+                                    EmeraldContainer
+                                }
+                                val activeText = if (mode == VerifySpeedMode.SAFE) RoyaleGoldBright else EmeraldText
+                                Surface(
+                                    color = if (selected) activeBg else ObsidianBg,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, if (selected) activeBorder else ObsidianBorder),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onSetVerifySpeedMode(mode) }
+                                        .testTag("menu_speed_${mode.id}"),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = if (mode == VerifySpeedMode.HIGH) "Haute vitesse" else mode.shortLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selected) activeText else TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 

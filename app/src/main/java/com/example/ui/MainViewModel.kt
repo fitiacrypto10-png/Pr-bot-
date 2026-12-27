@@ -15,6 +15,9 @@ import com.example.browser.HybridSlotBridge
 import com.example.browser.MultiSlotIgScriptResult
 import com.example.browser.MultiSlotIgWebViewRunner
 import com.example.browser.MultiSlotTaskCoordinator
+import com.example.browser.NetworkLatencyMonitor
+import com.example.browser.NetworkLatencySnapshot
+import com.example.browser.NetworkQuality
 import com.example.browser.NightModeScheduler
 import com.example.browser.PrTaskItem
 import com.example.browser.PythonApiClient
@@ -22,6 +25,7 @@ import com.example.browser.SlotCookieGateway
 import com.example.browser.TaskMode
 import com.example.browser.UpdateAnnouncement
 import com.example.browser.UpdateChecker
+import com.example.browser.VerifySpeedMode
 import com.example.browser.WebViewAccessor
 import com.example.data.AppDatabase
 import com.example.data.BrowserSlot
@@ -126,6 +130,10 @@ data class MainUiState(
     val slotStatuses: Map<BrowserSlot, BrowserSlotStatus> = emptyMap(),
     val domScriptsPaused: Boolean = false,
     val useRapidJsonEngine: Boolean = true,
+    val verifySpeedMode: VerifySpeedMode = VerifySpeedMode.AUTO,
+    val networkLatencyMs: Int? = null,
+    val networkQualityLabel: String = "Auto",
+    val isMeasuringLatency: Boolean = false,
     val runningSlots: Set<BrowserSlot> = emptySet(),
     val slotRunnerStates: Map<BrowserSlot, AutoRunnerState> = emptyMap(),
 ) {
@@ -430,11 +438,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         DataSaverPolicy.enabled = sessionPrefs.dataSaverEnabled
+        val savedSpeedMode = VerifySpeedMode.fromId(sessionPrefs.verifySpeedModeId)
+        val savedLatency = sessionPrefs.lastMeasuredLatencyMs.takeIf { it > 0 }
+        autoTaskEngine.setVerifySpeedMode(savedSpeedMode)
+        if (savedLatency != null) {
+            autoTaskEngine.applyNetworkLatency(
+                NetworkLatencySnapshot(
+                    latencyMs = savedLatency,
+                    quality = NetworkQuality.fromLatencyMs(savedLatency),
+                    measuredAtMs = System.currentTimeMillis(),
+                )
+            )
+        }
         refreshDetectedSessions()
+        measureNetworkSpeed(showToastResult = false)
 
         viewModelScope.launch {
             cookieStore.profiles.collect { list ->
                 _uiState.update { it.copy(savedCookieProfileCount = list.size) }
+            }
+        }
+
+        // Silently keep MainUiState latency synchronized with AutoTaskEngine background re-checks
+        viewModelScope.launch {
+            autoTaskEngine.state.collect { runner ->
+                val engineMs = runner.networkLatencyMs
+                if (engineMs != null && engineMs > 0 && engineMs != _uiState.value.networkLatencyMs) {
+                    sessionPrefs.lastMeasuredLatencyMs = engineMs
+                    _uiState.update {
+                        it.copy(
+                            networkLatencyMs = engineMs,
+                            networkQualityLabel = runner.networkQualityLabel,
+                        )
+                    }
+                }
             }
         }
 
@@ -951,6 +988,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun setVerifySpeedMode(mode: VerifySpeedMode) {
+        sessionPrefs.verifySpeedModeId = mode.id
+        autoTaskEngine.setVerifySpeedMode(mode)
+        val timings = NetworkLatencyMonitor.computeTimings(
+            latencyMs = _uiState.value.networkLatencyMs,
+            speedMode = mode,
+        )
+        _uiState.update { it.copy(verifySpeedMode = mode) }
+        val msInfo = _uiState.value.networkLatencyMs?.let { "$it ms" } ?: "Auto"
+        val msg = "Vitesse : ${mode.label} ($msInfo · IG ~${timings.displayConfirmSeconds} · PR ~${timings.displayPrWaitSeconds})"
+        showToast(msg)
+        logEvent(
+            level = "INFO",
+            source = "Vitesse",
+            site = "Système",
+            message = msg,
+        )
+    }
+
+    fun measureNetworkSpeed(showToastResult: Boolean = true) {
+        if (_uiState.value.isMeasuringLatency) return
+        _uiState.update { it.copy(isMeasuringLatency = true) }
+        viewModelScope.launch {
+            val snap = NetworkLatencyMonitor.measureLatency()
+            if (snap.isValid && snap.latencyMs != null) {
+                sessionPrefs.lastMeasuredLatencyMs = snap.latencyMs
+                autoTaskEngine.applyNetworkLatency(snap)
+                val timings = NetworkLatencyMonitor.computeTimings(
+                    latencyMs = snap.latencyMs,
+                    speedMode = _uiState.value.verifySpeedMode,
+                )
+                _uiState.update {
+                    it.copy(
+                        isMeasuringLatency = false,
+                        networkLatencyMs = snap.latencyMs,
+                        networkQualityLabel = snap.quality.label,
+                    )
+                }
+                if (showToastResult) {
+                    showToast("Réseau : ${snap.latencyMs} ms (${snap.quality.label}) · IG ~${timings.displayConfirmSeconds}")
+                }
+                logEvent(
+                    level = "INFO",
+                    source = "Réseau",
+                    site = snap.probeTarget.ifBlank { "Système" },
+                    message = "Latence mesurée : ${snap.latencyMs} ms (${snap.quality.label}) — délais calculés : IG ~${timings.displayConfirmSeconds}, PR ~${timings.displayPrWaitSeconds}.",
+                )
+            } else {
+                _uiState.update { it.copy(isMeasuringLatency = false) }
+                if (showToastResult) {
+                    showToast("Test réseau impossible (${snap.error ?: "hors ligne"})")
+                }
+            }
+        }
+    }
+
     fun toggleRunnerPanel() {
         _uiState.update { it.copy(runnerPanelExpanded = !it.runnerPanelExpanded) }
     }
@@ -1234,6 +1327,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 autoUpdatePaused = sessionPrefs.autoUpdatePaused,
                 domScriptsPaused = sessionPrefs.domScriptsPaused,
                 useRapidJsonEngine = sessionPrefs.useRapidJsonEngine,
+                verifySpeedMode = VerifySpeedMode.fromId(sessionPrefs.verifySpeedModeId),
+                networkLatencyMs = sessionPrefs.lastMeasuredLatencyMs.takeIf { it > 0 } ?: state.networkLatencyMs,
+                networkQualityLabel = NetworkQuality.fromLatencyMs(
+                    sessionPrefs.lastMeasuredLatencyMs.takeIf { it > 0 } ?: state.networkLatencyMs
+                ).label,
             )
         }
         evaluateNightModeSchedule()

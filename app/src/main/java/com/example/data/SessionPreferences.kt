@@ -162,6 +162,14 @@ class SessionPreferences(context: Context) {
             .putBoolean(KEY_AUTO_UPDATE_REACTIVATED_V2, true)
             .apply()
 
+    var verifySpeedModeId: String
+        get() = prefs.getString(KEY_VERIFY_SPEED_MODE, "auto")?.ifBlank { "auto" } ?: "auto"
+        set(value) = prefs.edit().putString(KEY_VERIFY_SPEED_MODE, value).apply()
+
+    var lastMeasuredLatencyMs: Int
+        get() = prefs.getInt(KEY_LAST_LATENCY_MS, -1)
+        set(value) = prefs.edit().putInt(KEY_LAST_LATENCY_MS, value).apply()
+
     fun getMultiSlotPrCookie(slotId: String): String =
         prefs.getString("multi_${slotId}_pr_cookie", "").orEmpty()
 
@@ -234,6 +242,8 @@ class SessionPreferences(context: Context) {
         val keepDomScriptsPaused = domScriptsPaused
         val keepRapidJsonEngine = useRapidJsonEngine
         val keepAutoUpdatePaused = autoUpdatePaused
+        val keepVerifySpeed = verifySpeedModeId
+        val keepLastLatency = lastMeasuredLatencyMs
         prefs.edit().clear().apply()
         bubbleEnabled = keepBubble
         bubbleForceClassic = keepClassic
@@ -248,6 +258,8 @@ class SessionPreferences(context: Context) {
         domScriptsPaused = keepDomScriptsPaused
         useRapidJsonEngine = keepRapidJsonEngine
         autoUpdatePaused = keepAutoUpdatePaused
+        verifySpeedModeId = keepVerifySpeed
+        lastMeasuredLatencyMs = keepLastLatency
     }
 
     companion object {
@@ -275,5 +287,7 @@ class SessionPreferences(context: Context) {
         private const val KEY_HYBRID_SYNC_DEFAULT_V2 = "hybrid_sync_default_v2"
         private const val KEY_AUTO_UPDATE_PAUSED = "auto_update_paused"
         private const val KEY_AUTO_UPDATE_REACTIVATED_V2 = "auto_update_reactivated_v2"
+        private const val KEY_VERIFY_SPEED_MODE = "verify_speed_mode"
+        private const val KEY_LAST_LATENCY_MS = "last_measured_latency_ms"
     }
 }

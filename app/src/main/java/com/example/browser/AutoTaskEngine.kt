@@ -112,6 +112,9 @@ data class AutoRunnerState(
     val igShieldRemainingSeconds: Int = 0,
     val igShieldReason: String = "",
     val followReviewRemainingSeconds: Int = 0,
+    val verifySpeedMode: VerifySpeedMode = VerifySpeedMode.AUTO,
+    val networkLatencyMs: Int? = null,
+    val networkQualityLabel: String = "Auto",
     val pauseAnalysis: PrPauseAnalysisSummary = PrPauseAnalysisSummary(),
 )
 
@@ -156,6 +159,50 @@ class AutoTaskEngine(
     var onPauseAnalysisChanged: ((PrPauseAnalysisSummary) -> Unit)? = null
     var pythonApiClient: PythonApiClient? = null
     var prCookieProvider: (() -> String)? = null
+    @Volatile
+    private var lastLatencyMeasureMs: Long = 0L
+
+    fun setVerifySpeedMode(mode: VerifySpeedMode) {
+        _state.update { it.copy(verifySpeedMode = mode) }
+    }
+
+    fun applyNetworkLatency(snapshot: NetworkLatencySnapshot) {
+        lastLatencyMeasureMs = System.currentTimeMillis()
+        _state.update {
+            it.copy(
+                networkLatencyMs = snapshot.latencyMs ?: it.networkLatencyMs,
+                networkQualityLabel = if (snapshot.isValid) snapshot.quality.label else it.networkQualityLabel,
+            )
+        }
+    }
+
+    fun currentAdaptiveTimings(): AdaptiveFollowTimings {
+        val snap = _state.value
+        return NetworkLatencyMonitor.computeTimings(
+            latencyMs = snap.networkLatencyMs,
+            speedMode = snap.verifySpeedMode,
+        )
+    }
+
+    private suspend fun refreshLatencyIfStale(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && lastLatencyMeasureMs > 0L && (now - lastLatencyMeasureMs) < NetworkLatencyMonitor.AUTO_REMEASURE_INTERVAL_MS) {
+            return
+        }
+        val measured = NetworkLatencyMonitor.measureLatency()
+        if (measured.isValid) {
+            applyNetworkLatency(measured)
+            val timings = currentAdaptiveTimings()
+            log(
+                "INFO",
+                "réseau",
+                "Système",
+                "Réseau mesuré : ${measured.latencyMs} ms (${measured.quality.label}) · confirmation IG ~${timings.displayConfirmSeconds} · vérif PR ~${timings.displayPrWaitSeconds}.",
+            )
+        } else if (lastLatencyMeasureMs == 0L) {
+            lastLatencyMeasureMs = now
+        }
+    }
 
     fun reportSiteHttpAlert(site: SiteTarget, statusCode: Int, retryAfterHeader: String?) {
         if (site == SiteTarget.INSTAGRAM && statusCode == 429) {
@@ -790,6 +837,9 @@ class AutoTaskEngine(
             },
         )
 
+        // Measure real network latency (ms) right away so Follow/PR verification delays match the user's operator
+        refreshLatencyIfStale(force = true)
+
         // First peek Instagram username & snapshot baseline from /dashboard + /my-tasks (up to 5 pages max) for accurate stats
         if (acc.getWebView(SiteTarget.INSTAGRAM) != null) {
             refreshIgUsername()
@@ -884,6 +934,7 @@ class AutoTaskEngine(
                     continue
                 }
                 keepWebViewsAwake(prView, igView, awake = true)
+                refreshLatencyIfStale(force = false)
 
                 // Sync live mode & Instagram target flags into PR.SOCIAL page context
                 evalRaw(
@@ -1716,18 +1767,7 @@ class AutoTaskEngine(
             }
             "unavailable" -> {
                 val reason = actionRes?.optString("reason", "broken")?.lowercase().orEmpty()
-                val msg = if (reason == "restricted") {
-                    "Profil Instagram restreint / limite d'âge — tâche annulée sur PR.SOCIAL."
-                } else {
-                    "Page ou compte Instagram introuvable/supprimé — tâche annulée sur PR.SOCIAL."
-                }
-                log("WARN", actionScript, "Instagram", msg)
-                _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
-                acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                delay(250)
-                cancelCurrentPrTask(prView)
-                delay(350)
-                return TaskExecutionOutcome.SKIPPED
+                return cancelUnavailableIgTask(acc, prView, actionScript, reason)
             }
             "clicked", "located" -> {
                 if (actionCode == "located" && actionRes != null) {
@@ -1739,12 +1779,15 @@ class AutoTaskEngine(
                         vh = actionRes.optDouble("vh", 0.0),
                     )
                 }
-                // For Instagram Follow: switch directly back to PR.SOCIAL verifier right after tapping Follow
+                // Persistent anti-revert-to-blue Follow confirmation scaled by live network latency (ms) + speed mode
                 if (isFollowTask) {
-                    lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
-                    log("LOG", actionScript, "Instagram", "Suivi cliqué — attente 3s avant bascule vers PR.SOCIAL.")
-                    delay(3000)
-                    return TaskExecutionOutcome.SUCCESS
+                    return confirmFollowWithStabilityCheck(
+                        acc = acc,
+                        prView = prView,
+                        igView = igView,
+                        actionScript = actionScript,
+                        stateScript = stateScript,
+                    )
                 }
 
                 log("LOG", actionScript, "Instagram", "Action effectuée ($taskKind), confirmation...")
@@ -1821,6 +1864,180 @@ class AutoTaskEngine(
         }
     }
 
+    private suspend fun confirmFollowWithStabilityCheck(
+        acc: WebViewAccessor,
+        prView: WebView,
+        igView: WebView,
+        actionScript: String,
+        stateScript: String,
+    ): TaskExecutionOutcome {
+        val timings = currentAdaptiveTimings()
+        val msLabel = _state.value.networkLatencyMs?.let { "$it ms" } ?: "auto"
+
+        for (attempt in 1..timings.maxFollowAttempts) {
+            awaitIfPaused()
+            if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+                return TaskExecutionOutcome.SKIPPED
+            }
+
+            updatePhase(
+                RunnerPhase.CONFIRMING_IG_ACTION,
+                "Confirmation du suivi ($attempt/${timings.maxFollowAttempts} · $msLabel)...",
+            )
+            delay(timings.initialConfirmDelayMs)
+
+            var sawFollowing = false
+            var revertedToBlue = false
+
+            for (poll in 1..timings.maxConfirmPolls) {
+                val stateRes = evalScriptJson(igView, stateScript)
+                if (stateRes?.optBoolean("rate", false) == true) {
+                    val blockKind = stateRes.optString("blockKind", "feedback_required").ifBlank { "feedback_required" }
+                    return handleIgShieldTriggered(
+                        blockKind = blockKind,
+                        sourceTag = stateScript,
+                    )
+                }
+                val code = stateRes?.optString("r", "unknown") ?: "unknown"
+                when (code) {
+                    "following" -> {
+                        sawFollowing = true
+                        break
+                    }
+                    "follow" -> {
+                        revertedToBlue = true
+                        break
+                    }
+                    "pending" -> {
+                        updatePhase(
+                            RunnerPhase.CONFIRMING_IG_ACTION,
+                            "Suivi en cours de validation ($msLabel)...",
+                        )
+                        delay(timings.pollIntervalMs)
+                    }
+                    else -> {
+                        delay(timings.pollIntervalMs)
+                    }
+                }
+            }
+
+            if (sawFollowing) {
+                // Double-check stability: wait adaptive settle window to ensure button does NOT bounce back to blue!
+                updatePhase(
+                    RunnerPhase.CONFIRMING_IG_ACTION,
+                    "Vérif. stabilité suivi (${timings.stabilityCheckDelayMs} ms · $msLabel)...",
+                )
+                delay(timings.stabilityCheckDelayMs)
+
+                var stable = false
+                var bouncedBack = false
+                for (stabilityPoll in 1..3) {
+                    val recheck = evalScriptJson(igView, stateScript)
+                    if (recheck?.optBoolean("rate", false) == true) {
+                        val blockKind = recheck.optString("blockKind", "feedback_required").ifBlank { "feedback_required" }
+                        return handleIgShieldTriggered(
+                            blockKind = blockKind,
+                            sourceTag = stateScript,
+                        )
+                    }
+                    when (recheck?.optString("r", "unknown") ?: "unknown") {
+                        "following" -> {
+                            stable = true
+                            break
+                        }
+                        "follow" -> {
+                            bouncedBack = true
+                            break
+                        }
+                        else -> delay(timings.pollIntervalMs)
+                    }
+                }
+
+                if (stable) {
+                    lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
+                    log(
+                        "INFO",
+                        stateScript,
+                        "Instagram",
+                        "Suivi confirmé et stable (tentative $attempt/${timings.maxFollowAttempts} · $msLabel · mode ${timings.speedMode.shortLabel}).",
+                    )
+                    return TaskExecutionOutcome.SUCCESS
+                }
+
+                if (bouncedBack) {
+                    revertedToBlue = true
+                }
+            }
+
+            if (attempt < timings.maxFollowAttempts) {
+                val reasonMsg = if (revertedToBlue) {
+                    "Bouton redevenu bleu (Suivre) — nouvel appui (${attempt + 1}/${timings.maxFollowAttempts} · $msLabel)..."
+                } else {
+                    "Suivi pas encore confirmé — nouvelle tentative (${attempt + 1}/${timings.maxFollowAttempts} · $msLabel)..."
+                }
+                log("WARN", actionScript, "Instagram", reasonMsg)
+                updatePhase(RunnerPhase.EXECUTING_IG_ACTION, "Re-clic Suivre (${attempt + 1}/${timings.maxFollowAttempts})...")
+                delay(timings.retryCooldownMs)
+
+                val retryRes = evalScriptJson(igView, actionScript)
+                if (retryRes?.optBoolean("rate", false) == true) {
+                    val blockKind = retryRes.optString("blockKind", "feedback_required").ifBlank { "feedback_required" }
+                    return handleIgShieldTriggered(
+                        blockKind = blockKind,
+                        sourceTag = actionScript,
+                    )
+                }
+                val retryCode = retryRes?.optString("r", "notfound") ?: "notfound"
+                if (retryCode == "already") {
+                    // Brief stability pause even if retry reported already
+                    delay(timings.stabilityCheckDelayMs.coerceAtMost(1_500L))
+                    val finalCheck = evalScriptJson(igView, stateScript)
+                    if (finalCheck?.optString("r") == "following") {
+                        lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
+                        log("INFO", stateScript, "Instagram", "Suivi confirmé après reprise ($msLabel).")
+                        return TaskExecutionOutcome.SUCCESS
+                    }
+                } else if (retryCode == "unavailable") {
+                    val reason = retryRes?.optString("reason", "broken")?.lowercase().orEmpty()
+                    return cancelUnavailableIgTask(acc, prView, actionScript, reason)
+                } else if (retryCode == "login") {
+                    return TaskExecutionOutcome.NEEDS_LOGIN
+                }
+            }
+        }
+
+        log(
+            "WARN",
+            stateScript,
+            "Instagram",
+            "Suivi non confirmé après ${timings.maxFollowAttempts} tentatives ($msLabel) — tâche conservée sans annulation.",
+        )
+        _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
+        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+        delay(350)
+        return TaskExecutionOutcome.SKIPPED
+    }
+
+    private suspend fun cancelUnavailableIgTask(
+        acc: WebViewAccessor,
+        prView: WebView,
+        actionScript: String,
+        reason: String,
+    ): TaskExecutionOutcome {
+        val msg = if (reason == "restricted") {
+            "Profil Instagram restreint / limite d'âge — tâche annulée sur PR.SOCIAL."
+        } else {
+            "Page ou compte Instagram introuvable/supprimé — tâche annulée sur PR.SOCIAL."
+        }
+        log("WARN", actionScript, "Instagram", msg)
+        _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
+        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+        delay(250)
+        cancelCurrentPrTask(prView)
+        delay(350)
+        return TaskExecutionOutcome.SKIPPED
+    }
+
     @Volatile
     private var lastIgFreshActionAtMs: Long = 0L
 
@@ -1835,12 +2052,12 @@ class AutoTaskEngine(
         acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
         delay(80)
 
-        // PR.SOCIAL returns "Un peu trop vite" if we click "Vérifier" < ~4s after following/liking.
-        // Switch back immediately so the user sees PR.SOCIAL, then finish waiting here before clicking!
+        // PR.SOCIAL returns "Un peu trop vite" if we click "Vérifier" too early after following/liking.
+        // Delay is computed dynamically from measured network latency (ms) and selected speed mode.
         val actionTs = lastIgFreshActionAtMs
         if (actionTs > 0L) {
             lastIgFreshActionAtMs = 0L
-            val minDelayMs = 4_200L
+            val minDelayMs = currentAdaptiveTimings().prVerifyWaitMs
             val elapsed = SystemClock.elapsedRealtime() - actionTs
             val remainingMs = (minDelayMs - elapsed).coerceAtLeast(0L)
             if (remainingMs > 250L) {

@@ -76,19 +76,24 @@
 
     var reFollow = /^(Suivre|S['’]abonner|Follow|Follow Back|Suivre en retour)$/i;
     // IMPORTANT: never match "Suivant" (which means "Next" in French Instagram!)
-    var reFollowing = /^(Suivi(?:e)?|Following|Abonn[ée](?:e)?|Demand[ée](?:e)?|Requested)$/i;
+    var reFollowing = /^(Suivi(?:\(e\)|e)?|Following|Abonn[ée](?:\(e\)|e)?|Demand[ée](?:\(e\)|e)?|Requested)$/i;
 
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (!vis(el) || isExcludedSuggestion(el)) {
         continue;
       }
-      var t = (el.innerText || '').replace(/\s+/g, ' ').trim();
+      var rawT = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      var ariaT = (el.getAttribute && el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      var t = rawT || ariaT;
       var r = el.getBoundingClientRect();
       var inHeaderBand = r.top >= 0 && r.top < vh * 0.72;
       if (reFollow.test(t)) {
-        if (inHeaderBand && !followHeader) followHeader = el;
-        if (!followAny) followAny = el;
+        var isBusy = el.disabled === true || (el.getAttribute && el.getAttribute('aria-busy') === 'true');
+        if (!isBusy) {
+          if (inHeaderBand && !followHeader) followHeader = el;
+          if (!followAny) followAny = el;
+        }
       }
       if (reFollowing.test(t)) {
         if (inHeaderBand && !followingHeader) followingHeader = el;

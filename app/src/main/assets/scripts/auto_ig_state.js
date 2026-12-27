@@ -25,7 +25,7 @@
     var els = document.querySelectorAll('button, div[role="button"], a[role="button"]');
     var state = 'unknown';
     // IMPORTANT: never match "Suivant" (Next) or generic "Vous suivez" body text (mutual followers!)
-    var reFollowing = /^(Suivi(?:e)?|Following|Abonn[ée](?:e)?|Demand[ée](?:e)?|Requested)$/i;
+    var reFollowing = /^(Suivi(?:\(e\)|e)?|Following|Abonn[ée](?:\(e\)|e)?|Demand[ée](?:\(e\)|e)?|Requested)$/i;
     var reFollow = /^(Suivre|S['’]abonner|Follow|Follow Back|Suivre en retour)$/i;
 
     for (var i = 0; i < els.length; i++) {
@@ -37,13 +37,22 @@
       if (r.top < 0 || r.top >= vh * 0.78) {
         continue;
       }
-      var t = (el.innerText || '').replace(/\s+/g, ' ').trim();
-      if (reFollowing.test(t)) {
+      var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      var aria = (el.getAttribute && el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      var combined = t || aria;
+      var hasSpinner = !!(el.querySelector && el.querySelector('[role="progressbar"], [aria-busy="true"], svg circle'));
+      var isBusy = (el.getAttribute && el.getAttribute('aria-busy') === 'true') ||
+        (el.disabled === true && (reFollow.test(combined) || reFollowing.test(combined) || hasSpinner));
+
+      if (reFollowing.test(t) || (!t && reFollowing.test(aria))) {
         state = 'following';
         break;
       }
-      if (reFollow.test(t)) {
-        state = 'follow';
+      if (reFollow.test(t) || (!t && reFollow.test(aria))) {
+        state = (isBusy || hasSpinner) ? 'pending' : 'follow';
+      } else if ((isBusy || hasSpinner) && r.top < vh * 0.60 && r.width >= 44 && r.height >= 24 && r.height <= 64 && state === 'unknown') {
+        // Button briefly replaced by spinner while Instagram processes Follow request
+        state = 'pending';
       }
     }
 

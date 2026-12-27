@@ -489,6 +489,8 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                             onVibrationChange = viewModel::setVibrationEnabled,
                             onToggleDataSaver = viewModel::setDataSaverEnabled,
                             onToggleNightMode = viewModel::setNightModeEnabled,
+                            onSetVerifySpeedMode = viewModel::setVerifySpeedMode,
+                            onMeasureNetworkSpeed = { viewModel.measureNetworkSpeed(showToastResult = true) },
                             onToggleDomScriptsPaused = viewModel::setDomScriptsPaused,
                             onToggleRapidJsonEngine = viewModel::setUseRapidJsonEngine,
                             onStartAllSlots = startAllSlotsWithNotificationCheck,
