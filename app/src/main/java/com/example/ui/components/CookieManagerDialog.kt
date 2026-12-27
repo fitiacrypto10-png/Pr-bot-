@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
@@ -27,7 +29,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -107,6 +108,7 @@ fun CookieManagerSheet(
     profiles: List<SavedCookieProfile>,
     onSelectSlot: (BrowserSlot) -> Unit,
     onSetMultiSlotCookie: (BrowserSlot, SiteTarget, String) -> Unit,
+    onOpenMultiSlotLogin: (BrowserSlot, SiteTarget) -> Unit = { _, _ -> },
     onOpenMultiSlotVerificationUrl: (BrowserSlot, String) -> Unit = { _, _ -> },
     onClearMultiSlot: (BrowserSlot) -> Unit,
     onStartSlot: (BrowserSlot) -> Unit,
@@ -175,12 +177,12 @@ fun CookieManagerSheet(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Multi-compte avec cookies",
+                            text = "Multi-compte isolé",
                             style = MaterialTheme.typography.titleLarge,
                             color = TextPrimary,
                         )
                         Text(
-                            text = "2 navigateurs séparés et indépendants (PR.SOCIAL par cookie de session uniquement + Instagram).",
+                            text = "2 navigateurs séparés : connectez-vous normalement ou importez un cookie (au choix).",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                         )
@@ -519,7 +521,7 @@ fun CookieManagerSheet(
                                         fontWeight = FontWeight.Bold,
                                     )
                                     Text(
-                                        text = "Données isolées · Cookies temporaires (à recoller en cas d'expiration).",
+                                        text = "Données isolées · Connexion normale ou par cookie (sessions séparées).",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary,
                                     )
@@ -595,15 +597,15 @@ fun CookieManagerSheet(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "PR.SOCIAL · Cookie de session uniquement",
+                                        text = "PR.SOCIAL · Connexion ou cookie",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = TextPrimary,
                                     )
                                     Text(
                                         text = if (status.prSessionExpired) {
-                                            "Session expirée : recollez le cookie de session."
+                                            "Session expirée : reconnectez-vous normalement ou recollez le cookie."
                                         } else {
-                                            "Aucun email ni mot de passe — cookie de session uniquement."
+                                            "Connectez-vous normalement dans ${slot.shortLabel} ou collez un cookie (optionnel)."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (status.prSessionExpired) WarnAmber else TextSecondary,
@@ -611,10 +613,36 @@ fun CookieManagerSheet(
                                 }
                             }
 
+                            Button(
+                                onClick = { onOpenMultiSlotLogin(slot, SiteTarget.PR_SOCIAL) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PrSocialBlue,
+                                    contentColor = TextPrimary,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("slot_${slot.id.lowercase()}_pr_login_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Login,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Se connecter normalement sur PR.SOCIAL",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
                             OutlinedTextField(
                                 value = prInput,
                                 onValueChange = setPrInput,
-                                label = { Text("Coller le cookie de session PR.SOCIAL") },
+                                label = { Text("Optionnel : coller le cookie PR.SOCIAL") },
                                 minLines = 2,
                                 maxLines = 4,
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -778,7 +806,7 @@ fun CookieManagerSheet(
                                         .testTag("slot_${slot.id.lowercase()}_verify_url_button"),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.OpenInNew,
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -829,9 +857,9 @@ fun CookieManagerSheet(
                                     )
                                     Text(
                                         text = if (status.igSessionExpired) {
-                                            "Session expirée : recollez le cookie Instagram."
+                                            "Session expirée : reconnectez-vous normalement ou recollez le cookie."
                                         } else {
-                                            "Cookie Instagram propre à ${slot.shortLabel}."
+                                            "Connectez-vous normalement dans ${slot.shortLabel} ou collez un cookie (optionnel)."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (status.igSessionExpired) WarnAmber else TextSecondary,
@@ -839,10 +867,36 @@ fun CookieManagerSheet(
                                 }
                             }
 
+                            Button(
+                                onClick = { onOpenMultiSlotLogin(slot, SiteTarget.INSTAGRAM) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = InstagramMagenta,
+                                    contentColor = TextPrimary,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("slot_${slot.id.lowercase()}_ig_login_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Login,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Se connecter normalement sur Instagram",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
                             OutlinedTextField(
                                 value = igInput,
                                 onValueChange = setIgInput,
-                                label = { Text("Coller le cookie Instagram (sessionid / JSON SiKuki)") },
+                                label = { Text("Optionnel : coller le cookie Instagram") },
                                 minLines = 2,
                                 maxLines = 4,
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -946,7 +1000,7 @@ fun CookieManagerSheet(
                                 text = when {
                                     slotRunning -> "Arrêter ${slot.shortLabel} (${slotState?.completedInSession ?: 0}/${slotState?.maxTasksPerSession ?: 45})"
                                     status.isReady -> "Démarrer ${slot.shortLabel} en parallèle"
-                                    else -> "Ajoutez PR.SOCIAL + Instagram pour démarrer"
+                                    else -> "Connectez PR.SOCIAL + Instagram pour démarrer"
                                 },
                                 style = MaterialTheme.typography.labelLarge,
                                 maxLines = 1,

@@ -257,7 +257,9 @@ fun BrowserWorkspace(
             prPendingUrl = uiState.prTabState.currentUrl.takeIf {
                 DomainWhitelist.isSiteUrl(it, SiteTarget.PR_SOCIAL)
             } ?: SiteTarget.PR_SOCIAL.homeUrl
-            igPendingUrl = SiteTarget.INSTAGRAM.homeUrl
+            igPendingUrl = uiState.igTabState.currentUrl.takeIf {
+                DomainWhitelist.isSiteUrl(it, SiteTarget.INSTAGRAM)
+            } ?: SiteTarget.INSTAGRAM.homeUrl
             prFrameCommitted = false
             igFrameCommitted = false
             prErrorMessage = null
@@ -904,14 +906,21 @@ fun BrowserWorkspace(
                             it.keepAwakeInBackground = keepBothAwake
                             webViewHolder.igWebView = it
                             it.visibility = if (igIsActive) View.VISIBLE else View.INVISIBLE
-                            if (activeSite == SiteTarget.INSTAGRAM || igPendingUrl != SiteTarget.INSTAGRAM.homeUrl) {
+                            val targetIgUrl = if (lastBrowserSlot != uiState.activeBrowserSlot) {
+                                uiState.igTabState.currentUrl.takeIf { url ->
+                                    DomainWhitelist.isSiteUrl(url, SiteTarget.INSTAGRAM)
+                                } ?: SiteTarget.INSTAGRAM.homeUrl
+                            } else {
+                                igPendingUrl
+                            }
+                            if (activeSite == SiteTarget.INSTAGRAM || targetIgUrl != SiteTarget.INSTAGRAM.homeUrl) {
                                 if (igIsActive || keepBothAwake) {
                                     it.onResume()
                                     it.resumeTimers()
                                 } else {
                                     it.onPause()
                                 }
-                                it.loadUrl(igPendingUrl)
+                                it.loadUrl(targetIgUrl)
                             } else if (!keepBothAwake) {
                                 it.onPause()
                             }

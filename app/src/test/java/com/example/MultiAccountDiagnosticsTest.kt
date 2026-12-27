@@ -126,4 +126,43 @@ class MultiAccountDiagnosticsTest {
             tempStart in 0 until fieldIdx && fieldIdx < elseStart,
         )
     }
+
+    @Test
+    fun supportsNormalLoginWithoutCookiesInMultiAccount() {
+        fun readFile(relPath: String): String {
+            val f = File(relPath)
+            val resolved = if (f.exists()) f else File("app/$relPath")
+            assertTrue("$relPath must exist", resolved.exists())
+            return resolved.readText()
+        }
+
+        val store = readFile("src/main/java/com/example/data/CookieAccountStore.kt")
+        assertTrue(
+            "CookieAccountStore must detect live session cookies from isolated multi-slot profiles",
+            store.contains("fun syncLiveSlotSessionIfDetected("),
+        )
+        assertTrue(
+            "buildSlotStatus must check live isolated CookieManager for manual logins",
+            store.contains("val isPr = prPairs.isNotEmpty() || prLiveAuth") &&
+                store.contains("val isIg = igPairs.isNotEmpty() || igLiveAuth"),
+        )
+
+        val vm = readFile("src/main/java/com/example/ui/MainViewModel.kt")
+        assertTrue("MainViewModel must expose openMultiSlotLogin", vm.contains("fun openMultiSlotLogin(slot: BrowserSlot, site: SiteTarget)"))
+        assertTrue(
+            "onPageFinishedInBrowser must only flag expiration when a saved session existed",
+            vm.contains("if (hasSavedSession && !alreadyFlagged)"),
+        )
+        assertTrue(
+            "onPageFinishedInBrowser must sync live session cookies after manual login",
+            vm.contains("cookieStore.syncLiveSlotSessionIfDetected(currentSlot, site, sessionPrefs)"),
+        )
+
+        val dialog = readFile("src/main/java/com/example/ui/components/CookieManagerDialog.kt")
+        assertTrue(
+            "Multi-compte must provide normal login buttons for both PR.SOCIAL and Instagram",
+            dialog.contains("onOpenMultiSlotLogin(slot, SiteTarget.PR_SOCIAL)") &&
+                dialog.contains("onOpenMultiSlotLogin(slot, SiteTarget.INSTAGRAM)"),
+        )
+    }
 }

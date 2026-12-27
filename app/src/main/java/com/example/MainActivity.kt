@@ -707,6 +707,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                 profiles = savedCookieProfiles,
                 onSelectSlot = viewModel::selectBrowserSlot,
                 onSetMultiSlotCookie = viewModel::setMultiSlotCookie,
+                onOpenMultiSlotLogin = viewModel::openMultiSlotLogin,
                 onOpenMultiSlotVerificationUrl = viewModel::openMultiSlotVerificationUrl,
                 onClearMultiSlot = viewModel::clearMultiSlot,
                 onStartSlot = startSlotWithNotificationCheck,

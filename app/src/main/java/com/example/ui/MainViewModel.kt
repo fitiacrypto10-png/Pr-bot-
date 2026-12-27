@@ -1386,6 +1386,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectBrowserSlot(
         slot: BrowserSlot,
         initialPrUrl: String = SiteTarget.PR_SOCIAL.homeUrl,
+        initialIgUrl: String = SiteTarget.INSTAGRAM.homeUrl,
     ) {
         if (MULTI_ACCOUNT_LOCKED && slot.isTemporary) {
             _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
@@ -1394,6 +1395,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val targetPrUrl = initialPrUrl.takeIf {
             DomainWhitelist.isSiteUrl(it, SiteTarget.PR_SOCIAL)
         } ?: SiteTarget.PR_SOCIAL.homeUrl
+        val targetIgUrl = initialIgUrl.takeIf {
+            DomainWhitelist.isSiteUrl(it, SiteTarget.INSTAGRAM)
+        } ?: SiteTarget.INSTAGRAM.homeUrl
         val previousSlot = _uiState.value.activeBrowserSlot
         if (previousSlot == slot) {
             _uiState.update { it.copy(slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs)) }
@@ -1413,18 +1417,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 activeBrowserSlot = slot,
                 slotStatuses = statuses,
                 prTabState = BrowserTabState(currentUrl = targetPrUrl),
-                igTabState = BrowserTabState(currentUrl = SiteTarget.INSTAGRAM.homeUrl),
+                igTabState = BrowserTabState(currentUrl = targetIgUrl),
                 statusToast = "Vue WebView : ${slot.displayName}",
             )
         }
         accessorRef?.loadUrl(SiteTarget.PR_SOCIAL, targetPrUrl)
-        accessorRef?.loadUrl(SiteTarget.INSTAGRAM, SiteTarget.INSTAGRAM.homeUrl)
+        accessorRef?.loadUrl(SiteTarget.INSTAGRAM, targetIgUrl)
         publishOverlaySnapshot()
         logEvent(
             level = "INFO",
             source = "Multi-compte",
             site = "Système",
             message = "Bascule vue sur ${slot.displayName} (données WebView séparées).",
+        )
+    }
+
+    fun openMultiSlotLogin(slot: BrowserSlot, site: SiteTarget) {
+        if (!slot.isTemporary) {
+            return
+        }
+        if (MULTI_ACCOUNT_LOCKED) {
+            _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
+            return
+        }
+        if (!cookieStore.isMultiProfileSupported()) {
+            showToast("Profil isolé indisponible sur cet appareil : ouverture annulée pour protéger le compte Principal.")
+            return
+        }
+        val loginUrl = when (site) {
+            SiteTarget.PR_SOCIAL -> SiteTarget.PR_SOCIAL.loginUrl
+            SiteTarget.INSTAGRAM -> "https://www.instagram.com/accounts/login/"
+        }
+        if (autoTaskEngine.state.value.isRunning) {
+            autoTaskEngine.stop("Connexion manuelle ${site.displayName} (${slot.shortLabel})")
+        }
+        val previousSlot = _uiState.value.activeBrowserSlot
+        if (previousSlot != slot) {
+            selectBrowserSlot(
+                slot = slot,
+                initialPrUrl = if (site == SiteTarget.PR_SOCIAL) loginUrl else SiteTarget.PR_SOCIAL.homeUrl,
+                initialIgUrl = if (site == SiteTarget.INSTAGRAM) loginUrl else SiteTarget.INSTAGRAM.homeUrl,
+            )
+        } else {
+            _uiState.update { state ->
+                when (site) {
+                    SiteTarget.PR_SOCIAL -> state.copy(prTabState = state.prTabState.copy(currentUrl = loginUrl))
+                    SiteTarget.INSTAGRAM -> state.copy(igTabState = state.igTabState.copy(currentUrl = loginUrl))
+                }
+            }
+            accessorRef?.loadUrl(site, loginUrl)
+        }
+        _uiState.update { state ->
+            state.copy(
+                isBrowserUnlocked = true,
+                activeMainTab = MainTab.BROWSER,
+                activeBrowserSite = site,
+                showCookieManager = false,
+                statusToast = "Connexion normale ${site.displayName} ouverte dans ${slot.shortLabel}",
+            )
+        }
+        publishOverlaySnapshot()
+        logEvent(
+            level = "INFO",
+            source = "Multi-compte",
+            site = site.displayName,
+            message = "Ouverture de la page de connexion normale dans ${slot.shortLabel} (profil isolé).",
         )
     }
 
@@ -1567,7 +1624,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val status = cookieStore.buildSlotStatus(slot, sessionPrefs)
         if (!status.isReady) {
             val missing = buildList {
-                if (!status.isPrConnected || status.prSessionExpired) add("PR.SOCIAL (cookie de session)")
+                if (!status.isPrConnected || status.prSessionExpired) add("PR.SOCIAL")
                 if (!status.isIgConnected || status.igSessionExpired) add("Instagram (cookie)")
             }.joinToString(" + ")
             showToast("${slot.shortLabel} incomplet : ajoutez $missing")
@@ -1760,12 +1817,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkAutoSessionOnLoginPage(site: SiteTarget, currentUrl: String) {
         val state = _uiState.value
-        val cm = cookieStore.resolveCookieManager(BrowserSlot.PRINCIPAL) ?: return
+        val activeSlot = state.activeBrowserSlot
+        val cm = cookieStore.resolveCookieManager(activeSlot) ?: return
         val cookies = try { cm.getCookie(currentUrl) } catch (_: Exception) { null }
         val detected = DomainWhitelist.detectSessionFromCookies(site, cookies) &&
             !DomainWhitelist.looksLikeLoginPath(currentUrl)
 
         if (detected) {
+            if (activeSlot.isTemporary) {
+                val hadReady = when (site) {
+                    SiteTarget.PR_SOCIAL -> state.slotStatuses[activeSlot]?.let { it.isPrConnected && !it.prSessionExpired } == true
+                    SiteTarget.INSTAGRAM -> state.slotStatuses[activeSlot]?.let { it.isIgConnected && !it.igSessionExpired } == true
+                }
+                if (cookieStore.syncLiveSlotSessionIfDetected(activeSlot, site, sessionPrefs)) {
+                    _uiState.update {
+                        it.copy(
+                            slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
+                            statusToast = if (!hadReady) "Session ${site.displayName} détectée (${activeSlot.shortLabel})" else it.statusToast,
+                        )
+                    }
+                    publishOverlaySnapshot()
+                }
+                return
+            }
             when (site) {
                 SiteTarget.PR_SOCIAL -> if (!state.isPrSocialConnected) {
                     confirmAccountConnected(site, autoDetected = true)
@@ -2110,28 +2184,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onPageFinishedInBrowser(site: SiteTarget, url: String) {
         val currentSlot = _uiState.value.activeBrowserSlot
-        if (currentSlot.isTemporary && DomainWhitelist.looksLikeLoginPath(url)) {
-            val alreadyFlagged = when (site) {
-                SiteTarget.PR_SOCIAL -> sessionPrefs.isMultiSlotPrExpired(currentSlot.id)
-                SiteTarget.INSTAGRAM -> sessionPrefs.isMultiSlotIgExpired(currentSlot.id)
-            }
-            if (!alreadyFlagged) {
-                when (site) {
-                    SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrExpired(currentSlot.id, true)
-                    SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgExpired(currentSlot.id, true)
+        if (currentSlot.isTemporary) {
+            if (DomainWhitelist.looksLikeLoginPath(url)) {
+                val hasSavedSession = when (site) {
+                    SiteTarget.PR_SOCIAL -> sessionPrefs.getMultiSlotPrCookie(currentSlot.id).isNotBlank()
+                    SiteTarget.INSTAGRAM -> sessionPrefs.getMultiSlotIgCookie(currentSlot.id).isNotBlank()
                 }
-                _uiState.update {
-                    it.copy(
-                        slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
-                        statusToast = "Cookie ${site.displayName} expiré dans ${currentSlot.shortLabel} — à recoller",
+                val alreadyFlagged = when (site) {
+                    SiteTarget.PR_SOCIAL -> sessionPrefs.isMultiSlotPrExpired(currentSlot.id)
+                    SiteTarget.INSTAGRAM -> sessionPrefs.isMultiSlotIgExpired(currentSlot.id)
+                }
+                // Only flag as expired when a previously saved session got redirected to login.
+                // Never warn when the user intentionally opens an empty slot to sign in normally.
+                if (hasSavedSession && !alreadyFlagged) {
+                    when (site) {
+                        SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrExpired(currentSlot.id, true)
+                        SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgExpired(currentSlot.id, true)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
+                            statusToast = "Session ${site.displayName} expirée dans ${currentSlot.shortLabel} — reconnectez-vous ou recollez le cookie",
+                        )
+                    }
+                    logEvent(
+                        level = "WARN",
+                        source = "Multi-compte",
+                        site = site.displayName,
+                        message = "Session expirée dans ${currentSlot.shortLabel} (redirection vers login).",
                     )
                 }
-                logEvent(
-                    level = "WARN",
-                    source = "Multi-compte",
-                    site = site.displayName,
-                    message = "Session temporaire expirée dans ${currentSlot.shortLabel} (redirection vers login).",
-                )
+            } else {
+                val prevStatus = _uiState.value.slotStatuses[currentSlot]
+                val wasReady = when (site) {
+                    SiteTarget.PR_SOCIAL -> prevStatus?.isPrConnected == true && !prevStatus.prSessionExpired
+                    SiteTarget.INSTAGRAM -> prevStatus?.isIgConnected == true && !prevStatus.igSessionExpired
+                }
+                if (cookieStore.syncLiveSlotSessionIfDetected(currentSlot, site, sessionPrefs)) {
+                    _uiState.update {
+                        it.copy(
+                            slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
+                            statusToast = if (!wasReady) {
+                                "Connexion ${site.displayName} détectée dans ${currentSlot.shortLabel}"
+                            } else {
+                                it.statusToast
+                            },
+                        )
+                    }
+                    publishOverlaySnapshot()
+                    if (!wasReady) {
+                        logEvent(
+                            level = "INFO",
+                            source = "Multi-compte",
+                            site = site.displayName,
+                            message = "Connexion normale détectée et isolée dans ${currentSlot.shortLabel}.",
+                        )
+                    }
+                }
             }
         }
         autoTaskEngine.onPageFinished(site, url)

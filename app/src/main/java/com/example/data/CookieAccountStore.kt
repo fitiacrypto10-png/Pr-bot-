@@ -518,16 +518,48 @@ class CookieAccountStore(context: Context) {
         val igSaved = sessionPrefs.getMultiSlotIgCookie(slot.id)
         val prPairs = CookieCodec.parseCookieInput(prSaved)
         val igPairs = CookieCodec.parseCookieInput(igSaved)
+
+        val isolatedCm = if (isMultiProfileSupported()) resolveCookieManager(slot) else null
+        val prLive = exportLiveHeaderOrNull(isolatedCm, SiteTarget.PR_SOCIAL)
+        val igLive = exportLiveHeaderOrNull(isolatedCm, SiteTarget.INSTAGRAM)
+        val prLivePairs = CookieCodec.parseCookieInput(prLive)
+        val igLivePairs = CookieCodec.parseCookieInput(igLive)
+        val prLiveAuth = DomainWhitelist.detectSessionFromCookies(SiteTarget.PR_SOCIAL, prLive)
+        val igLiveAuth = DomainWhitelist.detectSessionFromCookies(SiteTarget.INSTAGRAM, igLive)
+
+        val isPr = prPairs.isNotEmpty() || prLiveAuth
+        val isIg = igPairs.isNotEmpty() || igLiveAuth
         return BrowserSlotStatus(
             slot = slot,
-            isPrConnected = prPairs.isNotEmpty(),
-            isIgConnected = igPairs.isNotEmpty(),
-            prSessionExpired = prPairs.isNotEmpty() && sessionPrefs.isMultiSlotPrExpired(slot.id),
-            igSessionExpired = igPairs.isNotEmpty() && sessionPrefs.isMultiSlotIgExpired(slot.id),
-            prCookieCount = prPairs.size,
-            igCookieCount = igPairs.size,
+            isPrConnected = isPr,
+            isIgConnected = isIg,
+            prSessionExpired = isPr && sessionPrefs.isMultiSlotPrExpired(slot.id),
+            igSessionExpired = isIg && sessionPrefs.isMultiSlotIgExpired(slot.id),
+            prCookieCount = if (prLivePairs.isNotEmpty()) prLivePairs.size else prPairs.size,
+            igCookieCount = if (igLivePairs.isNotEmpty()) igLivePairs.size else igPairs.size,
             updatedAtMs = sessionPrefs.getMultiSlotUpdatedAt(slot.id),
         )
+    }
+
+    /**
+     * Detects a normal (non-cookie-paste) WebView login inside an isolated temporary slot's
+     * ProfileStore and snapshots the resulting session cookies for that slot only.
+     * Never falls back to Principal's CookieManager.
+     */
+    fun syncLiveSlotSessionIfDetected(
+        slot: BrowserSlot,
+        site: SiteTarget,
+        sessionPrefs: SessionPreferences,
+    ): Boolean {
+        if (!slot.isTemporary || !isMultiProfileSupported()) return false
+        val cm = resolveCookieManager(slot) ?: return false
+        val live = exportLiveHeaderOrNull(cm, site) ?: return false
+        if (!DomainWhitelist.detectSessionFromCookies(site, live)) return false
+        when (site) {
+            SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrCookie(slot.id, live)
+            SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgCookie(slot.id, live)
+        }
+        return true
     }
 
     fun buildAllSlotStatuses(sessionPrefs: SessionPreferences): Map<BrowserSlot, BrowserSlotStatus> =
