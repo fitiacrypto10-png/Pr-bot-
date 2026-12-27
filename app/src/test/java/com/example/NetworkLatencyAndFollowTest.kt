@@ -85,4 +85,72 @@ class NetworkLatencyAndFollowTest {
         assertTrue("AutoTaskEngine must detect button reverting to blue", engineKt.contains("Bouton redevenu bleu (Suivre)"))
         assertTrue("AutoTaskEngine must use adaptive prVerifyWaitMs", engineKt.contains("currentAdaptiveTimings().prVerifyWaitMs"))
     }
+
+    @Test
+    fun adaptiveInstagramLoadAndRenderWaitProtectsSlowProfiles() {
+        val fastHigh = NetworkLatencyMonitor.computeTimings(latencyMs = 90, speedMode = VerifySpeedMode.HIGH)
+        val fastAuto = NetworkLatencyMonitor.computeTimings(latencyMs = 120, speedMode = VerifySpeedMode.AUTO)
+        val slowAuto = NetworkLatencyMonitor.computeTimings(latencyMs = 900, speedMode = VerifySpeedMode.AUTO)
+        val verySlowSafe = NetworkLatencyMonitor.computeTimings(latencyMs = 1600, speedMode = VerifySpeedMode.SAFE)
+
+        // All modes must wait well beyond the old 8-10s premature cutoff.
+        assertTrue(fastHigh.igPageLoadTimeoutMs >= 16_000L)
+        assertTrue(fastAuto.igPageLoadTimeoutMs >= 20_000L)
+        assertTrue(slowAuto.igPageLoadTimeoutMs > fastAuto.igPageLoadTimeoutMs)
+        assertTrue(verySlowSafe.igPageLoadTimeoutMs <= 42_000L)
+
+        // React button render wait must also exceed the old 8x250ms = 2s cutoff.
+        assertTrue(fastHigh.igRenderWaitTimeoutMs >= 8_000L)
+        assertTrue(fastAuto.igRenderWaitTimeoutMs >= 12_000L)
+        assertTrue(slowAuto.igRenderWaitTimeoutMs > fastAuto.igRenderWaitTimeoutMs)
+        assertTrue(verySlowSafe.igRenderWaitTimeoutMs <= 28_000L)
+
+        // Verify URL-guarded early exit logic prevents acting on a previous profile's DOM.
+        assertTrue(
+            com.example.browser.AutoTaskEngine.shouldExitIgLoadWaitEarly(
+                currentUrlKey = "instagram.com/target_user",
+                targetUrlKey = "instagram.com/target_user",
+                probeState = "follow",
+                taskKind = "follow",
+            )
+        )
+        assertTrue(
+            com.example.browser.AutoTaskEngine.shouldExitIgLoadWaitEarly(
+                currentUrlKey = "instagram.com/target_user",
+                targetUrlKey = "instagram.com/target_user",
+                probeState = "following",
+                taskKind = "follow",
+            )
+        )
+        assertTrue(
+            !com.example.browser.AutoTaskEngine.shouldExitIgLoadWaitEarly(
+                currentUrlKey = "instagram.com/old_user",
+                targetUrlKey = "instagram.com/target_user",
+                probeState = "follow",
+                taskKind = "follow",
+            )
+        )
+        assertTrue(
+            !com.example.browser.AutoTaskEngine.shouldExitIgLoadWaitEarly(
+                currentUrlKey = "instagram.com/target_user",
+                targetUrlKey = "instagram.com/target_user",
+                probeState = "unknown",
+                taskKind = "follow",
+            )
+        )
+        assertTrue(
+            !com.example.browser.AutoTaskEngine.shouldExitIgLoadWaitEarly(
+                currentUrlKey = "instagram.com/target_user",
+                targetUrlKey = "instagram.com/target_user",
+                probeState = "pending",
+                taskKind = "follow",
+            )
+        )
+
+        val f = File("src/main/java/com/example/browser/AutoTaskEngine.kt")
+        val engineKt = (if (f.exists()) f else File("app/src/main/java/com/example/browser/AutoTaskEngine.kt")).readText()
+        assertTrue("performInstagramTaskAction must use adaptive igPageLoadTimeoutMs", engineKt.contains("waited < loadTimings.igPageLoadTimeoutMs"))
+        assertTrue("performInstagramTaskAction must use time-based igRenderWaitTimeoutMs", engineKt.contains("renderStartMs + loadTimings.igRenderWaitTimeoutMs"))
+        assertTrue("performInstagramTaskAction must verify URL before early state probe", engineKt.contains("if (currentWebUrlKey == targetKey)"))
+    }
 }

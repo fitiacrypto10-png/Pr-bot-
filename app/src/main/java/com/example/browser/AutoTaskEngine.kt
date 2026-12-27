@@ -1765,6 +1765,19 @@ class AutoTaskEngine(
             }
         } ?: 0
 
+    private suspend fun readWebViewUrl(webView: WebView): String =
+        withTimeoutOrNull(1_000L) {
+            suspendCancellableCoroutine { cont ->
+                mainHandler.post {
+                    try {
+                        if (cont.isActive) cont.resume(webView.url.orEmpty())
+                    } catch (_: Exception) {
+                        if (cont.isActive) cont.resume("")
+                    }
+                }
+            }
+        } ?: ""
+
     private suspend fun forceAntiCacheNavigation(webView: WebView, cacheBustedUrl: String) {
         withTimeoutOrNull(2_000L) {
             suspendCancellableCoroutine { cont ->
@@ -1822,19 +1835,55 @@ class AutoTaskEngine(
         _state.update { it.copy(currentTargetUrl = igUrl) }
 
         val isFollowTask = taskKind != "like"
+        val actionScript = if (taskKind == "like") "ig_like.js" else "auto_ig_follow.js"
+        val stateScript = if (taskKind == "like") "ig_like_state.js" else "auto_ig_state.js"
+        val expectedConfirmed = if (taskKind == "like") "liked" else "following"
+        val loadTimings = currentAdaptiveTimings()
+        val msLabel = _state.value.networkLatencyMs?.let { "$it ms" } ?: "auto"
+
         if (needLoad) {
             val tokenBeforeLoad = igPageLoadToken
             acc.loadUrl(SiteTarget.INSTAGRAM, igUrl)
             acc.switchVisibleSite(SiteTarget.INSTAGRAM)
             var waited = 0
-            while (igPageLoadToken == tokenBeforeLoad && waited < 10_000) {
+            while (igPageLoadToken == tokenBeforeLoad && waited < loadTimings.igPageLoadTimeoutMs) {
+                awaitIfPaused()
+                if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+                    return TaskExecutionOutcome.SKIPPED
+                }
                 if (waited > 0 && waited % 2_000 == 0) {
                     keepWebViewsAwake(prView, igView, awake = true)
                 }
-                delay(150)
-                waited += 150
+                if (waited >= 1_500 && waited % 1_000 == 0) {
+                    val progress = readWebViewProgress(igView)
+                    val elapsedSec = waited / 1000
+                    updatePhase(
+                        RunnerPhase.LOADING_INSTAGRAM,
+                        "Chargement Instagram (${elapsedSec}s · $progress% · $msLabel)...",
+                    )
+                    // Only probe DOM early when the WebView has actually navigated to the new target URL
+                    if (waited >= 2_500 && targetKey.isNotEmpty()) {
+                        val currentWebUrlKey = normalizeIgUrlKey(readWebViewUrl(igView))
+                        if (currentWebUrlKey == targetKey) {
+                            val earlyProbe = evalScriptJson(igView, stateScript)
+                            val earlyState = earlyProbe?.optString("r", "unknown") ?: "unknown"
+                            if (shouldExitIgLoadWaitEarly(
+                                    currentUrlKey = currentWebUrlKey,
+                                    targetUrlKey = targetKey,
+                                    probeState = earlyState,
+                                    taskKind = taskKind,
+                                )
+                            ) {
+                                log("INFO", stateScript, "Instagram", "Bouton prêt dès ${elapsedSec}s — action directe sans attendre la fin des médias.")
+                                break
+                            }
+                        }
+                    }
+                }
+                delay(250)
+                waited += 250
             }
-            delay(if (isFollowTask) 250 else 500)
+            delay(if (isFollowTask) 300 else 500)
         } else {
             acc.switchVisibleSite(SiteTarget.INSTAGRAM)
             keepWebViewsAwake(prView, igView, awake = true)
@@ -1845,22 +1894,42 @@ class AutoTaskEngine(
             RunnerPhase.EXECUTING_IG_ACTION,
             if (taskKind == "like") "Exécution J'aime sur Instagram..." else "Abonnement Instagram...",
         )
-        val actionScript = if (taskKind == "like") "ig_like.js" else "auto_ig_follow.js"
-        val stateScript = if (taskKind == "like") "ig_like_state.js" else "auto_ig_state.js"
-        val expectedConfirmed = if (taskKind == "like") "liked" else "following"
 
         var actionRes = evalScriptJson(igView, actionScript)
         var actionCode = actionRes?.optString("r", "notfound") ?: "notfound"
         var rateLimited = actionRes?.optBoolean("rate", false) == true
 
+        // Time-based React render wait (replaces fixed 8x250ms = 2s cutoff) so slow Instagram profiles finish rendering
+        val renderStartMs = SystemClock.elapsedRealtime()
+        val renderDeadlineMs = renderStartMs + loadTimings.igRenderWaitTimeoutMs
         var retryFind = 0
-        val maxRetryFind = if (isFollowTask) 8 else 6
-        while (!rateLimited && (actionCode == "notfound" || actionCode == "dismissed" || actionCode == "error") && retryFind < maxRetryFind) {
+        while (!rateLimited &&
+            (actionCode == "notfound" || actionCode == "dismissed" || actionCode == "error") &&
+            SystemClock.elapsedRealtime() < renderDeadlineMs
+        ) {
+            awaitIfPaused()
+            if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+                return TaskExecutionOutcome.SKIPPED
+            }
             retryFind++
             if (actionCode == "notfound") {
-                evalRaw(igView, "window.scrollBy(0, 220);")
+                if (retryFind == 3 || retryFind == 6) {
+                    evalRaw(igView, "window.scrollBy(0, 180);")
+                } else if (retryFind == 8) {
+                    evalRaw(igView, "window.scrollTo(0, 0);")
+                }
             }
-            delay(if (isFollowTask) 250 else 400)
+            val elapsedSec = ((SystemClock.elapsedRealtime() - renderStartMs) / 1000L).coerceAtLeast(1L)
+            if (elapsedSec >= 2L) {
+                updatePhase(
+                    RunnerPhase.LOADING_INSTAGRAM,
+                    "Attente du bouton Instagram (${elapsedSec}s · $msLabel)...",
+                )
+            }
+            if (retryFind % 3 == 0) {
+                keepWebViewsAwake(prView, igView, awake = true)
+            }
+            delay(loadTimings.igRenderPollIntervalMs)
             actionRes = evalScriptJson(igView, actionScript)
             actionCode = actionRes?.optString("r", "notfound") ?: "notfound"
             rateLimited = actionRes?.optBoolean("rate", false) == true
@@ -1982,7 +2051,8 @@ class AutoTaskEngine(
             else -> {
                 // NEVER cancel a PR.SOCIAL task just because Instagram was slow to render or the button wasn't found.
                 // Only genuinely restricted / age-gated / broken profiles trigger cancelCurrentPrTask above.
-                log("WARN", actionScript, "Instagram", "Bouton introuvable ($actionCode, profil non restreint) — tâche conservée sans annulation.")
+                val waitedSec = ((SystemClock.elapsedRealtime() - renderStartMs) / 1000L).coerceAtLeast(1L)
+                log("WARN", actionScript, "Instagram", "Bouton introuvable après ${waitedSec}s ($actionCode, $msLabel) — tâche conservée sans annulation.")
                 _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
                 acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
                 delay(350)
@@ -2987,6 +3057,20 @@ class AutoTaskEngine(
             // If Chromium is actively loading mid-flight on a slow network, let it finish up to PRIMARY_RELOAD_WAIT_MS.
             val activelyLoading = progress in 15..99
             return !activelyLoading || waitedMs >= PRIMARY_RELOAD_WAIT_MS
+        }
+
+        internal fun shouldExitIgLoadWaitEarly(
+            currentUrlKey: String,
+            targetUrlKey: String,
+            probeState: String,
+            taskKind: String,
+        ): Boolean {
+            if (targetUrlKey.isEmpty() || currentUrlKey != targetUrlKey) return false
+            return if (taskKind == "like") {
+                probeState == "liked" || probeState == "not"
+            } else {
+                probeState == "follow" || probeState == "following"
+            }
         }
         const val CYCLE_MID_PAUSE_AT = CYCLE_TOTAL_TASKS
         const val WARMUP_DURATION_SECONDS = 8 * 60 // first 8 min: anti-ban IG scroll

@@ -55,6 +55,9 @@ data class AdaptiveFollowTimings(
     val prVerifyWaitMs: Long,
     val maxFollowAttempts: Int,
     val maxConfirmPolls: Int,
+    val igPageLoadTimeoutMs: Long = 24_000L,
+    val igRenderWaitTimeoutMs: Long = 12_000L,
+    val igRenderPollIntervalMs: Long = 550L,
 ) {
     val estimatedConfirmTotalMs: Long
         get() = initialConfirmDelayMs + stabilityCheckDelayMs
@@ -144,10 +147,27 @@ object NetworkLatencyMonitor {
         }
 
         val maxConfirmPolls = when (speedMode) {
-            VerifySpeedMode.HIGH -> if (rtt >= 650) 5 else 4
-            VerifySpeedMode.AUTO -> if (rtt >= 600) 7 else 5
-            VerifySpeedMode.SAFE -> if (rtt >= 600) 8 else 6
+            VerifySpeedMode.HIGH -> if (rtt >= 600) 6 else 5
+            VerifySpeedMode.AUTO -> if (rtt >= 600) 8 else 6
+            VerifySpeedMode.SAFE -> if (rtt >= 600) 10 else 7
         }
+
+        val igPageLoadTimeoutMs = when (speedMode) {
+            VerifySpeedMode.HIGH -> (14_000.0 + rtt * 10.0).roundToInt().toLong().coerceIn(16_000L, 28_000L)
+            VerifySpeedMode.AUTO -> (18_000.0 + rtt * 12.0).roundToInt().toLong().coerceIn(20_000L, 35_000L)
+            VerifySpeedMode.SAFE -> (22_000.0 + rtt * 14.0).roundToInt().toLong().coerceIn(25_000L, 42_000L)
+        }
+
+        val igRenderWaitTimeoutMs = when (speedMode) {
+            VerifySpeedMode.HIGH -> (7_000.0 + rtt * 6.0).roundToInt().toLong().coerceIn(8_000L, 16_000L)
+            VerifySpeedMode.AUTO -> (10_000.0 + rtt * 8.0).roundToInt().toLong().coerceIn(12_000L, 22_000L)
+            VerifySpeedMode.SAFE -> (13_000.0 + rtt * 10.0).roundToInt().toLong().coerceIn(15_000L, 28_000L)
+        }
+
+        val igRenderPollIntervalMs = ((rtt * 0.6 + 420.0) * multiplier)
+            .roundToInt()
+            .toLong()
+            .coerceIn(450L, 1_000L)
 
         return AdaptiveFollowTimings(
             effectiveLatencyMs = rtt,
@@ -159,6 +179,9 @@ object NetworkLatencyMonitor {
             prVerifyWaitMs = prVerifyWaitMs,
             maxFollowAttempts = 3,
             maxConfirmPolls = maxConfirmPolls,
+            igPageLoadTimeoutMs = igPageLoadTimeoutMs,
+            igRenderWaitTimeoutMs = igRenderWaitTimeoutMs,
+            igRenderPollIntervalMs = igRenderPollIntervalMs,
         )
     }
 
