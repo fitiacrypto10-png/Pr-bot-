@@ -14,10 +14,13 @@ import com.example.domain.DomainWhitelist
 import com.example.domain.SiteTarget
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 
 data class MultiSlotIgScriptResult(
@@ -40,18 +43,39 @@ class MultiSlotIgWebViewRunner(
     private val context: Context,
     private val cookieStore: CookieAccountStore,
     private val log: (level: String, source: String, site: String, message: String) -> Unit,
+    private val timingsProvider: () -> AdaptiveFollowTimings = {
+        NetworkLatencyMonitor.computeTimings(null, VerifySpeedMode.AUTO)
+    },
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scriptCache = ConcurrentHashMap<String, String>()
     private val webViews = ConcurrentHashMap<BrowserSlot, RestrictedWebViewFactory.KeepAliveWebView>()
-    private val pageLoadTokens = ConcurrentHashMap<BrowserSlot, Int>()
+    private val slotMutexes = ConcurrentHashMap<BrowserSlot, Mutex>()
+    private val pageLoadTokens = ConcurrentHashMap<BrowserSlot, AtomicLong>()
     private val lastLoadedUrls = ConcurrentHashMap<BrowserSlot, String>()
     private val pendingHttpAlerts = ConcurrentHashMap<BrowserSlot, Int>()
     private val slotCookiesSynced = ConcurrentHashMap<BrowserSlot, String>()
 
     fun isMultiProfileSupported(): Boolean = cookieStore.isMultiProfileSupported()
 
+    fun activeWebViewCount(): Int = webViews.size
+
+    private fun tokenFor(slot: BrowserSlot): AtomicLong =
+        pageLoadTokens.computeIfAbsent(slot) { AtomicLong(0L) }
+
+    private fun mutexFor(slot: BrowserSlot): Mutex =
+        slotMutexes.computeIfAbsent(slot) { Mutex() }
+
     suspend fun executeIgTaskAction(
+        slot: BrowserSlot,
+        targetUrl: String,
+        taskKind: String,
+        igCookieHeader: String,
+    ): MultiSlotIgScriptResult = mutexFor(slot).withLock {
+        executeIgTaskActionLocked(slot, targetUrl, taskKind, igCookieHeader)
+    }
+
+    private suspend fun executeIgTaskActionLocked(
         slot: BrowserSlot,
         targetUrl: String,
         taskKind: String,
@@ -89,39 +113,59 @@ class MultiSlotIgWebViewRunner(
 
         pendingHttpAlerts.remove(slot)
         val isFollowTask = taskKind != "like"
-        val tokenBefore = pageLoadTokens[slot] ?: 0
-        loadUrlOnMain(slot, wv, targetUrl)
-
-        var waited = 0
-        val maxWaitMs = 12_000
-        while ((pageLoadTokens[slot] ?: 0) == tokenBefore && waited < maxWaitMs) {
-            delay(200L)
-            waited += 200
-            if (waited % 2_000 == 0) {
-                keepAwakeOnMain(wv)
-            }
-        }
-        delay(if (isFollowTask) 650L else 850L)
-
         val actionScript = if (isFollowTask) "auto_ig_follow.js" else "ig_like.js"
         val stateScript = if (isFollowTask) "auto_ig_state.js" else "ig_like_state.js"
         val expectedConfirmed = if (isFollowTask) "following" else "liked"
+        val timings = timingsProvider()
+        val targetKey = normalizeIgUrlKey(targetUrl)
+
+        val tokenBefore = tokenFor(slot).get()
+        loadUrlOnMain(slot, wv, targetUrl)
+
+        var waited = 0
+        while (tokenFor(slot).get() == tokenBefore && waited < timings.igPageLoadTimeoutMs) {
+            delay(250L)
+            waited += 250
+            if (waited % 2_000 == 0) {
+                keepAwakeOnMain(wv)
+            }
+            if (waited >= 3_000 && waited % 1_000 == 0 && targetKey.isNotEmpty()) {
+                val currentKey = normalizeIgUrlKey(readWebViewUrl(wv))
+                if (currentKey == targetKey) {
+                    val probe = evalScriptJson(wv, stateScript)
+                    val probeState = probe?.optString("r", "unknown") ?: "unknown"
+                    if (AutoTaskEngine.shouldExitIgLoadWaitEarly(currentKey, targetKey, probeState, taskKind)) {
+                        break
+                    }
+                }
+            }
+        }
+        delay(if (isFollowTask) 350L else 550L)
 
         var actionRes = evalScriptJson(wv, actionScript)
         var actionCode = actionRes?.optString("r", "notfound") ?: "notfound"
         var rateLimited = actionRes?.optBoolean("rate", false) == true
 
+        // Time-based React render wait (matches Principal's slow-network protection)
+        val renderStartMs = SystemClock.elapsedRealtime()
+        val renderDeadlineMs = renderStartMs + timings.igRenderWaitTimeoutMs
         var retryFind = 0
-        val maxRetryFind = if (isFollowTask) 10 else 8
         while (!rateLimited &&
             (actionCode == "notfound" || actionCode == "dismissed" || actionCode == "error") &&
-            retryFind < maxRetryFind
+            SystemClock.elapsedRealtime() < renderDeadlineMs
         ) {
             retryFind++
             if (actionCode == "notfound") {
-                evalRaw(wv, "window.scrollBy(0, 220);")
+                if (retryFind == 3 || retryFind == 6) {
+                    evalRaw(wv, "window.scrollBy(0, 180);")
+                } else if (retryFind == 8) {
+                    evalRaw(wv, "window.scrollTo(0, 0);")
+                }
             }
-            delay(if (isFollowTask) 350L else 450L)
+            if (retryFind % 3 == 0) {
+                keepAwakeOnMain(wv)
+            }
+            delay(timings.igRenderPollIntervalMs)
             actionRes = evalScriptJson(wv, actionScript)
             actionCode = actionRes?.optString("r", "notfound") ?: "notfound"
             rateLimited = actionRes?.optBoolean("rate", false) == true
@@ -192,10 +236,12 @@ class MultiSlotIgWebViewRunner(
                     )
                 }
                 if (isFollowTask) {
-                    MultiSlotIgScriptResult(
-                        outcome = AutoTaskEngine.HybridIgFallbackOutcome.SUCCESS,
-                        detail = "Suivi cliqué via $actionScript (${slot.shortLabel})",
-                        updatedIgCookie = readLiveCookie(slot),
+                    confirmFollowInSlot(
+                        slot = slot,
+                        wv = wv,
+                        actionScript = actionScript,
+                        stateScript = stateScript,
+                        timings = timings,
                     )
                 } else {
                     delay(600L)
@@ -258,23 +304,154 @@ class MultiSlotIgWebViewRunner(
         }
     }
 
+    private suspend fun confirmFollowInSlot(
+        slot: BrowserSlot,
+        wv: WebView,
+        actionScript: String,
+        stateScript: String,
+        timings: AdaptiveFollowTimings,
+    ): MultiSlotIgScriptResult {
+        for (attempt in 1..timings.maxFollowAttempts) {
+            delay(timings.initialConfirmDelayMs)
+            var sawFollowing = false
+            var revertedToBlue = false
+
+            for (poll in 1..timings.maxConfirmPolls) {
+                val stateRes = evalScriptJson(wv, stateScript)
+                if (stateRes?.optBoolean("rate", false) == true) {
+                    val blockKind = stateRes.optString("blockKind", "feedback_required")
+                        .ifBlank { "feedback_required" }
+                    return MultiSlotIgScriptResult(
+                        outcome = AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED,
+                        detail = "Limite Instagram ($blockKind) dans ${slot.shortLabel}",
+                        blockKind = blockKind,
+                        updatedIgCookie = readLiveCookie(slot),
+                    )
+                }
+                when (stateRes?.optString("r", "unknown") ?: "unknown") {
+                    "following" -> {
+                        sawFollowing = true
+                        break
+                    }
+                    "follow" -> {
+                        revertedToBlue = true
+                        break
+                    }
+                    else -> delay(timings.pollIntervalMs)
+                }
+            }
+
+            if (sawFollowing) {
+                delay(timings.stabilityCheckDelayMs)
+                var stable = false
+                var bouncedBack = false
+                for (stabilityPoll in 1..3) {
+                    val recheck = evalScriptJson(wv, stateScript)
+                    if (recheck?.optBoolean("rate", false) == true) {
+                        val blockKind = recheck.optString("blockKind", "feedback_required")
+                            .ifBlank { "feedback_required" }
+                        return MultiSlotIgScriptResult(
+                            outcome = AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED,
+                            detail = "Limite Instagram ($blockKind) dans ${slot.shortLabel}",
+                            blockKind = blockKind,
+                            updatedIgCookie = readLiveCookie(slot),
+                        )
+                    }
+                    when (recheck?.optString("r", "unknown") ?: "unknown") {
+                        "following" -> {
+                            stable = true
+                            break
+                        }
+                        "follow" -> {
+                            bouncedBack = true
+                            break
+                        }
+                        else -> delay(timings.pollIntervalMs)
+                    }
+                }
+                if (stable) {
+                    return MultiSlotIgScriptResult(
+                        outcome = AutoTaskEngine.HybridIgFallbackOutcome.SUCCESS,
+                        detail = "Suivi confirmé et stable ($attempt/${timings.maxFollowAttempts} · ${slot.shortLabel})",
+                        updatedIgCookie = readLiveCookie(slot),
+                    )
+                }
+                if (bouncedBack) {
+                    revertedToBlue = true
+                }
+            }
+
+            if (attempt < timings.maxFollowAttempts) {
+                val reason = if (revertedToBlue) "redevenu bleu" else "non confirmé"
+                log("WARN", actionScript, slot.shortLabel, "Suivi $reason — nouvel appui (${attempt + 1}/${timings.maxFollowAttempts}).")
+                delay(timings.retryCooldownMs)
+                val retryRes = evalScriptJson(wv, actionScript)
+                if (retryRes?.optBoolean("rate", false) == true) {
+                    val blockKind = retryRes.optString("blockKind", "feedback_required")
+                        .ifBlank { "feedback_required" }
+                    return MultiSlotIgScriptResult(
+                        outcome = AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED,
+                        detail = "Limite Instagram ($blockKind) dans ${slot.shortLabel}",
+                        blockKind = blockKind,
+                        updatedIgCookie = readLiveCookie(slot),
+                    )
+                }
+                when (retryRes?.optString("r", "notfound") ?: "notfound") {
+                    "already" -> {
+                        delay(timings.stabilityCheckDelayMs.coerceAtMost(1_500L))
+                        val finalCheck = evalScriptJson(wv, stateScript)
+                        if (finalCheck?.optString("r") == "following") {
+                            return MultiSlotIgScriptResult(
+                                outcome = AutoTaskEngine.HybridIgFallbackOutcome.SUCCESS,
+                                detail = "Suivi confirmé après reprise (${slot.shortLabel})",
+                                updatedIgCookie = readLiveCookie(slot),
+                            )
+                        }
+                    }
+                    "unavailable" -> {
+                        val uReason = retryRes?.optString("reason", "broken").orEmpty()
+                        return MultiSlotIgScriptResult(
+                            outcome = AutoTaskEngine.HybridIgFallbackOutcome.UNAVAILABLE,
+                            detail = if (uReason == "restricted") "Profil IG restreint" else "Page IG introuvable/supprimée",
+                            updatedIgCookie = readLiveCookie(slot),
+                        )
+                    }
+                    "login" -> {
+                        return MultiSlotIgScriptResult(
+                            outcome = AutoTaskEngine.HybridIgFallbackOutcome.NEEDS_LOGIN,
+                            detail = "Session Instagram expirée dans ${slot.shortLabel}",
+                            updatedIgCookie = readLiveCookie(slot),
+                        )
+                    }
+                }
+            }
+        }
+        return MultiSlotIgScriptResult(
+            outcome = AutoTaskEngine.HybridIgFallbackOutcome.FAILED,
+            detail = "Suivi non confirmé après ${timings.maxFollowAttempts} tentatives (${slot.shortLabel})",
+            updatedIgCookie = readLiveCookie(slot),
+        )
+    }
+
     suspend fun runWarmupStep(slot: BrowserSlot, allowLike: Boolean): String? {
         if (!slot.isTemporary || !isMultiProfileSupported()) return null
         val wv = webViews[slot] ?: return null
-        val currentUrl = lastLoadedUrls[slot].orEmpty()
-        if (!currentUrl.contains("instagram.com", ignoreCase = true)) {
-            val tokenBefore = pageLoadTokens[slot] ?: 0
-            loadUrlOnMain(slot, wv, SiteTarget.INSTAGRAM.homeUrl)
-            var waited = 0
-            while ((pageLoadTokens[slot] ?: 0) == tokenBefore && waited < 6_000) {
-                delay(250L)
-                waited += 250
+        return mutexFor(slot).withLock {
+            val currentUrl = lastLoadedUrls[slot].orEmpty()
+            if (!currentUrl.contains("instagram.com", ignoreCase = true)) {
+                val tokenBefore = tokenFor(slot).get()
+                loadUrlOnMain(slot, wv, SiteTarget.INSTAGRAM.homeUrl)
+                var waited = 0
+                while (tokenFor(slot).get() == tokenBefore && waited < 6_000) {
+                    delay(250L)
+                    waited += 250
+                }
+                delay(700L)
             }
-            delay(700L)
+            evalRaw(wv, "window.__pbWarmupAllowLike = ${if (allowLike) 1 else 0};")
+            val res = evalScriptJson(wv, "auto_ig_warmup.js")
+            res?.optString("r")?.takeIf { it.isNotBlank() }
         }
-        evalRaw(wv, "window.__pbWarmupAllowLike = ${if (allowLike) 1 else 0};")
-        val res = evalScriptJson(wv, "auto_ig_warmup.js")
-        return res?.optString("r")?.takeIf { it.isNotBlank() }
     }
 
     fun markCookieDirty(slot: BrowserSlot) {
@@ -313,7 +490,7 @@ class MultiSlotIgWebViewRunner(
                             onNavStateChanged = { _, _, _ -> },
                             onPageFinished = { _, url ->
                                 lastLoadedUrls[slot] = url
-                                pageLoadTokens[slot] = (pageLoadTokens[slot] ?: 0) + 1
+                                tokenFor(slot).incrementAndGet()
                             },
                             onBlockedNavigation = { _, host, reason ->
                                 log("WARN", "MultiWebView", slot.shortLabel, "Navigation bloquée : $host ($reason)")
@@ -408,6 +585,32 @@ class MultiSlotIgWebViewRunner(
             } catch (_: Exception) {
             }
         }
+    }
+
+    private suspend fun readWebViewUrl(webView: WebView): String =
+        withTimeoutOrNull(1_000L) {
+            suspendCancellableCoroutine { cont ->
+                mainHandler.post {
+                    try {
+                        if (cont.isActive) cont.resume(webView.url.orEmpty())
+                    } catch (_: Exception) {
+                        if (cont.isActive) cont.resume("")
+                    }
+                }
+            }
+        } ?: ""
+
+    private fun normalizeIgUrlKey(raw: String): String {
+        val trimmed = raw.trim().lowercase()
+        if (trimmed.isEmpty()) return ""
+        return trimmed
+            .substringBefore('?')
+            .substringBefore('#')
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .removePrefix("www.")
+            .removePrefix("m.")
+            .trimEnd('/')
     }
 
     private fun readLiveCookie(slot: BrowserSlot): String {

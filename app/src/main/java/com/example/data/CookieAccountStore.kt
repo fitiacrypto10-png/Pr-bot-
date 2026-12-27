@@ -238,11 +238,15 @@ class CookieAccountStore(context: Context) {
 
     fun resolveCookieManager(slot: BrowserSlot = BrowserSlot.PRINCIPAL): CookieManager? {
         val profileName = slot.webViewProfileName
-        if (profileName != null && isMultiProfileSupported()) {
-            try {
-                return ProfileStore.getInstance().getOrCreateProfile(profileName).cookieManager
+        if (profileName != null) {
+            if (!isMultiProfileSupported()) {
+                // STRICT ISOLATION: never silently fall back to Principal's default CookieManager.
+                return null
+            }
+            return try {
+                ProfileStore.getInstance().getOrCreateProfile(profileName).cookieManager
             } catch (_: Throwable) {
-                // Fall back to default CookieManager if WebView provider declines multi-profile
+                null
             }
         }
         return try {

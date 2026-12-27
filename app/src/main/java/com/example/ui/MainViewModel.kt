@@ -12,6 +12,8 @@ import com.example.browser.AutoRunnerState
 import com.example.browser.AutoTaskEngine
 import com.example.browser.DataSaverPolicy
 import com.example.browser.HybridSlotBridge
+import com.example.browser.MultiAccountDiagnosticReport
+import com.example.browser.MultiAccountDiagnostics
 import com.example.browser.MultiSlotIgScriptResult
 import com.example.browser.MultiSlotIgWebViewRunner
 import com.example.browser.MultiSlotTaskCoordinator
@@ -136,6 +138,7 @@ data class MainUiState(
     val isMeasuringLatency: Boolean = false,
     val runningSlots: Set<BrowserSlot> = emptySet(),
     val slotRunnerStates: Map<BrowserSlot, AutoRunnerState> = emptyMap(),
+    val multiAccountDiagnostic: MultiAccountDiagnosticReport? = null,
 ) {
     val connectedSocialCount: Int
         get() = if (isInstagramConnected) 1 else 0
@@ -257,7 +260,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             context = application,
             cookieStore = cookieStore,
             log = { level, source, site, message -> logEvent(level, source, site, message) },
+            timingsProvider = {
+                NetworkLatencyMonitor.computeTimings(
+                    latencyMs = _uiState.value.networkLatencyMs,
+                    speedMode = _uiState.value.verifySpeedMode,
+                )
+            },
         )
+        refreshMultiAccountDiagnostic()
 
         multiCoordinator = MultiSlotTaskCoordinator(
             scope = viewModelScope,
@@ -680,10 +690,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             startedLabels.add(BrowserSlot.PRINCIPAL.shortLabel)
         }
         val multiReady = if (MULTI_ACCOUNT_LOCKED) emptyList() else ready.filter { it.isTemporary }
-        if (multiReady.isNotEmpty()) {
-            val startedMulti = multiCoordinator.startSlots(multiReady)
+        val diag = refreshMultiAccountDiagnostic()
+        val effectiveMultiReady = if (multiReady.isNotEmpty() && !diag.multiProfileSupported) {
+            showToast("Multi-compte bloqué : isolation multi-profils non supportée par ce WebView.")
+            logEvent(
+                level = "WARN",
+                source = "Multi-compte",
+                site = "Système",
+                message = "Exécution multi-comptes ignorée : MULTI_PROFILE Chromium indisponible (protection contre le mélange des cookies).",
+            )
+            emptyList()
+        } else {
+            multiReady
+        }
+        val totalToLaunch = startedLabels.size + effectiveMultiReady.size
+        diag.warningForCount(totalToLaunch)?.let { warn ->
+            logEvent("WARN", "Diagnostic", "Système", warn)
+            showToast(warn)
+        }
+        if (effectiveMultiReady.isNotEmpty()) {
+            val startedMulti = multiCoordinator.startSlots(effectiveMultiReady)
             startedLabels.addAll(startedMulti.map { it.shortLabel })
         }
+        refreshMultiAccountDiagnostic()
         if (startedLabels.isNotEmpty()) {
             showToast(
                 if (startedLabels.size > 1) {
@@ -719,7 +748,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (multiCoordinator.runningSlots.value.contains(slot)) {
             multiCoordinator.stopSlot(slot, "Arrêté (${slot.shortLabel})")
+            multiIgRunner.releaseSlot(slot)
+            refreshMultiAccountDiagnostic()
             showToast("${slot.shortLabel} arrêté")
+            return
+        }
+        val diag = refreshMultiAccountDiagnostic()
+        if (!diag.multiProfileSupported) {
+            showToast("Isolation multi-profils non supportée par ce téléphone (mettez à jour Android System WebView).")
             return
         }
         val status = cookieStore.buildSlotStatus(slot, sessionPrefs)
@@ -727,9 +763,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToast("${slot.shortLabel} incomplet : ajoutez PR.SOCIAL + Instagram")
             return
         }
+        val activeAfterStart = multiCoordinator.runningSlots.value.size +
+            (if (autoTaskEngine.state.value.isRunning) 1 else 0) + 1
+        diag.warningForCount(activeAfterStart)?.let { warn ->
+            logEvent("WARN", "Diagnostic", "Système", warn)
+            showToast(warn)
+        }
         cookieStore.snapshotPrincipalCookies(sessionPrefs)
         if (multiCoordinator.startSlot(slot)) {
-            showToast("${slot.shortLabel} démarré (Python + scripts IG)")
+            refreshMultiAccountDiagnostic()
+            showToast("${slot.shortLabel} démarré (profil isolé)")
         }
     }
 
@@ -754,7 +797,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             NightModeScheduler.computeNightKey()?.let { sessionPrefs.nightStoppedKey = it }
         }
         multiCoordinator.stopAll(reason)
+        multiIgRunner.releaseAll()
         autoTaskEngine.stop(reason)
+        refreshMultiAccountDiagnostic()
         if (wasRunning) {
             AutoRunnerForegroundService.showCreatorSupportNotification(getApplication())
             _uiState.update { it.copy(showCreatorSupportBanner = true) }
@@ -1338,11 +1383,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         publishOverlaySnapshot()
     }
 
-    fun selectBrowserSlot(slot: BrowserSlot) {
+    fun selectBrowserSlot(
+        slot: BrowserSlot,
+        initialPrUrl: String = SiteTarget.PR_SOCIAL.homeUrl,
+    ) {
         if (MULTI_ACCOUNT_LOCKED && slot.isTemporary) {
             _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
             return
         }
+        val targetPrUrl = initialPrUrl.takeIf {
+            DomainWhitelist.isSiteUrl(it, SiteTarget.PR_SOCIAL)
+        } ?: SiteTarget.PR_SOCIAL.homeUrl
         val previousSlot = _uiState.value.activeBrowserSlot
         if (previousSlot == slot) {
             _uiState.update { it.copy(slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs)) }
@@ -1361,12 +1412,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(
                 activeBrowserSlot = slot,
                 slotStatuses = statuses,
-                prTabState = BrowserTabState(currentUrl = SiteTarget.PR_SOCIAL.homeUrl),
+                prTabState = BrowserTabState(currentUrl = targetPrUrl),
                 igTabState = BrowserTabState(currentUrl = SiteTarget.INSTAGRAM.homeUrl),
                 statusToast = "Vue WebView : ${slot.displayName}",
             )
         }
-        accessorRef?.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
+        accessorRef?.loadUrl(SiteTarget.PR_SOCIAL, targetPrUrl)
         accessorRef?.loadUrl(SiteTarget.INSTAGRAM, SiteTarget.INSTAGRAM.homeUrl)
         publishOverlaySnapshot()
         logEvent(
@@ -1374,6 +1425,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             source = "Multi-compte",
             site = "Système",
             message = "Bascule vue sur ${slot.displayName} (données WebView séparées).",
+        )
+    }
+
+    fun openMultiSlotVerificationUrl(slot: BrowserSlot, rawUrl: String) {
+        if (!slot.isTemporary) {
+            showToast("Le lien de vérification email est réservé au Multi-compte.")
+            return
+        }
+        if (MULTI_ACCOUNT_LOCKED) {
+            _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
+            return
+        }
+        if (!cookieStore.isMultiProfileSupported()) {
+            showToast("Profil isolé indisponible sur cet appareil : ouverture annulée pour protéger le compte Principal.")
+            return
+        }
+        val verifiedUrl = validatePrVerificationUrl(rawUrl).getOrElse { err ->
+            showToast(err.message ?: "Lien de vérification PR.SOCIAL invalide.")
+            return
+        }
+        if (autoTaskEngine.state.value.isRunning) {
+            autoTaskEngine.stop("Vérification email PR.SOCIAL (${slot.shortLabel})")
+        }
+        val previousSlot = _uiState.value.activeBrowserSlot
+        if (previousSlot != slot) {
+            selectBrowserSlot(slot, initialPrUrl = verifiedUrl)
+        } else {
+            _uiState.update { state ->
+                state.copy(
+                    prTabState = state.prTabState.copy(currentUrl = verifiedUrl),
+                )
+            }
+            accessorRef?.loadUrl(SiteTarget.PR_SOCIAL, verifiedUrl)
+        }
+        _uiState.update { state ->
+            state.copy(
+                isBrowserUnlocked = true,
+                activeMainTab = MainTab.BROWSER,
+                activeBrowserSite = SiteTarget.PR_SOCIAL,
+                showCookieManager = false,
+                statusToast = "Lien de vérification PR.SOCIAL ouvert dans ${slot.shortLabel}",
+            )
+        }
+        publishOverlaySnapshot()
+        logEvent(
+            level = "INFO",
+            source = "Multi-compte",
+            site = SiteTarget.PR_SOCIAL.displayName,
+            message = "Ouverture d'un lien de vérification email dans ${slot.shortLabel} (profil isolé).",
         )
     }
 
@@ -1504,16 +1604,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(activeLoginSheet = null) }
     }
 
+    fun refreshMultiAccountDiagnostic(): MultiAccountDiagnosticReport {
+        val report = MultiAccountDiagnostics.inspect(
+            context = getApplication(),
+            multiProfileSupported = cookieStore.isMultiProfileSupported(),
+            activeIsolatedWebViews = multiIgRunner.activeWebViewCount(),
+        )
+        _uiState.update { it.copy(multiAccountDiagnostic = report) }
+        return report
+    }
+
     fun openCookieManager(site: SiteTarget = SiteTarget.INSTAGRAM) {
         if (MULTI_ACCOUNT_LOCKED) {
             _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
             return
         }
+        val report = refreshMultiAccountDiagnostic()
         _uiState.update {
             it.copy(
                 showCookieManager = true,
                 cookieManagerSite = site,
                 slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
+                multiAccountDiagnostic = report,
             )
         }
     }
@@ -2234,7 +2346,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         /** Temporarily locks Multi-compte access and displays the creator support donation dialog. */
-        const val MULTI_ACCOUNT_LOCKED = true
+        const val MULTI_ACCOUNT_LOCKED = false
+
+        /**
+         * Validates a PR.SOCIAL email verification link pasted from Gmail.
+         * Strictly requires HTTPS and an official pr.social domain.
+         */
+        fun validatePrVerificationUrl(rawUrl: String): Result<String> {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Collez d'abord le lien de vérification PR.SOCIAL."))
+            }
+            if (!DomainWhitelist.isSiteUrl(trimmed, SiteTarget.PR_SOCIAL)) {
+                return Result.failure(
+                    IllegalArgumentException("Lien invalide : seul un lien https://pr.social/... est autorisé."),
+                )
+            }
+            return Result.success(trimmed)
+        }
     }
 }
 

@@ -117,6 +117,7 @@ import com.example.browser.WebViewAccessor
 import com.example.browser.WebViewCallbacks
 import com.example.data.BrowserSlot
 import com.example.data.ScriptEntity
+import com.example.domain.DomainWhitelist
 import com.example.domain.ScriptTarget
 import com.example.domain.SiteTarget
 import com.example.ui.BlockedAttempt
@@ -253,7 +254,9 @@ fun BrowserWorkspace(
     LaunchedEffect(uiState.activeBrowserSlot) {
         if (lastBrowserSlot != uiState.activeBrowserSlot) {
             lastBrowserSlot = uiState.activeBrowserSlot
-            prPendingUrl = SiteTarget.PR_SOCIAL.homeUrl
+            prPendingUrl = uiState.prTabState.currentUrl.takeIf {
+                DomainWhitelist.isSiteUrl(it, SiteTarget.PR_SOCIAL)
+            } ?: SiteTarget.PR_SOCIAL.homeUrl
             igPendingUrl = SiteTarget.INSTAGRAM.homeUrl
             prFrameCommitted = false
             igFrameCommitted = false
@@ -843,7 +846,14 @@ fun BrowserWorkspace(
                                 it.onPause()
                             }
                             it.tag = prIsActive to keepBothAwake
-                            it.loadUrl(prPendingUrl)
+                            val targetUrl = if (lastBrowserSlot != uiState.activeBrowserSlot) {
+                                uiState.prTabState.currentUrl.takeIf { url ->
+                                    DomainWhitelist.isSiteUrl(url, SiteTarget.PR_SOCIAL)
+                                } ?: SiteTarget.PR_SOCIAL.homeUrl
+                            } else {
+                                prPendingUrl
+                            }
+                            it.loadUrl(targetUrl)
                         }
                     },
                     update = { view ->

@@ -25,8 +25,13 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Warning
@@ -61,6 +66,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.browser.AutoRunnerState
+import com.example.browser.MultiAccountDiagnosticReport
+import com.example.browser.MultiCapacityLevel
 import com.example.data.BrowserSlot
 import com.example.data.BrowserSlotStatus
 import com.example.data.SavedCookieProfile
@@ -95,9 +102,12 @@ fun CookieManagerSheet(
     slotStatuses: Map<BrowserSlot, BrowserSlotStatus> = emptyMap(),
     runningSlots: Set<BrowserSlot> = emptySet(),
     slotRunnerStates: Map<BrowserSlot, AutoRunnerState> = emptyMap(),
+    diagnostic: MultiAccountDiagnosticReport? = null,
+    onRefreshDiagnostic: () -> Unit = {},
     profiles: List<SavedCookieProfile>,
     onSelectSlot: (BrowserSlot) -> Unit,
     onSetMultiSlotCookie: (BrowserSlot, SiteTarget, String) -> Unit,
+    onOpenMultiSlotVerificationUrl: (BrowserSlot, String) -> Unit = { _, _ -> },
     onClearMultiSlot: (BrowserSlot) -> Unit,
     onStartSlot: (BrowserSlot) -> Unit,
     onStartAllReadySlots: () -> Unit = {},
@@ -122,6 +132,8 @@ fun CookieManagerSheet(
     var m1IgInput by remember { mutableStateOf("") }
     var m2PrInput by remember { mutableStateOf("") }
     var m2IgInput by remember { mutableStateOf("") }
+    var m1PrVerifyUrlInput by remember { mutableStateOf("") }
+    var m2PrVerifyUrlInput by remember { mutableStateOf("") }
 
     // Principal fallback cookie import state
     var selectedPrincipalSite by remember(initialSite) { mutableStateOf(initialSite) }
@@ -281,6 +293,111 @@ fun CookieManagerSheet(
                 }
             }
 
+            // Device Capacity & Profile Isolation Diagnostic Card
+            if (diagnostic != null) {
+                item {
+                    val accentColor = when (diagnostic.capacityLevel) {
+                        MultiCapacityLevel.OPTIMAL -> EmeraldPrimary
+                        MultiCapacityLevel.MODERATE -> RoyaleGoldBright
+                        MultiCapacityLevel.LIMITED -> WarnAmber
+                        MultiCapacityLevel.ISOLATION_UNAVAILABLE -> BlockedRose
+                    }
+                    val accentContainer = when (diagnostic.capacityLevel) {
+                        MultiCapacityLevel.OPTIMAL -> EmeraldContainer.copy(alpha = 0.45f)
+                        MultiCapacityLevel.MODERATE -> RoyaleGoldContainer.copy(alpha = 0.35f)
+                        MultiCapacityLevel.LIMITED -> WarnAmberContainer.copy(alpha = 0.45f)
+                        MultiCapacityLevel.ISOLATION_UNAVAILABLE -> BlockedRoseContainer.copy(alpha = 0.55f)
+                    }
+                    val readyCountNow = BrowserSlot.entries.count { slotStatuses[it]?.isReady == true }
+                    val warnText = diagnostic.warningForCount(maxOf(readyCountNow, runningSlots.size))
+
+                    Surface(
+                        color = ObsidianBg,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("multi_diag_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(start = 12.dp, top = 10.dp, end = 6.dp, bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = if (diagnostic.multiProfileSupported) Icons.Filled.Shield else Icons.Filled.Warning,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Diagnostic · Max conseillé : ${diagnostic.recommendedMaxParallel}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = diagnostic.isolationLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = accentColor,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onRefreshDiagnostic,
+                                    modifier = Modifier.testTag("multi_diag_refresh_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = "Actualiser le diagnostic",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = accentContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(end = 6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Memory,
+                                        contentDescription = null,
+                                        tint = accentColor,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = "${diagnostic.availableRamGbLabel} libres / ${diagnostic.totalRamGbLabel} · ${diagnostic.cpuCores} cœurs · ${diagnostic.capacityLevel.badgeLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextPrimary,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = warnText ?: diagnostic.adviceMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (warnText != null) WarnAmber else TextSecondary,
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             // 3-way Browser Selector: Principal (Accueil) | Navigateur 1 | Navigateur 2
             item {
                 Row(
@@ -366,11 +483,15 @@ fun CookieManagerSheet(
                 val status = slotStatuses[slot] ?: BrowserSlotStatus(slot = slot)
                 val prInput = if (slot == BrowserSlot.MULTI_1) m1PrInput else m2PrInput
                 val igInput = if (slot == BrowserSlot.MULTI_1) m1IgInput else m2IgInput
+                val verifyUrlInput = if (slot == BrowserSlot.MULTI_1) m1PrVerifyUrlInput else m2PrVerifyUrlInput
                 val setPrInput: (String) -> Unit = { v ->
                     if (slot == BrowserSlot.MULTI_1) m1PrInput = v else m2PrInput = v
                 }
                 val setIgInput: (String) -> Unit = { v ->
                     if (slot == BrowserSlot.MULTI_1) m1IgInput = v else m2IgInput = v
+                }
+                val setVerifyUrlInput: (String) -> Unit = { v ->
+                    if (slot == BrowserSlot.MULTI_1) m1PrVerifyUrlInput = v else m2PrVerifyUrlInput = v
                 }
 
                 // Isolation & temporary cookie note
@@ -553,6 +674,117 @@ fun CookieManagerSheet(
                                         } else {
                                             "Enregistrer cookie PR.SOCIAL"
                                         },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 1b) PR.SOCIAL Gmail email verification URL (Multi-compte ONLY)
+                item {
+                    Surface(
+                        color = ObsidianBg,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MarkEmailRead,
+                                    contentDescription = null,
+                                    tint = EmeraldText,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Vérification email PR.SOCIAL (Gmail)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary,
+                                    )
+                                    Text(
+                                        text = "Si PR.SOCIAL demande de vérifier votre boîte Gmail à l'inscription, collez ici le lien reçu pour l'ouvrir uniquement dans ${slot.shortLabel}.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = verifyUrlInput,
+                                onValueChange = setVerifyUrlInput,
+                                label = { Text("URL de vérification PR.SOCIAL") },
+                                placeholder = { Text("https://pr.social/...") },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = EmeraldPrimary,
+                                    unfocusedBorderColor = ObsidianBorder,
+                                    focusedTextColor = TextPrimary,
+                                    unfocusedTextColor = TextPrimary,
+                                    focusedLabelColor = EmeraldText,
+                                    unfocusedLabelColor = TextSecondary,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("slot_${slot.id.lowercase()}_verify_url_input"),
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { clipboard.getText()?.text?.let(setVerifyUrlInput) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, ObsidianBorder),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("slot_${slot.id.lowercase()}_verify_url_paste"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentPaste,
+                                        contentDescription = "Coller le lien de vérification",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Coller", color = TextPrimary)
+                                }
+
+                                Button(
+                                    onClick = {
+                                        onOpenMultiSlotVerificationUrl(slot, verifyUrlInput)
+                                        setVerifyUrlInput("")
+                                    },
+                                    enabled = verifyUrlInput.isNotBlank(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EmeraldPrimary,
+                                        contentColor = EmeraldOnPrimary,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("slot_${slot.id.lowercase()}_verify_url_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Ouvrir dans ${slot.shortLabel}",
                                         style = MaterialTheme.typography.labelLarge,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
