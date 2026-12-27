@@ -933,7 +933,7 @@
           if (sEl.scrollHeight > sEl.clientHeight + 80 && sEl.clientHeight > 220 && vis(sEl)) {
             var prevTop = sEl.scrollTop;
             sEl.scrollTop = sEl.scrollTop + Math.round(sEl.clientHeight * 0.85);
-            if (sEl.scrollTop > prevTop) {
+            if (sEl.scrollTop > prevTop + 5) {
               didInnerScroll = true;
               break;
             }

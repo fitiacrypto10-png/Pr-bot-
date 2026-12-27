@@ -634,4 +634,49 @@ class AutoTaskEngineJsonTest {
         assertTrue("auto_link must prefer post/reel links on Like tasks", link.contains("if (postLink) return { link: postLink, mismatch: null };"))
         assertTrue("auto_link must recognize /username/p/ and /username/reel/ URLs as posts", link.contains("segs.length >= 2 && /^(?:p|reel|reels|tv)$/.test(segs[1])"))
     }
+
+    @Test
+    fun emptyTasksReloadIsBulletproofAcrossDevices() {
+        val busted = AutoTaskEngine.buildTasksReloadUrl("https://pr.social/tasks", 123456L)
+        assertEquals("https://pr.social/tasks?_r=123456", busted)
+        assertTrue(com.example.domain.DomainWhitelist.validateUrl(busted).isAllowed)
+
+        val bustedWithQuery = AutoTaskEngine.buildTasksReloadUrl("https://pr.social/tasks?tab=all#top", 99L)
+        assertEquals("https://pr.social/tasks?tab=all&_r=99", bustedWithQuery)
+
+        // Token already advanced -> never trigger fallback reload.
+        assertFalse(AutoTaskEngine.shouldTriggerFallbackReload(tokenBefore = 5, tokenAfter = 6, waitedMs = 5_000, progress = 0))
+        // Too early -> wait for primary reload.
+        assertFalse(AutoTaskEngine.shouldTriggerFallbackReload(tokenBefore = 5, tokenAfter = 5, waitedMs = 1_500, progress = 0))
+        // Stalled at 0% or stuck at 100% after threshold -> trigger fallback reload immediately.
+        assertTrue(AutoTaskEngine.shouldTriggerFallbackReload(tokenBefore = 5, tokenAfter = 5, waitedMs = 3_500, progress = 0))
+        assertTrue(AutoTaskEngine.shouldTriggerFallbackReload(tokenBefore = 5, tokenAfter = 5, waitedMs = 3_500, progress = 100))
+        // Actively loading on a slow network -> give it more time until primary timeout.
+        assertFalse(AutoTaskEngine.shouldTriggerFallbackReload(tokenBefore = 5, tokenAfter = 5, waitedMs = 3_500, progress = 55))
+        assertTrue(AutoTaskEngine.shouldTriggerFallbackReload(tokenBefore = 5, tokenAfter = 5, waitedMs = 7_500, progress = 55))
+
+        fun readFile(relPath: String): String {
+            val f = java.io.File(relPath)
+            val resolved = if (f.exists()) f else java.io.File("app/$relPath")
+            assertTrue("$relPath must exist", resolved.exists())
+            return resolved.readText()
+        }
+
+        val engine = readFile("src/main/java/com/example/browser/AutoTaskEngine.kt")
+        assertTrue(
+            "handleEmptyTasksReload must never return early after stats sync",
+            !engine.contains("tasksSinceMyTasksSync = 0\n            return currentCoroutineContext().isActive"),
+        )
+        assertTrue("AutoTaskEngine must call reloadPrTasksPageWithFallback", engine.contains("reloadPrTasksPageWithFallback(acc, prView, attemptNumber = emptyReloadCount)"))
+        assertTrue("AutoTaskEngine must cap consecutive scrolled ticks", engine.contains("consecutiveScrollOnlyCount >= MAX_CONSECUTIVE_SCROLL_TICKS"))
+        assertTrue("AutoTaskEngine must cap consecutive next ticks", engine.contains("consecutiveNextPageCount >= MAX_CONSECUTIVE_NEXT_PAGE_TICKS"))
+        assertTrue("AutoTaskEngine must force clearCache(false) only on fallback", engine.contains("webView.clearCache(false)"))
+
+        val browser = readFile("src/main/java/com/example/ui/screens/BrowserScreen.kt")
+        assertTrue("BrowserScreen must implement reloadBypassCache with NO_CACHE_HEADERS", browser.contains("override fun reloadBypassCache(") && browser.contains("AutoTaskEngine.NO_CACHE_HEADERS"))
+        assertTrue("BrowserScreen must dispatch WebView loads on mainHandler", browser.contains("mainHandler.post {"))
+
+        val select = readFile("src/main/assets/scripts/auto_select.js")
+        assertTrue("auto_select must require > 5px inner scroll delta", select.contains("if (sEl.scrollTop > prevTop + 5)"))
+    }
 }

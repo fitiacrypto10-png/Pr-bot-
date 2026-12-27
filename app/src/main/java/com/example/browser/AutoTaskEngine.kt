@@ -122,6 +122,9 @@ interface WebViewAccessor {
     fun getWebView(site: SiteTarget): WebView?
     fun switchVisibleSite(site: SiteTarget)
     fun loadUrl(site: SiteTarget, url: String)
+    fun reloadBypassCache(site: SiteTarget, fallbackUrl: String) {
+        loadUrl(site, fallbackUrl)
+    }
 }
 
 /**
@@ -796,6 +799,8 @@ class AutoTaskEngine(
         var skipContinue = false
         tasksSinceMyTasksSync = 0
         var emptyReloadCount = 0
+        var consecutiveScrollOnlyCount = 0
+        var consecutiveNextPageCount = 0
         var lastSelectedKey: String? = null
         val skippedRetryCountByUrl = mutableMapOf<String, Int>()
         var consecutiveStuckSkips = 0
@@ -994,20 +999,56 @@ class AutoTaskEngine(
                     }
                     "open_panel" -> {
                         emptyReloadCount = 0
+                        consecutiveScrollOnlyCount = 0
+                        consecutiveNextPageCount = 0
                         log("LOG", "auto_select", "PR.SOCIAL", "Fiche déjà ouverte détectée — lecture directe.")
                     }
                     "pending_verify" -> {
                         emptyReloadCount = 0
+                        consecutiveScrollOnlyCount = 0
+                        consecutiveNextPageCount = 0
                         taskKind = selectRes?.optString("k", taskKind) ?: taskKind
                         _state.update { it.copy(currentTaskKind = taskKind) }
                         pendingDirectVerify = true
                         log("INFO", "auto_select", "PR.SOCIAL", "Fiche déjà prête pour vérification ($taskKind) — contrôle avant nouvelle tâche.")
                     }
-                    "closed", "scrolled" -> {
+                    "closed" -> {
                         delay(100)
                         continue
                     }
+                    "scrolled" -> {
+                        consecutiveScrollOnlyCount++
+                        if (consecutiveScrollOnlyCount >= MAX_CONSECUTIVE_SCROLL_TICKS) {
+                            consecutiveScrollOnlyCount = 0
+                            consecutiveNextPageCount = 0
+                            emptyReloadCount++
+                            log("INFO", "auto_select", "PR.SOCIAL", "Fin de liste atteinte (défilement saturé) — actualisation forcée.")
+                            val keepGoing = handleEmptyTasksReload(
+                                acc = acc,
+                                prView = prView,
+                                emptyReloadCount = emptyReloadCount,
+                            )
+                            if (!keepGoing) break
+                            continue
+                        }
+                        delay(120)
+                        continue
+                    }
                     "next" -> {
+                        consecutiveScrollOnlyCount = 0
+                        consecutiveNextPageCount++
+                        if (consecutiveNextPageCount >= MAX_CONSECUTIVE_NEXT_PAGE_TICKS) {
+                            consecutiveNextPageCount = 0
+                            emptyReloadCount++
+                            log("INFO", "auto_select", "PR.SOCIAL", "Pagination répétée sans tâche — actualisation forcée.")
+                            val keepGoing = handleEmptyTasksReload(
+                                acc = acc,
+                                prView = prView,
+                                emptyReloadCount = emptyReloadCount,
+                            )
+                            if (!keepGoing) break
+                            continue
+                        }
                         delay(160)
                         continue
                     }
@@ -1025,11 +1066,15 @@ class AutoTaskEngine(
                             continue
                         }
                         emptyReloadCount = 0
+                        consecutiveScrollOnlyCount = 0
+                        consecutiveNextPageCount = 0
                         val keepRunning = handlePrPauseBanner(acc, prView, selectRes)
                         if (!keepRunning) break
                         continue
                     }
                     "none" -> {
+                        consecutiveScrollOnlyCount = 0
+                        consecutiveNextPageCount = 0
                         emptyReloadCount++
                         val keepGoing = handleEmptyTasksReload(
                             acc = acc,
@@ -1050,6 +1095,8 @@ class AutoTaskEngine(
                     }
                     "clicked", "continue" -> {
                         emptyReloadCount = 0
+                        consecutiveScrollOnlyCount = 0
+                        consecutiveNextPageCount = 0
                         val key = selectRes?.optString("key", "") ?: ""
                         if (key.isNotEmpty()) {
                             triedTaskKeys.add(key)
@@ -1614,14 +1661,7 @@ class AutoTaskEngine(
             },
         )
         evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbIgTabTried = 0;")
-        val prTokenAfterPause = prPageLoadToken
-        acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
-        var waitedAfterPause = 0
-        while (prPageLoadToken == prTokenAfterPause && waitedAfterPause < 6_000) {
-            delay(250)
-            waitedAfterPause += 250
-        }
-        delay(900)
+        reloadPrTasksPageWithFallback(acc, prView, attemptNumber = 1)
         refreshPrStats()
         return true
     }
@@ -1631,12 +1671,16 @@ class AutoTaskEngine(
         prView: WebView,
         emptyReloadCount: Int,
     ): Boolean {
-        if (tasksSinceMyTasksSync > 0 || emptyReloadCount % 12 == 1) {
+        val ranStatsSync = if (tasksSinceMyTasksSync > 0 || emptyReloadCount % 12 == 1) {
             syncStatsFromMyTasks(acc, prView, setAsBaseline = false)
             tasksSinceMyTasksSync = 0
-            return currentCoroutineContext().isActive && _state.value.isRunning
+            true
+        } else {
+            false
         }
-        val backoffSec = 3
+        if (!currentCoroutineContext().isActive || !_state.value.isRunning) return false
+
+        val backoffSec = if (ranStatsSync) 1 else 3
         log("INFO", "auto_select", "PR.SOCIAL", "Aucune tâche Instagram restante — actualisation automatique dans ${backoffSec}s.")
         for (sec in backoffSec downTo 1) {
             awaitIfPaused()
@@ -1645,18 +1689,101 @@ class AutoTaskEngine(
             delay(1000)
         }
         if (!currentCoroutineContext().isActive || !_state.value.isRunning) return false
-        evalRaw(prView, "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbIgTabTried = 0;")
+
         updatePhase(RunnerPhase.NO_TASKS, "Aucune tâche · actualisation en cours...")
-        val prTokenBeforeReload = prPageLoadToken
-        acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
-        var waitedPr = 0
-        while (prPageLoadToken == prTokenBeforeReload && waitedPr < 6_000) {
-            delay(250)
-            waitedPr += 250
-        }
-        delay(900)
+        reloadPrTasksPageWithFallback(acc, prView, attemptNumber = emptyReloadCount)
         refreshPrStats()
         return currentCoroutineContext().isActive && _state.value.isRunning
+    }
+
+    private suspend fun reloadPrTasksPageWithFallback(
+        acc: WebViewAccessor,
+        prView: WebView,
+        attemptNumber: Int,
+    ) {
+        val resetFlagsJs = "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbIgTabTried = 0;"
+        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+        evalRaw(prView, resetFlagsJs)
+
+        val prTokenBeforeReload = prPageLoadToken
+        acc.reloadBypassCache(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
+
+        var waitedPr = 0
+        var fallbackTriggered = false
+        while (prPageLoadToken == prTokenBeforeReload && waitedPr < PRIMARY_RELOAD_WAIT_MS) {
+            if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
+            delay(250)
+            waitedPr += 250
+
+            if (!fallbackTriggered && waitedPr >= FALLBACK_RELOAD_TRIGGER_MS) {
+                val progress = readWebViewProgress(prView)
+                if (shouldTriggerFallbackReload(
+                        tokenBefore = prTokenBeforeReload,
+                        tokenAfter = prPageLoadToken,
+                        waitedMs = waitedPr,
+                        progress = progress,
+                    )
+                ) {
+                    fallbackTriggered = true
+                    val cacheBustedUrl = buildTasksReloadUrl(
+                        baseUrl = SiteTarget.PR_SOCIAL.homeUrl,
+                        timestampMs = System.currentTimeMillis(),
+                    )
+                    log(
+                        "WARN",
+                        "auto_select",
+                        "PR.SOCIAL",
+                        "Actualisation PR.SOCIAL bloquée (#$attemptNumber, prog=${progress}%) — relance forcée anti-cache.",
+                    )
+                    updatePhase(RunnerPhase.NO_TASKS, "Actualisation forcée anti-cache...")
+                    forceAntiCacheNavigation(prView, cacheBustedUrl)
+                    var waitedFallback = 0
+                    while (prPageLoadToken == prTokenBeforeReload && waitedFallback < FALLBACK_RELOAD_WAIT_MS) {
+                        if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
+                        delay(250)
+                        waitedFallback += 250
+                    }
+                    break
+                }
+            }
+        }
+
+        delay(900)
+        evalRaw(prView, resetFlagsJs)
+    }
+
+    private suspend fun readWebViewProgress(webView: WebView): Int =
+        withTimeoutOrNull(1_000L) {
+            suspendCancellableCoroutine { cont ->
+                mainHandler.post {
+                    try {
+                        if (cont.isActive) cont.resume(webView.progress)
+                    } catch (_: Exception) {
+                        if (cont.isActive) cont.resume(0)
+                    }
+                }
+            }
+        } ?: 0
+
+    private suspend fun forceAntiCacheNavigation(webView: WebView, cacheBustedUrl: String) {
+        withTimeoutOrNull(2_000L) {
+            suspendCancellableCoroutine { cont ->
+                mainHandler.post {
+                    try {
+                        (webView as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground = true
+                        webView.onResume()
+                        webView.resumeTimers()
+                        webView.stopLoading()
+                        // Clears HTTP disk cache only (preserves cookies, login, and localStorage).
+                        webView.clearCache(false)
+                        webView.loadUrl(cacheBustedUrl, NO_CACHE_HEADERS)
+                    } catch (_: Exception) {
+                        // Best-effort recovery on older OEM WebView builds
+                    }
+                    if (cont.isActive) cont.resume(Unit)
+                }
+            }
+        }
     }
 
     private suspend fun clearLastSelectedKey(prView: WebView, key: String?) {
@@ -2833,6 +2960,34 @@ class AutoTaskEngine(
         const val MAX_MY_TASKS_SCAN_PAGES = 5
         const val MY_TASKS_SYNC_INTERVAL = 10
         const val CYCLE_TOTAL_TASKS = 45
+        const val MAX_CONSECUTIVE_SCROLL_TICKS = 4
+        const val MAX_CONSECUTIVE_NEXT_PAGE_TICKS = 10
+        const val FALLBACK_RELOAD_TRIGGER_MS = 3_500
+        const val PRIMARY_RELOAD_WAIT_MS = 7_500
+        const val FALLBACK_RELOAD_WAIT_MS = 5_000
+        val NO_CACHE_HEADERS: Map<String, String> = mapOf(
+            "Cache-Control" to "no-cache, no-store, must-revalidate",
+            "Pragma" to "no-cache",
+        )
+
+        internal fun buildTasksReloadUrl(baseUrl: String, timestampMs: Long): String {
+            val cleanBase = baseUrl.substringBefore('#')
+            val sep = if (cleanBase.contains('?')) '&' else '?'
+            return "$cleanBase${sep}_r=$timestampMs"
+        }
+
+        internal fun shouldTriggerFallbackReload(
+            tokenBefore: Long,
+            tokenAfter: Long,
+            waitedMs: Int,
+            progress: Int,
+        ): Boolean {
+            if (tokenAfter != tokenBefore) return false
+            if (waitedMs < FALLBACK_RELOAD_TRIGGER_MS) return false
+            // If Chromium is actively loading mid-flight on a slow network, let it finish up to PRIMARY_RELOAD_WAIT_MS.
+            val activelyLoading = progress in 15..99
+            return !activelyLoading || waitedMs >= PRIMARY_RELOAD_WAIT_MS
+        }
         const val CYCLE_MID_PAUSE_AT = CYCLE_TOTAL_TASKS
         const val WARMUP_DURATION_SECONDS = 8 * 60 // first 8 min: anti-ban IG scroll
         const val IDLE_REST_DURATION_SECONDS = 17 * 60 // remaining 17 min: quiet rest on PR.SOCIAL

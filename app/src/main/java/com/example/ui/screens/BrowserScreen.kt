@@ -524,6 +524,7 @@ fun BrowserWorkspace(
         }
     }
 
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     DisposableEffect(webViewHolder) {
         onAttachAccessor(
             object : WebViewAccessor {
@@ -538,11 +539,32 @@ fun BrowserWorkspace(
                         SiteTarget.PR_SOCIAL -> prErrorMessage = null
                         SiteTarget.INSTAGRAM -> igErrorMessage = null
                     }
-                    webViewHolder.get(site)?.let { wv ->
-                        wv.post {
+                    mainHandler.post {
+                        webViewHolder.get(site)?.let { wv ->
                             wv.onResume()
                             wv.resumeTimers()
                             wv.loadUrl(url)
+                        }
+                    }
+                }
+
+                override fun reloadBypassCache(site: SiteTarget, fallbackUrl: String) {
+                    when (site) {
+                        SiteTarget.PR_SOCIAL -> prErrorMessage = null
+                        SiteTarget.INSTAGRAM -> igErrorMessage = null
+                    }
+                    mainHandler.post {
+                        webViewHolder.get(site)?.let { wv ->
+                            (wv as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground = true
+                            wv.onResume()
+                            wv.resumeTimers()
+                            wv.stopLoading()
+                            val targetUrl = fallbackUrl.ifBlank { wv.url.orEmpty() }
+                            if (targetUrl.isNotBlank()) {
+                                wv.loadUrl(targetUrl, AutoTaskEngine.NO_CACHE_HEADERS)
+                            } else {
+                                wv.reload()
+                            }
                         }
                     }
                 }
