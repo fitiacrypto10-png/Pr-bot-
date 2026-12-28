@@ -123,33 +123,53 @@ object DomainWhitelist {
         return result.isAllowed && result.matchedSite == site
     }
 
-    private val tiktokGoogleOAuthHosts: Set<String> = setOf(
-        "accounts.google.com",
-        "consent.google.com",
+    private val googleOAuthExactHosts: Set<String> = setOf(
+        "gds.google.com",
+        "id.google.com",
+        "oauth2.googleapis.com",
+        "accounts.googleapis.com",
+        "apis.google.com",
+        "ssl.gstatic.com",
+        "accounts.gstatic.com",
         "accounts.youtube.com",
+        "consent.youtube.com",
+        "myaccount.google.com",
     )
 
-    private val tiktokGoogleChallengePathRegex = Regex(
-        """^/(?:signin|o/oauth2|ServiceLogin|CheckCookie|verification|challenge|interstitial|AddSession|AccountChooser|Logout|v3/signin|signinoptions)(?:/|$|\?)""",
+    // Matches account.google.com, accounts.google.com, accounts.google.fr, accounts.google.co.uk, etc.
+    private val googleOAuthHostRegex = Regex(
+        """^(?:accounts?|signin|consent|myaccount)\.google\.(?:com|[a-z]{2}|(?:com|co|org|net)\.[a-z]{2})$""",
         RegexOption.IGNORE_CASE,
     )
 
-    private val tiktokFacebookBlockedPathRegex = Regex(
+    private val googleRootHostRegex = Regex(
+        """^(?:www\.)?google\.(?:com|[a-z]{2}|(?:com|co|org|net)\.[a-z]{2})$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val googleAuthPathRegex = Regex(
+        """^/(?:accounts|signin|o/oauth2|ServiceLogin|CheckCookie|verification|challenge|interstitial|AddSession|AccountChooser|ManageAccount|Logout|v3/signin|signinoptions|recaptcha|device|gsi)(?:/|$|\?)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val facebookBlockedPathRegex = Regex(
         """^/(?:watch|reel|reels|video|videos|groups|marketplace|gaming|messages|notifications|friends|stories|events|pages|profile\.php|home\.php|feed|search|bookmarks|memories|saved|ads|business|help)(?:/|$|\?)""",
         RegexOption.IGNORE_CASE,
     )
 
-    private val tiktokFacebookAuthPathRegex = Regex(
+    private val facebookAuthPathRegex = Regex(
         """^/(?:login|dialog/oauth|v\d+(?:\.\d+)?/dialog/oauth|oauth|x/oauth|checkpoint|two_step_verification|two_factor|consent|privacy/consent|cookie|confirm|recover|device-based|auth|oidc|fxauth|si/login|login\.php|reauth|common/referer_frame\.php|r\.php|confirmemail\.php)(?:/|$|\?)""",
         RegexOption.IGNORE_CASE,
     )
 
     /**
-     * Strictly scoped OAuth login allowlist for TikTok account sign-in ONLY.
-     * Permits HTTPS Facebook & Google authentication/consent pages so users can log into
-     * their TikTok account without unlocking general browsing on Facebook or Google.
+     * Strictly scoped Google account & OAuth sign-in allowlist for connecting accounts
+     * (TikTok, YouTube-linked Google account, PR.SOCIAL). Permits HTTPS Google auth hosts
+     * such as account.google.com, accounts.google.*, signin.google.*, myaccount.google.*,
+     * gds.google.com, consent.google.*, accounts.youtube.com, and oauth2.googleapis.com,
+     * while blocking general browsing (google.com/search, Gmail, YouTube videos, Maps, Drive).
      */
-    fun isAllowedTikTokOAuthUrl(rawUrl: String?): Boolean {
+    fun isAllowedGoogleOAuthUrl(rawUrl: String?): Boolean {
         if (rawUrl.isNullOrBlank()) return false
         val trimmed = rawUrl.trim()
         val parsed = try {
@@ -162,15 +182,31 @@ object DomainWhitelist {
         val host = parsed.host?.lowercase()?.trimEnd('.') ?: return false
         val path = parsed.rawPath?.takeIf { it.isNotBlank() } ?: "/"
 
-        // Google OAuth / Sign-In hosts ONLY (blocks google.com/search, gmail, youtube/watch, etc.)
-        if (host in tiktokGoogleOAuthHosts) {
+        if (host in googleOAuthExactHosts || googleOAuthHostRegex.matches(host)) {
             return true
         }
-        if (host == "myaccount.google.com" && tiktokGoogleChallengePathRegex.containsMatchIn(path)) {
+        if (googleRootHostRegex.matches(host) && googleAuthPathRegex.containsMatchIn(path)) {
             return true
         }
+        return false
+    }
 
-        // Facebook OAuth / Login / 2FA paths ONLY (blocks feed, watch, reels, marketplace, profile, etc.)
+    /**
+     * Strictly scoped Facebook OAuth / Login / 2FA allowlist for TikTok account sign-in ONLY.
+     */
+    fun isAllowedFacebookOAuthUrl(rawUrl: String?): Boolean {
+        if (rawUrl.isNullOrBlank()) return false
+        val trimmed = rawUrl.trim()
+        val parsed = try {
+            URI(trimmed)
+        } catch (_: Exception) {
+            return false
+        }
+        if (parsed.scheme?.lowercase() != "https") return false
+        if (!parsed.rawUserInfo.isNullOrEmpty()) return false
+        val host = parsed.host?.lowercase()?.trimEnd('.') ?: return false
+        val path = parsed.rawPath?.takeIf { it.isNotBlank() } ?: "/"
+
         val isFacebookHost = host == "facebook.com" ||
             host == "www.facebook.com" ||
             host == "m.facebook.com" ||
@@ -178,12 +214,19 @@ object DomainWhitelist {
             host == "mbasic.facebook.com" ||
             host == "l.facebook.com"
         if (isFacebookHost) {
-            if (tiktokFacebookBlockedPathRegex.containsMatchIn(path)) return false
-            return tiktokFacebookAuthPathRegex.containsMatchIn(path)
+            if (facebookBlockedPathRegex.containsMatchIn(path)) return false
+            return facebookAuthPathRegex.containsMatchIn(path)
         }
-
         return false
     }
+
+    /**
+     * Strictly scoped OAuth login allowlist for TikTok account sign-in ONLY.
+     * Permits HTTPS Facebook & Google authentication/consent pages so users can log into
+     * their TikTok account without unlocking general browsing on Facebook or Google.
+     */
+    fun isAllowedTikTokOAuthUrl(rawUrl: String?): Boolean =
+        isAllowedGoogleOAuthUrl(rawUrl) || isAllowedFacebookOAuthUrl(rawUrl)
 
     /**
      * Checks Instagram or PR.SOCIAL cookies from CookieManager to detect an active session

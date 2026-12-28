@@ -651,8 +651,6 @@ fun BrowserWorkspace(
     }
 
     val activeSite = uiState.activeBrowserSite
-    val latestTtConnected by androidx.compose.runtime.rememberUpdatedState(uiState.isTiktokConnected)
-    val latestTtUrl by androidx.compose.runtime.rememberUpdatedState(uiState.ttTabState.currentUrl)
     val tabState = uiState.activeTabState
     val activeError = when (activeSite) {
         SiteTarget.PR_SOCIAL -> prErrorMessage
@@ -1047,12 +1045,7 @@ fun BrowserWorkspace(
                             profileName = uiState.activeBrowserSlot.webViewProfileName,
                             attachScriptBridge = true,
                             useSoftwareRendering = effectiveSoftwareMode,
-                            allowTikTokOAuthProvider = {
-                                val liveUrl = (webViewHolder.ttWebView as? RestrictedWebViewFactory.KeepAliveWebView)?.lastPageUrl ?: latestTtUrl
-                                !latestTtConnected ||
-                                    DomainWhitelist.looksLikeLoginPath(liveUrl) ||
-                                    DomainWhitelist.isAllowedTikTokOAuthUrl(liveUrl)
-                            },
+                            allowTikTokOAuthProvider = { true },
                             callbacks = callbacks,
                         ).also {
                             it.keepAwakeInBackground = keepBothAwake

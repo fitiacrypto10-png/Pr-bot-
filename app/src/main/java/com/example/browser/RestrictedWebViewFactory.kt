@@ -139,6 +139,7 @@ object RestrictedWebViewFactory {
         rawUrl: String?,
         isMainFrame: Boolean,
         allowTikTokOAuth: Boolean = false,
+        allowGoogleOAuth: Boolean = false,
     ): NavigationDecision {
         if (rawUrl.isNullOrBlank()) return NavigationDecision.IGNORE_SILENTLY
         val trimmed = rawUrl.trim()
@@ -168,7 +169,7 @@ object RestrictedWebViewFactory {
             return NavigationDecision.IGNORE_SILENTLY
         }
 
-        // Allow embedded HTTPS subframes required by Instagram/Meta/TikTok (just like Chrome)
+        // Allow embedded HTTPS subframes required by Instagram/Meta/TikTok/Google (just like Chrome)
         if (!isMainFrame) {
             return NavigationDecision.ALLOW
         }
@@ -178,7 +179,11 @@ object RestrictedWebViewFactory {
         if (verdict.isAllowed) {
             return NavigationDecision.ALLOW
         }
-        // Strictly scoped Facebook/Google OAuth sign-in pages ONLY while logging into TikTok
+        // Strictly scoped Google account/OAuth sign-in pages (TikTok, YouTube-linked Google, PR.SOCIAL)
+        if (allowGoogleOAuth && DomainWhitelist.isAllowedGoogleOAuthUrl(trimmed)) {
+            return NavigationDecision.ALLOW
+        }
+        // Strictly scoped Facebook/Google OAuth sign-in pages while logging into TikTok
         if (allowTikTokOAuth && DomainWhitelist.isAllowedTikTokOAuthUrl(trimmed)) {
             return NavigationDecision.ALLOW
         }
@@ -386,8 +391,16 @@ object RestrictedWebViewFactory {
                     isMainFrame: Boolean,
                     hasGesture: Boolean,
                 ): Boolean {
+                    val allowGoogleNow = site == SiteTarget.TIKTOK || site == SiteTarget.PR_SOCIAL
                     val allowOAuthNow = site == SiteTarget.TIKTOK && allowTikTokOAuthProvider()
-                    return when (decideNavigation(targetUrl, isMainFrame, allowTikTokOAuth = allowOAuthNow)) {
+                    return when (
+                        decideNavigation(
+                            rawUrl = targetUrl,
+                            isMainFrame = isMainFrame,
+                            allowTikTokOAuth = allowOAuthNow,
+                            allowGoogleOAuth = allowGoogleNow,
+                        )
+                    ) {
                         NavigationDecision.ALLOW -> {
                             if (isMainFrame && targetUrl != null) {
                                 val matched = DomainWhitelist.validateUrl(targetUrl).matchedSite
@@ -483,10 +496,12 @@ object RestrictedWebViewFactory {
                             return
                         }
                         val verdict = DomainWhitelist.validateUrl(url)
-                        val oauthAllowed = site == SiteTarget.TIKTOK &&
+                        val googleOAuthAllowed = (site == SiteTarget.TIKTOK || site == SiteTarget.PR_SOCIAL) &&
+                            DomainWhitelist.isAllowedGoogleOAuthUrl(url)
+                        val tiktokOAuthAllowed = site == SiteTarget.TIKTOK &&
                             allowTikTokOAuthProvider() &&
                             DomainWhitelist.isAllowedTikTokOAuthUrl(url)
-                        if (!verdict.isAllowed && !oauthAllowed) {
+                        if (!verdict.isAllowed && !googleOAuthAllowed && !tiktokOAuthAllowed) {
                             view?.stopLoading()
                             callbacks.onBlockedNavigation(site, verdict.host, verdict.reason)
                             view?.loadUrl(site.homeUrl)
@@ -510,8 +525,9 @@ object RestrictedWebViewFactory {
                             SiteTarget.PR_SOCIAL -> view?.evaluateJavascript(WebViewApiHooks.PR_API_HOOK_JS, null)
                             SiteTarget.TIKTOK -> Unit
                         }
-                        val isTikTokOAuthPage = site == SiteTarget.TIKTOK && DomainWhitelist.isAllowedTikTokOAuthUrl(url)
-                        if (!disableDataSaver && !isTikTokOAuthPage && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
+                        val isOAuthPage = DomainWhitelist.isAllowedGoogleOAuthUrl(url) ||
+                            (site == SiteTarget.TIKTOK && DomainWhitelist.isAllowedTikTokOAuthUrl(url))
+                        if (!disableDataSaver && !isOAuthPage && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
                             view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)
                         }
                         callbacks.onPageCommitVisible(site, url)
@@ -528,8 +544,9 @@ object RestrictedWebViewFactory {
                             SiteTarget.PR_SOCIAL -> view?.evaluateJavascript(WebViewApiHooks.PR_API_HOOK_JS, null)
                             SiteTarget.TIKTOK -> Unit
                         }
-                        val isTikTokOAuthPage = site == SiteTarget.TIKTOK && DomainWhitelist.isAllowedTikTokOAuthUrl(url)
-                        if (!disableDataSaver && !isTikTokOAuthPage && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
+                        val isOAuthPage = DomainWhitelist.isAllowedGoogleOAuthUrl(url) ||
+                            (site == SiteTarget.TIKTOK && DomainWhitelist.isAllowedTikTokOAuthUrl(url))
+                        if (!disableDataSaver && !isOAuthPage && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
                             view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)
                         }
                         callbacks.onUrlChanged(site, url)
