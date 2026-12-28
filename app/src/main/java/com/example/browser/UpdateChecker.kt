@@ -15,7 +15,7 @@ data class UpdateAnnouncement(
     val message: String,
     val changelog: List<String> = emptyList(),
     val downloadUrl: String,
-    val mandatory: Boolean = true,
+    val mandatory: Boolean = false,
     val publishedAt: String = "",
     val paused: Boolean = false,
     val excludedVersionCodes: Set<Int> = emptySet(),
@@ -93,7 +93,7 @@ object UpdateChecker {
             val title = obj.optString("title", "Nouvelle mise à jour disponible").trim()
                 .ifBlank { "Nouvelle mise à jour disponible" }
             val message = obj.optString("message", "").trim()
-            val mandatory = obj.optBoolean("mandatory", true)
+            val mandatory = obj.optBoolean("mandatory", false)
             val publishedAt = obj.optString("publishedAt", "").trim()
             val paused = obj.optBoolean("paused", false)
 
@@ -143,11 +143,12 @@ object UpdateChecker {
         @Suppress("UNUSED_PARAMETER") lastSeenUrl: String = "",
     ): Boolean {
         if (announcement.paused) return false
+        if (announcement.mandatory) return false
         if (!isSafeHttpsUrl(announcement.downloadUrl)) return false
         if (announcement.versionCode <= 0) return false
         if (currentVersionCode in announcement.excludedVersionCodes) return false
         if (announcement.versionCode <= currentVersionCode) return false
-        return announcement.mandatory || announcement.key != dismissedKey
+        return announcement.key != dismissedKey
     }
 
     suspend fun fetchAnnouncement(rawFeedUrl: String): Result<UpdateAnnouncement> =

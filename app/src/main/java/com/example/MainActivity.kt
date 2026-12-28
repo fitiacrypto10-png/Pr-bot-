@@ -776,15 +776,13 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                     } catch (_: Exception) {
                         viewModel.showToast("Impossible d'ouvrir le lien de téléchargement")
                     }
-                    if (!update.mandatory) {
-                        viewModel.dismissAvailableUpdate()
-                    }
+                    viewModel.dismissAvailableUpdate()
                 },
                 onDismiss = viewModel::dismissAvailableUpdate,
             )
         }
-        // Creator Support Card Dialog (shown after stopping tasks; never overlaps a mandatory update)
-        if (uiState.showCreatorSupportBanner && uiState.availableUpdate?.mandatory != true) {
+        // Creator Support Card Dialog (shown after stopping tasks)
+        if (uiState.showCreatorSupportBanner && uiState.availableUpdate == null) {
             CreatorSupportDialog(
                 onFollow = {
                     try {

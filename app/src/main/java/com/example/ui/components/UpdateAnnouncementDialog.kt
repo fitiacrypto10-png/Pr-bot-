@@ -57,10 +57,10 @@ fun UpdateAnnouncementDialog(
     onDismiss: () -> Unit,
 ) {
     Dialog(
-        onDismissRequest = { if (!announcement.mandatory) onDismiss() },
+        onDismissRequest = onDismiss,
         properties = DialogProperties(
-            dismissOnBackPress = !announcement.mandatory,
-            dismissOnClickOutside = !announcement.mandatory,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
         ),
     ) {
         Surface(
@@ -121,21 +121,6 @@ fun UpdateAnnouncementDialog(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
-                    if (announcement.mandatory) {
-                        Surface(
-                            color = RoyaleGold.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.65f)),
-                        ) {
-                            Text(
-                                text = "OBLIGATOIRE",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = RoyaleGold,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
-                    }
                     if (announcement.publishedAt.isNotBlank()) {
                         Text(
                             text = announcement.publishedAt,
@@ -161,16 +146,6 @@ fun UpdateAnnouncementDialog(
                         text = announcement.message,
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-
-                if (announcement.mandatory) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Cette ancienne version ne peut plus être utilisée. Installez la mise à jour pour continuer.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = RoyaleGold,
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -232,23 +207,21 @@ fun UpdateAnnouncementDialog(
                     )
                 }
 
-                if (!announcement.mandatory) {
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, ObsidianBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("update_dismiss_button"),
-                    ) {
-                        Text(
-                            text = "Plus tard",
-                            color = TextSecondary,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("update_dismiss_button"),
+                ) {
+                    Text(
+                        text = "Plus tard",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
             }
         }

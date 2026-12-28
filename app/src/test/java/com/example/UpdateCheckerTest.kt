@@ -98,14 +98,14 @@ class UpdateCheckerTest {
             )
         )
 
-        // Mandatory update still shows on older app even if previously dismissed
+        // Mandatory update announcements are completely disabled everywhere
         val mandatory = ann.copy(mandatory = true)
-        assertTrue(
+        assertFalse(
             UpdateChecker.isUpdateAvailable(
                 announcement = mandatory,
                 currentVersionCode = 1,
-                dismissedKey = mandatory.key,
-                lastSeenUrl = mandatory.downloadUrl,
+                dismissedKey = "",
+                lastSeenUrl = "",
             )
         )
 
@@ -141,7 +141,7 @@ class UpdateCheckerTest {
             """.trimIndent()
         )
         assertNotNull(minimal)
-        assertTrue("Updates must default to mandatory=true", minimal?.mandatory == true)
+        assertFalse("Updates must default to mandatory=false", minimal?.mandatory == true)
     }
 
     @Test
@@ -201,7 +201,7 @@ class UpdateCheckerTest {
         assertEquals(5, parsed.versionCode)
         assertEquals("2.3", parsed.versionName)
         assertTrue(parsed.excludedVersionCodes.contains(5))
-        assertTrue(parsed.mandatory)
+        assertFalse("app/update.json must not be mandatory", parsed.mandatory)
         assertTrue(parsed.message.contains("protéger votre compte"))
         assertTrue(parsed.message.contains("rejet des tâches"))
         assertTrue(parsed.downloadUrl.contains("mediafire.com"))
@@ -235,16 +235,16 @@ class UpdateCheckerTest {
               "title": "Mise à jour 2.5",
               "excludedVersionCodes": [5],
               "downloadUrl": "https://www.mediafire.com/file/xyz/PR-SRY.apk/file",
-              "mandatory": true
+              "mandatory": false
             }
             """.trimIndent()
         )!!
         assertEquals(setOf(5), ann.excludedVersionCodes)
-        // v2.2 (#4) sees update
+        // v2.2 (#4) sees optional update
         assertTrue(UpdateChecker.isUpdateAvailable(ann, currentVersionCode = 4, dismissedKey = ""))
         // v2.3 (#5) is explicitly excluded
         assertFalse(UpdateChecker.isUpdateAvailable(ann, currentVersionCode = 5, dismissedKey = ""))
-        // v2.4 (#6) sees update
+        // v2.4 (#6) sees optional update
         assertTrue(UpdateChecker.isUpdateAvailable(ann, currentVersionCode = 6, dismissedKey = ""))
         // v2.5 (#7) is up to date
         assertFalse(UpdateChecker.isUpdateAvailable(ann, currentVersionCode = 7, dismissedKey = ""))

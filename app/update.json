@@ -2,8 +2,8 @@
   "paused": true,
   "versionCode": 5,
   "versionName": "2.3",
-  "title": "Mise à jour obligatoire · PR SRY 2.3",
-  "message": "Mise à jour obligatoire pour mieux protéger votre compte et éviter le rejet des tâches. Veuillez installer cette nouvelle version avant de continuer.",
+  "title": "PR SRY 2.3",
+  "message": "Mise à jour disponible pour mieux protéger votre compte et éviter le rejet des tâches.",
   "changelog": [
     "Connexion TikTok ajoutée avec bascule automatique quand Instagram est en pause",
     "Détection des pauses datées sur l'onglet Tous sans interrompre les autres tâches",
@@ -13,6 +13,6 @@
   ],
   "excludedVersionCodes": [5],
   "downloadUrl": "https://www.mediafire.com/file/pljta4wtu0g6g38/PR-SRY+(8).apk/file",
-  "mandatory": true,
+  "mandatory": false,
   "publishedAt": "2026-12-28"
 }
