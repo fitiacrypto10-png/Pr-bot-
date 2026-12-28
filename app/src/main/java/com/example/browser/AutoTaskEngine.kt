@@ -2595,29 +2595,58 @@ class AutoTaskEngine(
                 TaskExecutionOutcome.NEEDS_LOGIN
             }
             "not_found" -> {
-                log("WARN", actionScript, "TikTok", "Compte ou vidéo TikTok introuvable — tâche ignorée.")
-                acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                delay(250)
-                cancelCurrentPrTask(prView)
-                delay(300)
-                TaskExecutionOutcome.SKIPPED
+                cancelTikTokPrTask(
+                    acc = acc,
+                    prView = prView,
+                    sourceScript = actionScript,
+                    reasonMsg = "Compte ou vidéo TikTok introuvable — retour PR.SOCIAL et annulation de la tâche.",
+                )
+            }
+            "captcha" -> {
+                cancelTikTokPrTask(
+                    acc = acc,
+                    prView = prView,
+                    sourceScript = actionScript,
+                    reasonMsg = "Captcha / vérification robot TikTok détecté — retour PR.SOCIAL et annulation de la tâche.",
+                )
             }
             "already" -> {
                 if (isFollowTask) {
                     val verifyAlready = evalScriptJson(ttView, stateScript)
+                    if (verifyAlready?.optString("r") == "captcha") {
+                        return cancelTikTokPrTask(
+                            acc = acc,
+                            prView = prView,
+                            sourceScript = stateScript,
+                            reasonMsg = "Captcha / vérification robot TikTok détecté — retour PR.SOCIAL et annulation de la tâche.",
+                        )
+                    }
                     if (isTikTokFollowReverted(verifyAlready)) {
                         log("WARN", stateScript, "TikTok", "Capteur 1/3 : bouton TikTok encore rouge — reprise de l'appui...")
                         val retryClick = evalScriptJson(ttView, actionScript)
-                        if (retryClick?.optString("r") == "clicked") {
-                            return confirmTikTokFollowWith3StageCheck(
+                        val retryClickCode = retryClick?.optString("r", "none") ?: "none"
+                        if (retryClickCode == "captcha") {
+                            return cancelTikTokPrTask(
                                 acc = acc,
                                 prView = prView,
-                                ttView = ttView,
-                                actionScript = actionScript,
-                                stateScript = stateScript,
-                                msLabel = msLabel,
+                                sourceScript = actionScript,
+                                reasonMsg = "Captcha / vérification robot TikTok détecté — retour PR.SOCIAL et annulation de la tâche.",
                             )
                         }
+                        if (retryClickCode == "login") {
+                            ttPausedUntilMs = System.currentTimeMillis() + 5 * 60_000L
+                            acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                            return TaskExecutionOutcome.NEEDS_LOGIN
+                        }
+                        return confirmTikTokFollowWith3StageCheck(
+                            acc = acc,
+                            prView = prView,
+                            ttView = ttView,
+                            actionScript = actionScript,
+                            stateScript = stateScript,
+                            msLabel = msLabel,
+                            cancelPrOnFail = true,
+                        )
                     }
                     lastIgFreshActionAtMs = 0L
                     log("INFO", actionScript, "TikTok", "Déjà suivi — passage au capteur 3/3 (5s sur PR.SOCIAL).")
@@ -2637,6 +2666,7 @@ class AutoTaskEngine(
                         actionScript = actionScript,
                         stateScript = stateScript,
                         msLabel = msLabel,
+                        cancelPrOnFail = true,
                     )
                 } else {
                     updatePhase(RunnerPhase.CONFIRMING_IG_ACTION, "Confirmation de l'action TikTok...")
@@ -2645,6 +2675,14 @@ class AutoTaskEngine(
                     for (poll in 1..4) {
                         val stateRes = evalScriptJson(ttView, stateScript)
                         val code = stateRes?.optString("r", "none") ?: "none"
+                        if (code == "captcha") {
+                            return cancelTikTokPrTask(
+                                acc = acc,
+                                prView = prView,
+                                sourceScript = stateScript,
+                                reasonMsg = "Captcha / vérification robot TikTok détecté — retour PR.SOCIAL et annulation de la tâche.",
+                            )
+                        }
                         if (code == expectedConfirmed) {
                             confirmed = true
                             break
@@ -2733,6 +2771,7 @@ class AutoTaskEngine(
         actionScript: String,
         stateScript: String,
         msLabel: String,
+        cancelPrOnFail: Boolean = false,
     ): TaskExecutionOutcome {
         val timings = currentAdaptiveTimings()
         val pollMs = timings.pollIntervalMs.coerceAtLeast(600L)
@@ -2763,6 +2802,18 @@ class AutoTaskEngine(
                     ttPausedUntilMs = System.currentTimeMillis() + 5 * 60_000L
                     acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
                     return TaskExecutionOutcome.NEEDS_LOGIN
+                }
+                if (code == "captcha") {
+                    if (cancelPrOnFail) {
+                        return cancelTikTokPrTask(
+                            acc = acc,
+                            prView = prView,
+                            sourceScript = stateScript,
+                            reasonMsg = "Captcha / vérification robot TikTok détecté — retour PR.SOCIAL et annulation de la tâche.",
+                        )
+                    }
+                    acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                    return TaskExecutionOutcome.SKIPPED
                 }
                 when {
                     isTikTokFollowConfirmed(stateRes) -> {
@@ -2808,6 +2859,18 @@ class AutoTaskEngine(
                     delay(leftMs.coerceAtMost(TT_FOLLOW_STAGE3_POLL_MS))
 
                     val checkRes = evalScriptJson(ttView, stateScript)
+                    if (checkRes?.optString("r") == "captcha") {
+                        if (cancelPrOnFail) {
+                            return cancelTikTokPrTask(
+                                acc = acc,
+                                prView = prView,
+                                sourceScript = stateScript,
+                                reasonMsg = "Captcha / vérification robot TikTok détecté — retour PR.SOCIAL et annulation de la tâche.",
+                            )
+                        }
+                        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                        return TaskExecutionOutcome.SKIPPED
+                    }
                     if (isTikTokFollowReverted(checkRes)) {
                         stage2Stable = false
                         revertedToRed = true
@@ -2817,6 +2880,18 @@ class AutoTaskEngine(
 
                 if (stage2Stable) {
                     val finalCheck = evalScriptJson(ttView, stateScript)
+                    if (finalCheck?.optString("r") == "captcha") {
+                        if (cancelPrOnFail) {
+                            return cancelTikTokPrTask(
+                                acc = acc,
+                                prView = prView,
+                                sourceScript = stateScript,
+                                reasonMsg = "Captcha / vérification robot TikTok détecté — retour PR.SOCIAL et annulation de la tâche.",
+                            )
+                        }
+                        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                        return TaskExecutionOutcome.SKIPPED
+                    }
                     if (isTikTokFollowReverted(finalCheck)) {
                         stage2Stable = false
                         revertedToRed = true
@@ -2852,14 +2927,35 @@ class AutoTaskEngine(
                     acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
                     return TaskExecutionOutcome.NEEDS_LOGIN
                 }
+                if (retryCode == "captcha") {
+                    if (cancelPrOnFail) {
+                        return cancelTikTokPrTask(
+                            acc = acc,
+                            prView = prView,
+                            sourceScript = actionScript,
+                            reasonMsg = "Captcha / vérification robot TikTok détecté — retour PR.SOCIAL et annulation de la tâche.",
+                        )
+                    }
+                    acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                    return TaskExecutionOutcome.SKIPPED
+                }
             }
+        }
+
+        if (cancelPrOnFail) {
+            return cancelTikTokPrTask(
+                acc = acc,
+                prView = prView,
+                sourceScript = stateScript,
+                reasonMsg = "Suivi TikTok échoué après $TT_FOLLOW_MAX_ATTEMPTS tentatives (rouge/rejeté · $msLabel) — retour PR.SOCIAL et annulation de la tâche.",
+            )
         }
 
         log(
             "WARN",
             stateScript,
             "TikTok",
-            "Suivi TikTok non stabilisé après $TT_FOLLOW_MAX_ATTEMPTS tentatives ($msLabel) — tâche conservée sans annulation.",
+            "Suivi TikTok non stabilisé après $TT_FOLLOW_MAX_ATTEMPTS tentatives ($msLabel).",
         )
         acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
         delay(300)
@@ -2902,7 +2998,8 @@ class AutoTaskEngine(
                 onTtSyncDone?.invoke()
                 return
             }
-            if (initialState?.optString("r") == "login") {
+            val initCode = initialState?.optString("r")
+            if (initCode == "login" || initCode == "captcha") {
                 return
             }
 
@@ -2919,7 +3016,7 @@ class AutoTaskEngine(
                 retries++
             }
 
-            if (code == "login") return
+            if (code == "login" || code == "captcha") return
 
             var readyForStage3 = false
             if (code == "already") {
@@ -2973,6 +3070,9 @@ class AutoTaskEngine(
                     delay(leftMs.coerceAtMost(TT_FOLLOW_STAGE3_POLL_MS))
 
                     val ttCheck = evalScriptJson(ttView, "tt_state.js")
+                    if (ttCheck?.optString("r") == "captcha") {
+                        return
+                    }
                     if (isTikTokFollowReverted(ttCheck)) {
                         turnedRedDuringWatch = true
                         break
@@ -3201,6 +3301,21 @@ class AutoTaskEngine(
         return TaskExecutionOutcome.SKIPPED
     }
 
+    private suspend fun cancelTikTokPrTask(
+        acc: WebViewAccessor,
+        prView: WebView,
+        sourceScript: String,
+        reasonMsg: String,
+    ): TaskExecutionOutcome {
+        log("WARN", sourceScript, "TikTok", reasonMsg)
+        _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
+        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+        delay(250)
+        cancelCurrentPrTask(prView)
+        delay(300)
+        return TaskExecutionOutcome.SKIPPED
+    }
+
     @Volatile
     private var lastIgFreshActionAtMs: Long = 0L
 
@@ -3243,6 +3358,15 @@ class AutoTaskEngine(
                     delay(leftMs.coerceAtMost(TT_FOLLOW_STAGE3_POLL_MS))
 
                     val ttCheck = evalScriptJson(ttView, "tt_state.js")
+                    if (ttCheck?.optString("r") == "captcha") {
+                        cancelTikTokPrTask(
+                            acc = acc,
+                            prView = prView,
+                            sourceScript = "tt_state.js",
+                            reasonMsg = "Capteur 3/3 : captcha / vérification robot TikTok détecté — annulation de la tâche sur PR.SOCIAL.",
+                        )
+                        return false
+                    }
                     if (isTikTokFollowReverted(ttCheck)) {
                         turnedRedDuringWatch = true
                         break
@@ -3253,7 +3377,12 @@ class AutoTaskEngine(
                     break
                 }
                 if (targetRetryUsed || resolvedUrl.isNullOrBlank()) {
-                    log("WARN", "tt_state.js", "TikTok", "Capteur 3/3 : bouton TikTok redevenu rouge — validation annulée pour protéger le compte.")
+                    cancelTikTokPrTask(
+                        acc = acc,
+                        prView = prView,
+                        sourceScript = "tt_state.js",
+                        reasonMsg = "Capteur 3/3 : bouton TikTok redevenu rouge — annulation de la tâche sur PR.SOCIAL.",
+                    )
                     return false
                 }
                 targetRetryUsed = true

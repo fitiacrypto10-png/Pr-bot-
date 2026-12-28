@@ -576,7 +576,7 @@ class AutoTaskEngineJsonTest {
 
         val engine = readFile("src/main/java/com/example/browser/AutoTaskEngine.kt")
         val callCount = Regex("""cancelCurrentPrTask\(prView\)""").findAll(engine).count()
-        assertEquals("AutoTaskEngine must only cancel on unavailable (restricted/broken IG or TT) and expired", 4, callCount)
+        assertEquals("AutoTaskEngine must centralize cancelCurrentPrTask calls across IG/TT/expired", 4, callCount)
         assertTrue(engine.contains("Profil Instagram restreint / limite d'âge — tâche annulée sur PR.SOCIAL."))
     }
 
@@ -877,5 +877,43 @@ class AutoTaskEngineJsonTest {
         assertTrue("auto_select.js must detect TikTok brand SVG icons", selectJs.contains("hasTikTokBrandIcon"))
         assertTrue("auto_select.js must expose otherContinuePlatform for active task recovery", selectJs.contains("otherContinuePlatform"))
         assertTrue("auto_link.js must report inprogress_alert early", linkJs.contains("inprogress_alert"))
+    }
+
+    @Test
+    fun tiktokFollowCancelsAfter3FailedAttemptsAndOnCaptchaOnlyOnTikTok() {
+        val readLocal: (String) -> String = { rel ->
+            val f = java.io.File(rel)
+            (if (f.exists()) f else java.io.File("app/$rel")).readText()
+        }
+
+        // All 4 TikTok action/state scripts must detect TikTok captcha / robot verification
+        for (script in listOf("tt_follow.js", "tt_state.js", "tt_like.js", "tt_like_state.js")) {
+            val src = readLocal("src/main/assets/scripts/$script")
+            assertTrue("$script must define hasTikTokCaptcha", src.contains("function hasTikTokCaptcha()"))
+            assertTrue("$script must return r: 'captcha'", src.contains("r: 'captcha'"))
+        }
+
+        // Instagram scripts must remain untouched by TikTok captcha cancellation
+        for (igScript in listOf("auto_ig_follow.js", "ig_like.js")) {
+            val igSrc = readLocal("src/main/assets/scripts/$igScript")
+            assertFalse("$igScript must not contain TikTok captcha detection", igSrc.contains("hasTikTokCaptcha"))
+        }
+
+        val engineSrc = readLocal("src/main/java/com/example/browser/AutoTaskEngine.kt")
+        assertEquals(3, AutoTaskEngine.TT_FOLLOW_MAX_ATTEMPTS)
+        assertTrue("Engine must define cancelTikTokPrTask", engineSrc.contains("private suspend fun cancelTikTokPrTask("))
+        assertTrue("Engine must pass cancelPrOnFail = true on TikTok task action", engineSrc.contains("cancelPrOnFail = true"))
+        assertTrue(
+            "Engine must cancel PR.SOCIAL task after 3 failed TikTok follow attempts",
+            engineSrc.contains("Suivi TikTok échoué après \$TT_FOLLOW_MAX_ATTEMPTS tentatives"),
+        )
+        assertTrue(
+            "Engine must cancel PR.SOCIAL task immediately when TikTok captcha appears",
+            engineSrc.contains("Captcha / vérification robot TikTok détecté — retour PR.SOCIAL et annulation de la tâche."),
+        )
+        assertTrue(
+            "Engine Capteur 3/3 must also cancel on TikTok captcha",
+            engineSrc.contains("Capteur 3/3 : captcha / vérification robot TikTok détecté — annulation de la tâche sur PR.SOCIAL."),
+        )
     }
 }

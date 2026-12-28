@@ -8,8 +8,36 @@
       return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
     }
 
+    var bodyTxt = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
+    function hasTikTokCaptcha() {
+      try {
+        var href = (location.href || '').toLowerCase();
+        if (/[\/?#=](?:captcha|verifycenter|turing)(?:[\/?&#=]|$)/i.test(href)) return true;
+        var domHits = document.querySelectorAll('#tiktok-verify-ele, [class*="secsdk-captcha" i], .captcha_verify_container, .captcha_verify_bar, #captcha-verify-image, .verify-wrap, [data-e2e*="captcha" i], iframe[src*="captcha" i], iframe[src*="turing" i], iframe[src*="secsdk" i], iframe[id*="captcha" i]');
+        for (var ci = 0; ci < domHits.length; ci++) {
+          var cEl = domHits[ci];
+          if (!cEl || !vis(cEl)) continue;
+          var cr = cEl.getBoundingClientRect();
+          if (cr.width >= 40 && cr.height >= 40) return true;
+        }
+        var captchaTextRe = /V[ée]rifier\s+pour\s+continuer|Verify\s+to\s+continue|V[ée]rification\s+de\s+s[ée]curit[ée]|Security\s+verification|V[ée]rification\s+(?:de\s+)?robot|Robot\s+verification|V[ée]rifie[rz]\s+que\s+vous\s+[êe]tes\s+(?:un\s+)?humain|Verify\s+(?:that\s+)?you\s+are\s+human|Je\s+ne\s+suis\s+pas\s+un\s+robot|I(?:\s+am|['’]m)\s+not\s+a\s+robot|Faites\s+glisser\s+le\s+curseur|Drag\s+the\s+slider|fit\s+the\s+puzzle|Slide\s+to\s+complete\s+the\s+puzzle|S[ée]lectionne[rz]\s+(?:2|deux)\s+objets|Select\s+2\s+objects|m[êe]me\s+forme|same\s+shape|Cliquez\s+sur\s+les\s+objets|Tap\s+objects\s+in\s+order/i;
+        var dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"], [id*="captcha" i], [class*="captcha" i]');
+        for (var di = 0; di < dialogs.length; di++) {
+          var dlg = dialogs[di];
+          if (!vis(dlg)) continue;
+          var dTxt = (dlg.innerText || dlg.textContent || '').replace(/\s+/g, ' ').trim();
+          if (captchaTextRe.test(dTxt) || /\bcaptcha\b/i.test(dTxt)) return true;
+        }
+        if (captchaTextRe.test(bodyTxt)) return true;
+      } catch (e) {}
+      return false;
+    }
+
     if (location.pathname.indexOf('/login') >= 0) {
       return JSON.stringify({ r: 'login' });
+    }
+    if (hasTikTokCaptcha()) {
+      return JSON.stringify({ r: 'captcha' });
     }
 
     function isLikedBtn(btn) {
