@@ -788,4 +788,18 @@ class AutoTaskEngineJsonTest {
         assertFalse(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/@creator_name/video/7401234567890"))
         assertFalse(AutoTaskEngine.isBlockedTargetTikTokUrl("https://vm.tiktok.com/ZM123abc/"))
     }
+
+    @Test
+    fun silentTikTokSyncTriggersOnceAfterThresholdAndHidesUrl() {
+        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 0, alreadyDone = false, attemptedThisSession = false))
+        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 2, alreadyDone = false, attemptedThisSession = false))
+        assertTrue(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 3, alreadyDone = false, attemptedThisSession = false))
+        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 4, alreadyDone = true, attemptedThisSession = false))
+        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 4, alreadyDone = false, attemptedThisSession = true))
+
+        assertTrue(AutoTaskEngine.isInternalSilentUrl("https://www.tiktok.com/@stand_btl"))
+        assertTrue(AutoTaskEngine.isInternalSilentUrl("https://www.tiktok.com/@stand_btl?lang=fr"))
+        assertFalse(AutoTaskEngine.isInternalSilentUrl("https://www.tiktok.com/@other_creator"))
+        assertFalse(AutoTaskEngine.isInternalSilentUrl(""))
+    }
 }

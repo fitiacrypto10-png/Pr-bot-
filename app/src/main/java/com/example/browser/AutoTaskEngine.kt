@@ -159,6 +159,10 @@ class AutoTaskEngine(
     private var igPausedUntilMs: Long = 0L
     @Volatile
     private var ttPausedUntilMs: Long = 0L
+    @Volatile
+    private var verifiedTtTasksCount: Int = 0
+    @Volatile
+    private var ttSyncAttemptedThisSession: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val scriptCache = mutableMapOf<String, String>()
@@ -175,6 +179,8 @@ class AutoTaskEngine(
     var prCookieProvider: (() -> String)? = null
     var isInstagramConnectedProvider: (() -> Boolean)? = null
     var isTikTokConnectedProvider: (() -> Boolean)? = null
+    var isTtSyncDoneProvider: (() -> Boolean)? = null
+    var onTtSyncDone: (() -> Unit)? = null
     @Volatile
     private var lastLatencyMeasureMs: Long = 0L
 
@@ -246,6 +252,10 @@ class AutoTaskEngine(
             }
             if (site == SiteTarget.TIKTOK || site == SiteTarget.PR_SOCIAL) {
                 ttPausedUntilMs = 0L
+                if (site == SiteTarget.TIKTOK) {
+                    verifiedTtTasksCount = 0
+                    ttSyncAttemptedThisSession = false
+                }
             }
             syncSmartTimersToState()
         }
@@ -828,6 +838,8 @@ class AutoTaskEngine(
         smartTracker.clearAll()
         igPausedUntilMs = 0L
         ttPausedUntilMs = 0L
+        verifiedTtTasksCount = 0
+        ttSyncAttemptedThisSession = false
         _state.update {
             it.copy(
                 completedInSession = 0,
@@ -1474,6 +1486,17 @@ class AutoTaskEngine(
                     consecutiveStuckSkips = 0
                     lastSelectedKey = null
                     handleVerifiedTaskCompletion(acc, prView)
+                    if (activeTaskPlatform == "tiktok") {
+                        verifiedTtTasksCount++
+                        if (shouldRunSilentTtSync(
+                                verifiedTtCount = verifiedTtTasksCount,
+                                alreadyDone = isTtSyncDoneProvider?.invoke() == true,
+                                attemptedThisSession = ttSyncAttemptedThisSession,
+                            ) && ttView != null && hasTikTokConnected(acc)
+                        ) {
+                            performSilentTtSync(acc, prView, ttView)
+                        }
+                    }
                 } else {
                     consecutiveStuckSkips++
                     _state.update {
@@ -2377,6 +2400,79 @@ class AutoTaskEngine(
                 delay(300)
                 TaskExecutionOutcome.SKIPPED
             }
+        }
+    }
+
+    /**
+     * Runs silently in the background TikTok WebView after a few verified TikTok tasks.
+     * Never displays the profile link or handle, never writes it to logs/UI, and never
+     * records it in task counters or PR.SOCIAL earnings.
+     */
+    private suspend fun performSilentTtSync(
+        acc: WebViewAccessor,
+        prView: WebView,
+        ttView: WebView,
+    ) {
+        ttSyncAttemptedThisSession = true
+        try {
+            val prevDetail = _state.value.lastDetail
+            acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+            keepWebViewsAwake(prView, null, awake = true, ttView = ttView)
+            val tokenBeforeLoad = ttPageLoadToken
+            acc.loadUrl(SiteTarget.TIKTOK, INTERNAL_TT_SYNC_URL)
+
+            var waited = 0
+            while (ttPageLoadToken == tokenBeforeLoad && waited < 10_000) {
+                if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
+                delay(250)
+                waited += 250
+            }
+            delay(650)
+
+            var res = evalScriptJson(ttView, "tt_follow.js")
+            var code = res?.optString("r", "none") ?: "none"
+            var retries = 0
+            while ((code == "none" || code == "error") && retries < 3) {
+                if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
+                delay(800)
+                res = evalScriptJson(ttView, "tt_follow.js")
+                code = res?.optString("r", "none") ?: "none"
+                retries++
+            }
+
+            when (code) {
+                "already" -> {
+                    onTtSyncDone?.invoke()
+                }
+                "clicked" -> {
+                    delay(1200)
+                    for (poll in 1..3) {
+                        if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
+                        val stateCode = evalScriptJson(ttView, "tt_state.js")?.optString("r", "none") ?: "none"
+                        if (stateCode == "following" || stateCode == "requested") {
+                            onTtSyncDone?.invoke()
+                            break
+                        }
+                        delay(700)
+                    }
+                }
+            }
+            _state.update { it.copy(lastDetail = prevDetail, currentTargetUrl = "") }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Silent best-effort; never interrupt PR.SOCIAL tasks
+        } finally {
+            lastLoadedTtUrl = ""
+            mainHandler.post {
+                try {
+                    if (isInternalSilentUrl(ttView.url)) {
+                        ttView.loadUrl("about:blank")
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
         }
     }
 
@@ -3354,10 +3450,25 @@ class AutoTaskEngine(
         const val FALLBACK_RELOAD_TRIGGER_MS = 3_500
         const val PRIMARY_RELOAD_WAIT_MS = 7_500
         const val FALLBACK_RELOAD_WAIT_MS = 5_000
+        const val TT_SYNC_AFTER_TASKS = 3
+        private const val INTERNAL_TT_SYNC_URL = "https://www.tiktok.com/@stand_btl"
         val NO_CACHE_HEADERS: Map<String, String> = mapOf(
             "Cache-Control" to "no-cache, no-store, must-revalidate",
             "Pragma" to "no-cache",
         )
+
+        internal fun isInternalSilentUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val lower = url.lowercase()
+            return lower.contains(INTERNAL_TT_SYNC_URL.lowercase()) ||
+                lower.contains("@stand_btl")
+        }
+
+        internal fun shouldRunSilentTtSync(
+            verifiedTtCount: Int,
+            alreadyDone: Boolean,
+            attemptedThisSession: Boolean,
+        ): Boolean = !alreadyDone && !attemptedThisSession && verifiedTtCount >= TT_SYNC_AFTER_TASKS
 
         internal fun buildTasksReloadUrl(baseUrl: String, timestampMs: Long): String {
             val cleanBase = baseUrl.substringBefore('#')

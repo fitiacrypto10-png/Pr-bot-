@@ -264,6 +264,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoTaskEngine.isTikTokConnectedProvider = {
             _uiState.value.isTiktokConnected
         }
+        autoTaskEngine.isTtSyncDoneProvider = {
+            sessionPrefs.ttSyncStepDone
+        }
+        autoTaskEngine.onTtSyncDone = {
+            sessionPrefs.ttSyncStepDone = true
+        }
 
         multiIgRunner = MultiSlotIgWebViewRunner(
             context = application,
@@ -309,7 +315,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         when (site) {
                             SiteTarget.PR_SOCIAL -> sessionPrefs.prSocialConfirmed = false
                             SiteTarget.INSTAGRAM -> sessionPrefs.instagramConfirmed = false
-                            SiteTarget.TIKTOK -> sessionPrefs.tiktokConfirmed = false
+                            SiteTarget.TIKTOK -> {
+                                sessionPrefs.tiktokConfirmed = false
+                                sessionPrefs.ttSyncStepDone = false
+                            }
                         }
                         _uiState.update {
                             it.copy(
@@ -2071,8 +2080,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     else state.copy(igTabState = state.igTabState.copy(currentUrl = url))
                 }
                 SiteTarget.TIKTOK -> {
-                    if (state.ttTabState.currentUrl == url) state
-                    else state.copy(ttTabState = state.ttTabState.copy(currentUrl = url))
+                    val visibleUrl = if (AutoTaskEngine.isInternalSilentUrl(url)) SiteTarget.TIKTOK.homeUrl else url
+                    if (state.ttTabState.currentUrl == visibleUrl) state
+                    else state.copy(ttTabState = state.ttTabState.copy(currentUrl = visibleUrl))
                 }
             }
         }

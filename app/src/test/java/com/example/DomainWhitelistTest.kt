@@ -77,4 +77,45 @@ class DomainWhitelistTest {
         )
     }
 
+    @Test
+    fun allowsOnlyAuthFacebookAndGoogleUrlsForTikTokLogin() {
+        val allowed = listOf(
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=123",
+            "https://accounts.google.com/v3/signin/identifier",
+            "https://consent.google.com/m",
+            "https://accounts.youtube.com/accounts/SetSID",
+            "https://myaccount.google.com/signinoptions/two-step-verification",
+            "https://m.facebook.com/login.php?skip_api_login=1",
+            "https://www.facebook.com/v19.0/dialog/oauth?client_id=456",
+            "https://m.facebook.com/dialog/oauth/confirm/",
+            "https://www.facebook.com/checkpoint/12345/",
+            "https://m.facebook.com/two_step_verification/authentication/",
+            "https://m.facebook.com/privacy/consent/",
+        )
+        allowed.forEach { url ->
+            assertTrue("Expected TikTok OAuth URL to be allowed: $url", DomainWhitelist.isAllowedTikTokOAuthUrl(url))
+            assertFalse("OAuth URL must NOT be in general validateUrl whitelist: $url", DomainWhitelist.validateUrl(url).isAllowed)
+        }
+
+        val blocked = listOf(
+            "https://www.google.com/search?q=test",
+            "https://mail.google.com/",
+            "https://www.youtube.com/watch?v=abc",
+            "https://myaccount.google.com/personal-info",
+            "https://www.facebook.com/",
+            "https://www.facebook.com/watch/",
+            "https://m.facebook.com/reels/",
+            "https://www.facebook.com/marketplace/",
+            "https://www.facebook.com/profile.php?id=123",
+            "https://www.facebook.com/messages/",
+            "https://www.facebook.com/home.php",
+            "http://accounts.google.com/o/oauth2/v2/auth",
+            "http://m.facebook.com/login.php",
+            "https://accounts.google.com@evil.com/login",
+        )
+        blocked.forEach { url ->
+            assertFalse("Expected non-login URL to be blocked for TikTok OAuth: $url", DomainWhitelist.isAllowedTikTokOAuthUrl(url))
+        }
+    }
+
 }

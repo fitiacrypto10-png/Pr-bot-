@@ -1470,6 +1470,7 @@ fun AccountLoginModal(
                             attachScriptBridge = false,
                             useSoftwareRendering = useSoftwareRendering,
                             disableDataSaver = true,
+                            allowTikTokOAuthProvider = { site == SiteTarget.TIKTOK },
                             callbacks = callbacks,
                         ).also {
                             webViewRef = it
