@@ -197,9 +197,10 @@ class UpdateCheckerTest {
         assertNotNull("update.json should exist in repository", updateFile)
         val parsed = UpdateChecker.parseAnnouncement(updateFile!!.readText())
         assertNotNull(parsed)
-        assertFalse(parsed!!.paused)
-        assertEquals(6, parsed.versionCode)
-        assertEquals("2.4", parsed.versionName)
+        assertTrue("app/update.json must be paused to disable update popups everywhere", parsed!!.paused)
+        assertEquals(5, parsed.versionCode)
+        assertEquals("2.3", parsed.versionName)
+        assertTrue(parsed.excludedVersionCodes.contains(5))
         assertTrue(parsed.mandatory)
         assertTrue(parsed.message.contains("protéger votre compte"))
         assertTrue(parsed.message.contains("rejet des tâches"))
@@ -211,23 +212,42 @@ class UpdateCheckerTest {
             assertFalse("Public announcement must not leak '$term'", visibleText.contains(term))
         }
 
-        // Users on older public builds (versionCode 1..5) see the mandatory notice
-        assertTrue(
-            UpdateChecker.isUpdateAvailable(
-                announcement = parsed,
-                currentVersionCode = 5,
-                dismissedKey = parsed.key,
-                lastSeenUrl = parsed.downloadUrl,
+        // Because paused=true, NO version (old or new) sees the update popup
+        for (vc in listOf(1, 2, 3, 4, 5, 6, 7, 8)) {
+            assertFalse(
+                "No popup expected when paused=true for versionCode=$vc",
+                UpdateChecker.isUpdateAvailable(
+                    announcement = parsed,
+                    currentVersionCode = vc,
+                    dismissedKey = "",
+                )
             )
-        )
-        // Users already on versionCode 6 do NOT get nagged again
-        assertFalse(
-            UpdateChecker.isUpdateAvailable(
-                announcement = parsed,
-                currentVersionCode = 6,
-                dismissedKey = "",
-            )
-        )
+        }
+    }
+
+    @Test
+    fun excludedVersionCodesSkipsSpecificVersionsEvenWhenTargetIsHigher() {
+        val ann = UpdateChecker.parseAnnouncement(
+            """
+            {
+              "versionCode": 7,
+              "versionName": "2.5",
+              "title": "Mise à jour 2.5",
+              "excludedVersionCodes": [5],
+              "downloadUrl": "https://www.mediafire.com/file/xyz/PR-SRY.apk/file",
+              "mandatory": true
+            }
+            """.trimIndent()
+        )!!
+        assertEquals(setOf(5), ann.excludedVersionCodes)
+        // v2.2 (#4) sees update
+        assertTrue(UpdateChecker.isUpdateAvailable(ann, currentVersionCode = 4, dismissedKey = ""))
+        // v2.3 (#5) is explicitly excluded
+        assertFalse(UpdateChecker.isUpdateAvailable(ann, currentVersionCode = 5, dismissedKey = ""))
+        // v2.4 (#6) sees update
+        assertTrue(UpdateChecker.isUpdateAvailable(ann, currentVersionCode = 6, dismissedKey = ""))
+        // v2.5 (#7) is up to date
+        assertFalse(UpdateChecker.isUpdateAvailable(ann, currentVersionCode = 7, dismissedKey = ""))
     }
 
     @Test

@@ -18,6 +18,7 @@ data class UpdateAnnouncement(
     val mandatory: Boolean = true,
     val publishedAt: String = "",
     val paused: Boolean = false,
+    val excludedVersionCodes: Set<Int> = emptySet(),
 ) {
     /** Stable key identifying this specific announcement version + download URL. */
     val key: String
@@ -105,6 +106,15 @@ object UpdateChecker {
                 }
             }
 
+            val excludedVersionCodes = mutableSetOf<Int>()
+            val excludedArray = obj.optJSONArray("excludedVersionCodes")
+            if (excludedArray != null) {
+                for (i in 0 until excludedArray.length().coerceAtMost(50)) {
+                    val code = excludedArray.optInt(i, 0)
+                    if (code > 0) excludedVersionCodes.add(code)
+                }
+            }
+
             UpdateAnnouncement(
                 versionCode = versionCode,
                 versionName = versionName,
@@ -115,6 +125,7 @@ object UpdateChecker {
                 mandatory = mandatory,
                 publishedAt = publishedAt,
                 paused = paused,
+                excludedVersionCodes = excludedVersionCodes,
             )
         } catch (_: Exception) {
             null
@@ -134,6 +145,7 @@ object UpdateChecker {
         if (announcement.paused) return false
         if (!isSafeHttpsUrl(announcement.downloadUrl)) return false
         if (announcement.versionCode <= 0) return false
+        if (currentVersionCode in announcement.excludedVersionCodes) return false
         if (announcement.versionCode <= currentVersionCode) return false
         return announcement.mandatory || announcement.key != dismissedKey
     }
