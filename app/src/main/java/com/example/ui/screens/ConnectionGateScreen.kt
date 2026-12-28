@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -139,6 +140,8 @@ import com.example.ui.theme.RoyaleGoldContainer
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.TikTokContainer
+import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.WarnAmber
 import com.example.ui.theme.WarnAmberContainer
 import com.kyant.backdrop.Backdrop
@@ -295,6 +298,12 @@ fun ConnectionGateScreen(
                             accent = InstagramMagenta,
                             connected = uiState.isInstagramConnected,
                         )
+                        DomainChip(
+                            backdrop = screenBackdrop,
+                            label = "tiktok.com",
+                            accent = TikTokCyan,
+                            connected = uiState.isTiktokConnected,
+                        )
                     }
                 }
 
@@ -409,6 +418,32 @@ fun ConnectionGateScreen(
                     testTag = "connect_instagram_button",
                     modifier = Modifier.staggeredEntrance(index = 5, animateMotion = animateMotion),
                     onClick = { onConnectClick(SiteTarget.INSTAGRAM) },
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                // TikTok Card (03 - optional failover when Instagram is paused or empty)
+                AccountGateCard(
+                    backdrop = screenBackdrop,
+                    enablePressPhysics = !isNormalMode,
+                    stepNumber = stringResource(R.string.gate_step_tt),
+                    title = stringResource(R.string.gate_tt_name),
+                    domain = stringResource(R.string.gate_tt_domain),
+                    description = stringResource(R.string.gate_tt_desc),
+                    accentColor = TikTokCyan,
+                    accentContainer = TikTokContainer,
+                    isConnected = uiState.isTiktokConnected,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Outlined.PlayArrow,
+                            contentDescription = null,
+                            tint = TikTokCyan,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    },
+                    testTag = "connect_tiktok_button",
+                    modifier = Modifier.staggeredEntrance(index = 6, animateMotion = animateMotion),
+                    onClick = { onConnectClick(SiteTarget.TIKTOK) },
                 )
 
                 Spacer(Modifier.height(10.dp))
@@ -1194,6 +1229,7 @@ fun AccountLoginModal(
     val accent = when (site) {
         SiteTarget.PR_SOCIAL -> PrSocialBlue
         SiteTarget.INSTAGRAM -> InstagramMagenta
+        SiteTarget.TIKTOK -> TikTokCyan
     }
 
     // Cleanly recreate WebView when toggling compatibility software rendering mode

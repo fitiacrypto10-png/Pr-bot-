@@ -4,15 +4,15 @@
     <!-- Gate Screen (PR SRY Motion Design) -->
     <string name="gate_brand_pr">PR</string>
     <string name="gate_brand_sry">SRY</string>
-    <string name="gate_brand_tagline">PR.SOCIAL × INSTAGRAM</string>
+    <string name="gate_brand_tagline">PR.SOCIAL × IG × TIKTOK</string>
     <string name="gate_badge_restricted">PR SRY • PORTAIL SÉCURISÉ</string>
-    <string name="gate_motion_edition">PR.SOCIAL × INSTAGRAM</string>
+    <string name="gate_motion_edition">PR.SOCIAL × IG × TIKTOK</string>
     <string name="gate_title">Connectez vos comptes</string>
-    <string name="gate_subtitle">Connectez votre compte principal PR.SOCIAL et Instagram pour commencer.</string>
+    <string name="gate_subtitle">Connectez PR.SOCIAL puis Instagram et/ou TikTok pour démarrer.</string>
     <string name="gate_progress_label">%1$d / 2 prêts</string>
     <string name="gate_security_note">Vos identifiants restent exclusivement dans la session officielle de chaque site.</string>
     <string name="gate_open_browser">Ouvrir le navigateur</string>
-    <string name="gate_open_browser_locked">Connectez PR.SOCIAL et Instagram pour démarrer</string>
+    <string name="gate_open_browser_locked">Connectez PR.SOCIAL + Instagram ou TikTok</string>
     <string name="gate_start_pr_sry">Démarrer PR SRY</string>
     <string name="gate_open_browser_only">Ouvrir le navigateur seulement</string>
     <string name="creator_page_name">PR SRY Soutenir le créateur</string>
@@ -34,15 +34,19 @@
     <string name="gate_battery_opt_action">Autoriser</string>
     <string name="gate_step_pr">01</string>
     <string name="gate_step_ig">02</string>
+    <string name="gate_step_tt">03</string>
     <string name="gate_pr_name">PR.SOCIAL</string>
     <string name="gate_pr_domain">pr.social</string>
     <string name="gate_pr_desc">Compte principal</string>
     <string name="gate_ig_name">Instagram</string>
     <string name="gate_ig_domain">instagram.com</string>
     <string name="gate_ig_desc">Compte Instagram</string>
-    <string name="gate_networks_title">Réseau social</string>
-    <string name="gate_networks_subtitle">Instagram connecté à votre compte principal</string>
-    <string name="gate_networks_active_badge">1 / 1 prêt</string>
+    <string name="gate_tt_name">Se connecter avec TikTok</string>
+    <string name="gate_tt_domain">tiktok.com</string>
+    <string name="gate_tt_desc">Relais auto si Instagram est en pause</string>
+    <string name="gate_networks_title">Réseaux sociaux</string>
+    <string name="gate_networks_subtitle">Instagram &amp; TikTok sur votre compte principal</string>
+    <string name="gate_networks_active_badge">%1$d / 2 prêts</string>
     <string name="status_connected">Connecté</string>
     <string name="status_pending">Connexion requise</string>
     <string name="action_connect">Connecter</string>
@@ -71,7 +75,7 @@
     <string name="nav_console">Console</string>
 
     <!-- Browser -->
-    <string name="browser_blocked_banner">Bloqué : %1$s n\'est pas autorisé (pr.social &amp; instagram.com uniquement)</string>
+    <string name="browser_blocked_banner">Bloqué : %1$s n\'est pas autorisé (pr.social, instagram.com &amp; tiktok.com uniquement)</string>
     <string name="browser_quick_scripts">Scripts rapides</string>
     <string name="browser_run_script">Exécuter %1$s</string>
     <string name="browser_no_scripts_hint">Ajoutez vos scripts dans l\'onglet Scripts</string>
@@ -124,6 +128,7 @@
     <string name="script_duplicate">Dupliquer</string>
     <string name="target_pr">PR.SOCIAL</string>
     <string name="target_ig">Instagram</string>
+    <string name="target_tt">TikTok</string>
     <string name="target_both">Tous</string>
 
     <!-- Console & Accounts Screen -->
@@ -147,6 +152,6 @@
     <string name="action_delete">Supprimer</string>
     <string name="blocked_sheet_title">Navigations bloquées</string>
     <string name="blocked_sheet_empty">Aucune tentative de redirection externe bloquée.</string>
-    <string name="blocked_sheet_subtitle">Seuls pr.social et instagram.com (HTTPS) sont autorisés.</string>
-    <string name="hero_banner_desc">Portails sécurisés PR.SOCIAL et Instagram</string>
+    <string name="blocked_sheet_subtitle">Seuls pr.social, instagram.com et tiktok.com (HTTPS) sont autorisés.</string>
+    <string name="hero_banner_desc">Portails sécurisés PR.SOCIAL, Instagram et TikTok</string>
 </resources>

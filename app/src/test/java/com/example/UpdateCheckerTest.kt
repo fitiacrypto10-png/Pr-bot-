@@ -198,8 +198,8 @@ class UpdateCheckerTest {
         val parsed = UpdateChecker.parseAnnouncement(updateFile!!.readText())
         assertNotNull(parsed)
         assertFalse(parsed!!.paused)
-        assertEquals(4, parsed.versionCode)
-        assertEquals("2.2", parsed.versionName)
+        assertEquals(5, parsed.versionCode)
+        assertEquals("2.3", parsed.versionName)
         assertTrue(parsed.mandatory)
         assertTrue(parsed.message.contains("protéger votre compte"))
         assertTrue(parsed.message.contains("rejet des tâches"))
@@ -211,20 +211,20 @@ class UpdateCheckerTest {
             assertFalse("Public announcement must not leak '$term'", visibleText.contains(term))
         }
 
-        // Users on older public builds (versionCode 1..3) see the mandatory notice
+        // Users on older public builds (versionCode 1..4) see the mandatory notice
         assertTrue(
             UpdateChecker.isUpdateAvailable(
                 announcement = parsed,
-                currentVersionCode = 3,
+                currentVersionCode = 4,
                 dismissedKey = parsed.key,
                 lastSeenUrl = parsed.downloadUrl,
             )
         )
-        // Users already on versionCode 4 do NOT get nagged again
+        // Users already on versionCode 5 do NOT get nagged again
         assertFalse(
             UpdateChecker.isUpdateAvailable(
                 announcement = parsed,
-                currentVersionCode = 4,
+                currentVersionCode = 5,
                 dismissedKey = "",
             )
         )

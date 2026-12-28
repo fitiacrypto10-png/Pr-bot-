@@ -62,6 +62,9 @@ import com.example.ui.theme.RoyaleGold
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.TikTokContainer
+import com.example.ui.theme.TikTokCyan
+import com.example.ui.theme.TikTokRose
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -74,10 +77,11 @@ import com.kyant.backdrop.highlight.HighlightStyle
 fun SocialNetworksSection(
     backdrop: Backdrop?,
     isInstagramConnected: Boolean,
+    isTiktokConnected: Boolean = false,
     onConnectClick: (SiteTarget) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val activeCount = if (isInstagramConnected) 1 else 0
+    val activeCount = (if (isInstagramConnected) 1 else 0) + (if (isTiktokConnected) 1 else 0)
     val outerShape = RoundedCornerShape(20.dp)
     val borderColor = if (activeCount > 0) {
         EmeraldPrimary.copy(alpha = 0.48f)
@@ -198,6 +202,28 @@ fun SocialNetworksSection(
                 )
             },
             onClick = { onConnectClick(SiteTarget.INSTAGRAM) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        // Selectable TikTok failover network card
+        NetworkSelectableCard(
+            title = stringResource(R.string.gate_tt_name),
+            domain = stringResource(R.string.gate_tt_domain),
+            subtitle = stringResource(R.string.gate_tt_desc),
+            accentColor = TikTokCyan,
+            accentSecondary = TikTokRose,
+            containerColor = TikTokContainer,
+            isConnected = isTiktokConnected,
+            testTag = "connect_tiktok_button",
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.PlayArrow,
+                    contentDescription = null,
+                    tint = TikTokCyan,
+                    modifier = Modifier.size(22.dp),
+                )
+            },
+            onClick = { onConnectClick(SiteTarget.TIKTOK) },
             modifier = Modifier.fillMaxWidth(),
         )
     }

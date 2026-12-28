@@ -652,6 +652,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                     isConnected = when (targetSite) {
                         SiteTarget.PR_SOCIAL -> uiState.isPrSocialConnected
                         SiteTarget.INSTAGRAM -> uiState.isInstagramConnected
+                        SiteTarget.TIKTOK -> uiState.isTiktokConnected
                     },
                     useSoftwareRendering = uiState.webViewSoftwareMode,
                     lastBlockedHost = uiState.lastBlockedBannerHost,

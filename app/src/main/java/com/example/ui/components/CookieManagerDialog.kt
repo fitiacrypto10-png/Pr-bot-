@@ -92,6 +92,7 @@ import com.example.ui.theme.RoyaleGoldContainer
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.WarnAmber
 import com.example.ui.theme.WarnAmberContainer
 
@@ -1466,4 +1467,5 @@ private fun SlotSiteStatusBadge(
 private fun siteAccent(site: SiteTarget): Color = when (site) {
     SiteTarget.PR_SOCIAL -> PrSocialBlue
     SiteTarget.INSTAGRAM -> InstagramMagenta
+    SiteTarget.TIKTOK -> TikTokCyan
 }

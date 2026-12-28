@@ -496,6 +496,7 @@ object RestrictedWebViewFactory {
                         when (site) {
                             SiteTarget.INSTAGRAM -> view?.evaluateJavascript(WebViewApiHooks.IG_SHIELD_HOOK_JS, null)
                             SiteTarget.PR_SOCIAL -> view?.evaluateJavascript(WebViewApiHooks.PR_API_HOOK_JS, null)
+                            SiteTarget.TIKTOK -> Unit
                         }
                         if (!disableDataSaver && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
                             view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)
@@ -512,6 +513,7 @@ object RestrictedWebViewFactory {
                         when (site) {
                             SiteTarget.INSTAGRAM -> view?.evaluateJavascript(WebViewApiHooks.IG_SHIELD_HOOK_JS, null)
                             SiteTarget.PR_SOCIAL -> view?.evaluateJavascript(WebViewApiHooks.PR_API_HOOK_JS, null)
+                            SiteTarget.TIKTOK -> Unit
                         }
                         if (!disableDataSaver && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
                             view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)

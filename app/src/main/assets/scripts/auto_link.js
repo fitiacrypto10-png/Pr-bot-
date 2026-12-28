@@ -137,29 +137,76 @@
       return link;
     }
 
+    var targetPlatform = String(window.__pbTargetPlatform || 'instagram').toLowerCase() === 'tiktok' ? 'tiktok' : 'instagram';
+
+    function isGenericTtUrl(link) {
+      try {
+        var path = (link.replace(/^https?:\/\/[^\/]+/i, '').split(/[?#]/)[0] || '/').toLowerCase();
+        if (path === '' || path === '/') return true;
+        if (/^\/(?:login|signup|explore|foryou|following|friends|messages|upload|about|legal|privacy|terms|help|live|search|discover|setting|settings)(?:\/|$)/.test(path)) {
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+
+    function extractTtUsernameFromUrl(link) {
+      try {
+        var path = (String(link || '').replace(/^https?:\/\/[^\/]+/i, '').split(/[?#]/)[0] || '/').toLowerCase();
+        var m = path.match(/^\/@([a-z0-9_.]+)/);
+        if (!m) return null;
+        if (path.indexOf('/video/') >= 0 || path.indexOf('/photo/') >= 0) return null;
+        return m[1];
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function tiktok(raw) {
+      if (!raw) return null;
+      var u = String(raw);
+      try { u = decodeURIComponent(u); } catch (e) { u = String(raw); }
+      var fb = u.match(/browser_fallback_url=([^;\s]+)/);
+      if (fb && fb[1]) {
+        var fbUrl = fb[1];
+        try { fbUrl = decodeURIComponent(fbUrl); } catch (e2) {}
+        if (/tiktok\.com/i.test(fbUrl)) u = fbUrl;
+      }
+      u = u.replace(/#Intent;[\s\S]*$/i, '');
+      var m = u.match(/(?:https?:\/\/)?(?:[a-z0-9-]+\.)?tiktok\.com\/[A-Za-z0-9_.\-\/?=&%#@]+/i);
+      if (!m) return null;
+      var link = m[0].replace(/[.,;:'")\]]+$/, '');
+      if (link.indexOf('http') !== 0) link = 'https://' + link;
+      if (isGenericTtUrl(link)) return null;
+      return link;
+    }
+
     function extractTargetLink(raw) {
-      return insta(raw);
+      return targetPlatform === 'tiktok' ? tiktok(raw) : insta(raw);
     }
 
     function isGenericTargetUrl(link) {
-      return isGenericIgUrl(link);
+      return targetPlatform === 'tiktok' ? isGenericTtUrl(link) : isGenericIgUrl(link);
     }
 
     function extractTargetUsernameFromUrl(link) {
-      return extractIgUsernameFromUrl(link);
+      return targetPlatform === 'tiktok' ? extractTtUsernameFromUrl(link) : extractIgUsernameFromUrl(link);
     }
 
     function inChromeNav(el) {
       return !!(el && el.closest && el.closest('header, footer, nav'));
     }
 
-    var otherNetworkRe = /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
+    var otherNetworkRe = targetPlatform === 'tiktok'
+      ? /\b(?:Instagram|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i
+      : /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
     var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Aimer)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏 ]+/i;
     var igTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
-    var targetTaskTitleRe = igTaskTitleRe;
+    var ttTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|vid[ée]o)\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
+    var targetTaskTitleRe = targetPlatform === 'tiktok' ? ttTaskTitleRe : igTaskTitleRe;
     var screenshotTaskRe = /Ajoutez une capture d['’][ée]cran|Ajouter une capture|Upload(?: a)? screenshot|Add(?: a)? screenshot/i;
     var pendingStartLinkRe = /Le lien appara[îi]t une fois la t[âa]che commenc[ée]e|The link appears once the task (?:is |has )?started|link will appear once you start/i;
-    var actionLinkTextRe = /Ouvr(?:ir|ez)\s+(?:le\s+|la\s+)?(?:profil|lien|post|publication|reel|vid[ée]o)|Open\s+(?:the\s+)?(?:profile|link|post|reel|video|instagram)|Voir\s+(?:le\s+|la\s+)?(?:profil|vid[ée]o)|View\s+(?:profile|video)|Aller\s+sur\s+Instagram|Go\s+to\s+Instagram|Instagram\s*[↗→]/i;
+    var actionLinkTextRe = /Ouvr(?:ir|ez)\s+(?:le\s+|la\s+)?(?:profil|lien|post|publication|reel|vid[ée]o)|Open\s+(?:the\s+)?(?:profile|link|post|reel|video|instagram|tiktok)|Voir\s+(?:le\s+|la\s+)?(?:profil|vid[ée]o)|View\s+(?:profile|video)|Aller\s+sur\s+(?:Instagram|Tik\s*Tok)|Go\s+to\s+(?:Instagram|Tik\s*Tok)|(?:Instagram|Tik\s*Tok)\s*[↗→]/i;
 
     function findModalRoot() {
       var dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal.show, .modal');
@@ -367,9 +414,15 @@
 
     var allowLike = !!window.__pbAllowLike;
     var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !allowLike;
-    var isFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram/i.test(modalHeading);
-    var isLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram/i.test(modalHeading) && !isFollow;
-    var isComment = /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(modalHeading);
+    var isFollow = targetPlatform === 'tiktok'
+      ? /(?:Abonnement|Follow)\s+(?:(?:[àa]\s+(?:un|une)\s+compte\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(modalHeading)
+      : /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram/i.test(modalHeading);
+    var isLike = targetPlatform === 'tiktok'
+      ? /(?:J['’]aime|Like)\s+(?:(?:une\s+vid[ée]o\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(modalHeading) && !isFollow
+      : /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram/i.test(modalHeading) && !isFollow;
+    var isComment = targetPlatform === 'tiktok'
+      ? /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Tik\s*Tok/i.test(modalHeading)
+      : /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(modalHeading);
     if (isComment || (!isFollow && !isLike) || (isLike && !allowLike) || (isFollow && !allowFollow)) {
       closeModal(modalRoot);
       return JSON.stringify({ r: 'skipped' });

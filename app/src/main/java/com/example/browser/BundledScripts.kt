@@ -26,6 +26,11 @@ object BundledScripts {
         BundledScriptMeta("ig_like.js", "IG · J'aime post", ScriptTarget.INSTAGRAM, true),
         BundledScriptMeta("ig_like_state.js", "IG · État j'aime", ScriptTarget.INSTAGRAM, true),
         BundledScriptMeta("ig_whoami.js", "IG · Identifier compte", ScriptTarget.INSTAGRAM, true),
+        BundledScriptMeta("tt_follow.js", "TT · Suivre profil", ScriptTarget.TIKTOK, true),
+        BundledScriptMeta("tt_state.js", "TT · État abonnement", ScriptTarget.TIKTOK, true),
+        BundledScriptMeta("tt_like.js", "TT · J'aime vidéo", ScriptTarget.TIKTOK, true),
+        BundledScriptMeta("tt_like_state.js", "TT · État j'aime", ScriptTarget.TIKTOK, true),
+        BundledScriptMeta("tt_whoami.js", "TT · Identifier compte", ScriptTarget.TIKTOK, true),
         BundledScriptMeta("scan.js", "Outil · Scanner liens IG", ScriptTarget.BOTH, true),
         BundledScriptMeta("diagnose.js", "Outil · Diagnostic DOM", ScriptTarget.BOTH, true),
         BundledScriptMeta("stealth.js", "Option · stealth.js (manuel)", ScriptTarget.BOTH, true),
@@ -37,7 +42,7 @@ object BundledScripts {
 
     suspend fun syncMissingBundledScripts(context: Context, dao: AppDao) {
         val prefs = context.getSharedPreferences("pr_sry_bundled_sync", Context.MODE_PRIVATE)
-        val needsFullSyncAndEnable = !prefs.getBoolean("synced_all_active_v10", false)
+        val needsFullSyncAndEnable = !prefs.getBoolean("synced_all_active_v11", false)
         val existing = dao.getAllScripts()
         val existingByName = existing.associateBy { it.name }
 
@@ -70,8 +75,7 @@ object BundledScripts {
             }
         }
         if (needsFullSyncAndEnable) {
-            existing.filter { it.targetSite == "TIKTOK" }.forEach { dao.deleteScriptById(it.id) }
-            prefs.edit().putBoolean("synced_all_active_v10", true).apply()
+            prefs.edit().putBoolean("synced_all_active_v11", true).apply()
         }
     }
 }

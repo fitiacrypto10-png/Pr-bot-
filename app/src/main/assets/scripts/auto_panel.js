@@ -57,7 +57,10 @@
       }
     }
 
-    var otherNetworkRe = /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
+    var targetPlatform = String(window.__pbTargetPlatform || 'instagram').toLowerCase() === 'tiktok' ? 'tiktok' : 'instagram';
+    var otherNetworkRe = targetPlatform === 'tiktok'
+      ? /\b(?:Instagram|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i
+      : /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
     var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Aimer)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏 ]+/i;
     var screenshotTaskRe = /Ajoutez une capture d['’][ée]cran|Ajouter une capture|Upload(?: a)? screenshot|Add(?: a)? screenshot|screenshot required/i;
 
@@ -224,9 +227,15 @@
 
     // STRICT TARGET-NETWORK CLASSIFICATION using the isolated sheet title first!
     var titleToCheck = headingText || text;
-    var isFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(titleToCheck);
-    var isLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(titleToCheck) && !isFollow;
-    var isComment = /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(titleToCheck);
+    var isFollow = targetPlatform === 'tiktok'
+      ? /(?:Abonnement|Follow)\s+(?:(?:[àa]\s+(?:un|une)\s+compte\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(titleToCheck)
+      : /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(titleToCheck);
+    var isLike = targetPlatform === 'tiktok'
+      ? /(?:J['’]aime|Like)\s+(?:(?:une\s+vid[ée]o\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(titleToCheck) && !isFollow
+      : /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(titleToCheck) && !isFollow;
+    var isComment = targetPlatform === 'tiktok'
+      ? /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Tik\s*Tok/i.test(titleToCheck)
+      : /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(titleToCheck);
     var isOtherNetwork = otherNetworkRe.test(titleToCheck);
     var isScreenshot = !!uploadShot || screenshotTaskRe.test(text);
     var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !window.__pbAllowLike;

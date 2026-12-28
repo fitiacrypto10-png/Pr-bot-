@@ -95,12 +95,14 @@ data class ScriptRunEvent(
 data class MainUiState(
     val isPrSocialConnected: Boolean = false,
     val isInstagramConnected: Boolean = false,
+    val isTiktokConnected: Boolean = false,
     val isBrowserUnlocked: Boolean = false,
     val activeLoginSheet: SiteTarget? = null,
     val activeMainTab: MainTab = MainTab.BROWSER,
     val activeBrowserSite: SiteTarget = SiteTarget.PR_SOCIAL,
     val prTabState: BrowserTabState = BrowserTabState(currentUrl = SiteTarget.PR_SOCIAL.homeUrl),
     val igTabState: BrowserTabState = BrowserTabState(currentUrl = SiteTarget.INSTAGRAM.homeUrl),
+    val ttTabState: BrowserTabState = BrowserTabState(currentUrl = SiteTarget.TIKTOK.homeUrl),
     val lastBlockedBannerHost: String? = null,
     val blockedAttempts: List<BlockedAttempt> = emptyList(),
     val showBlockedSheet: Boolean = false,
@@ -141,13 +143,13 @@ data class MainUiState(
     val multiAccountDiagnostic: MultiAccountDiagnosticReport? = null,
 ) {
     val connectedSocialCount: Int
-        get() = if (isInstagramConnected) 1 else 0
+        get() = if (isInstagramConnected || isTiktokConnected) 1 else 0
 
     val connectedCount: Int
         get() = (if (isPrSocialConnected) 1 else 0) + connectedSocialCount
 
     val isPrincipalReady: Boolean
-        get() = isPrSocialConnected && isInstagramConnected
+        get() = isPrSocialConnected && (isInstagramConnected || isTiktokConnected)
 
     val activeSlotStatus: BrowserSlotStatus?
         get() = slotStatuses[activeBrowserSlot]
@@ -203,6 +205,7 @@ data class MainUiState(
         get() = when (activeBrowserSite) {
             SiteTarget.PR_SOCIAL -> prTabState
             SiteTarget.INSTAGRAM -> igTabState
+            SiteTarget.TIKTOK -> ttTabState
         }
 }
 
@@ -255,6 +258,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoTaskEngine.prCookieProvider = {
             cookieStore.resolveSlotCookieHeader(_uiState.value.activeBrowserSlot, SiteTarget.PR_SOCIAL, sessionPrefs)
         }
+        autoTaskEngine.isInstagramConnectedProvider = {
+            _uiState.value.isInstagramConnected
+        }
+        autoTaskEngine.isTikTokConnectedProvider = {
+            _uiState.value.isTiktokConnected
+        }
 
         multiIgRunner = MultiSlotIgWebViewRunner(
             context = application,
@@ -288,6 +297,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         when (site) {
                             SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrExpired(slot.id, true)
                             SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgExpired(slot.id, true)
+                            SiteTarget.TIKTOK -> Unit
                         }
                         _uiState.update {
                             it.copy(
@@ -299,11 +309,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         when (site) {
                             SiteTarget.PR_SOCIAL -> sessionPrefs.prSocialConfirmed = false
                             SiteTarget.INSTAGRAM -> sessionPrefs.instagramConfirmed = false
+                            SiteTarget.TIKTOK -> sessionPrefs.tiktokConfirmed = false
                         }
                         _uiState.update {
                             it.copy(
                                 isPrSocialConnected = if (site == SiteTarget.PR_SOCIAL) false else it.isPrSocialConnected,
                                 isInstagramConnected = if (site == SiteTarget.INSTAGRAM) false else it.isInstagramConnected,
+                                isTiktokConnected = if (site == SiteTarget.TIKTOK) false else it.isTiktokConnected,
                                 slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
                                 statusToast = "Principal : reconnexion ${site.displayName} requise",
                             )
@@ -1344,12 +1356,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cm = if (checkLivePrincipal) cookieStore.resolveCookieManager(BrowserSlot.PRINCIPAL) else null
         val prCookies = try { cm?.getCookie(SiteTarget.PR_SOCIAL.homeUrl) } catch (_: Exception) { null }
         val igCookies = try { cm?.getCookie(SiteTarget.INSTAGRAM.homeUrl) } catch (_: Exception) { null }
+        val ttCookies = try { cm?.getCookie(SiteTarget.TIKTOK.homeUrl) } catch (_: Exception) { null }
         val prConnected = sessionPrefs.prSocialConfirmed ||
             DomainWhitelist.detectSessionFromCookies(SiteTarget.PR_SOCIAL, prCookies)
         val igConnected = sessionPrefs.instagramConfirmed ||
             DomainWhitelist.detectSessionFromCookies(SiteTarget.INSTAGRAM, igCookies)
+        val ttConnected = sessionPrefs.tiktokConfirmed ||
+            DomainWhitelist.detectSessionFromCookies(SiteTarget.TIKTOK, ttCookies)
         sessionPrefs.prSocialConfirmed = prConnected
         sessionPrefs.instagramConfirmed = igConnected
+        sessionPrefs.tiktokConfirmed = ttConnected
 
         if (activeSlot.isTemporary && cookieStore.isMultiProfileSupported()) {
             cookieStore.activateSlotCookies(activeSlot, activeSlot, sessionPrefs)
@@ -1360,6 +1376,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(
                 isPrSocialConnected = prConnected,
                 isInstagramConnected = igConnected,
+                isTiktokConnected = ttConnected,
                 activeBrowserSlot = activeSlot,
                 slotStatuses = statuses,
                 bubbleEnabled = sessionPrefs.bubbleEnabled,
@@ -1447,6 +1464,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val loginUrl = when (site) {
             SiteTarget.PR_SOCIAL -> SiteTarget.PR_SOCIAL.loginUrl
             SiteTarget.INSTAGRAM -> "https://www.instagram.com/accounts/login/"
+            SiteTarget.TIKTOK -> SiteTarget.TIKTOK.loginUrl
         }
         if (autoTaskEngine.state.value.isRunning) {
             autoTaskEngine.stop("Connexion manuelle ${site.displayName} (${slot.shortLabel})")
@@ -1463,6 +1481,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 when (site) {
                     SiteTarget.PR_SOCIAL -> state.copy(prTabState = state.prTabState.copy(currentUrl = loginUrl))
                     SiteTarget.INSTAGRAM -> state.copy(igTabState = state.igTabState.copy(currentUrl = loginUrl))
+                    SiteTarget.TIKTOK -> state.copy(ttTabState = state.ttTabState.copy(currentUrl = loginUrl))
                 }
             }
             accessorRef?.loadUrl(site, loginUrl)
@@ -1785,12 +1804,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (site) {
             SiteTarget.PR_SOCIAL -> sessionPrefs.prSocialConfirmed = true
             SiteTarget.INSTAGRAM -> sessionPrefs.instagramConfirmed = true
+            SiteTarget.TIKTOK -> sessionPrefs.tiktokConfirmed = true
         }
         autoTaskEngine.onCookieAccountSwitched(site)
         _uiState.update { state ->
             state.copy(
                 isPrSocialConnected = if (site == SiteTarget.PR_SOCIAL) true else state.isPrSocialConnected,
                 isInstagramConnected = if (site == SiteTarget.INSTAGRAM) true else state.isInstagramConnected,
+                isTiktokConnected = if (site == SiteTarget.TIKTOK) true else state.isTiktokConnected,
                 slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
                 showCookieManager = false,
                 activeLoginSheet = null,
@@ -1804,6 +1825,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch {
                 delay(1800)
                 autoTaskEngine.refreshIgUsername()
+            }
+        } else if (site == SiteTarget.TIKTOK) {
+            viewModelScope.launch {
+                delay(1800)
+                autoTaskEngine.refreshTtUsername()
             }
         }
         logEvent(
@@ -1828,8 +1854,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val hadReady = when (site) {
                     SiteTarget.PR_SOCIAL -> state.slotStatuses[activeSlot]?.let { it.isPrConnected && !it.prSessionExpired } == true
                     SiteTarget.INSTAGRAM -> state.slotStatuses[activeSlot]?.let { it.isIgConnected && !it.igSessionExpired } == true
+                    SiteTarget.TIKTOK -> false
                 }
-                if (cookieStore.syncLiveSlotSessionIfDetected(activeSlot, site, sessionPrefs)) {
+                if (site != SiteTarget.TIKTOK && cookieStore.syncLiveSlotSessionIfDetected(activeSlot, site, sessionPrefs)) {
                     _uiState.update {
                         it.copy(
                             slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
@@ -1847,6 +1874,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 SiteTarget.INSTAGRAM -> if (!state.isInstagramConnected) {
                     confirmAccountConnected(site, autoDetected = true)
                 }
+                SiteTarget.TIKTOK -> if (!state.isTiktokConnected) {
+                    confirmAccountConnected(site, autoDetected = true)
+                }
             }
         }
     }
@@ -1855,12 +1885,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (site) {
             SiteTarget.PR_SOCIAL -> sessionPrefs.prSocialConfirmed = true
             SiteTarget.INSTAGRAM -> sessionPrefs.instagramConfirmed = true
+            SiteTarget.TIKTOK -> sessionPrefs.tiktokConfirmed = true
         }
         cookieStore.snapshotPrincipalCookies(sessionPrefs)
         _uiState.update { state ->
             state.copy(
                 isPrSocialConnected = if (site == SiteTarget.PR_SOCIAL) true else state.isPrSocialConnected,
                 isInstagramConnected = if (site == SiteTarget.INSTAGRAM) true else state.isInstagramConnected,
+                isTiktokConnected = if (site == SiteTarget.TIKTOK) true else state.isTiktokConnected,
                 slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
                 activeLoginSheet = if (autoDetected) state.activeLoginSheet else null,
                 statusToast = if (autoDetected) {
@@ -1992,6 +2024,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             state.isInstagramConnected
         }
         if (igReady && acc.getWebView(SiteTarget.INSTAGRAM) == null) return false
+        if (!igReady && state.isTiktokConnected && acc.getWebView(SiteTarget.TIKTOK) == null) return false
         return true
     }
 
@@ -2037,6 +2070,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (state.igTabState.currentUrl == url) state
                     else state.copy(igTabState = state.igTabState.copy(currentUrl = url))
                 }
+                SiteTarget.TIKTOK -> {
+                    if (state.ttTabState.currentUrl == url) state
+                    else state.copy(ttTabState = state.ttTabState.copy(currentUrl = url))
+                }
             }
         }
     }
@@ -2051,6 +2088,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 SiteTarget.INSTAGRAM -> {
                     if (state.igTabState.progress == progress) state
                     else state.copy(igTabState = state.igTabState.copy(progress = progress))
+                }
+                SiteTarget.TIKTOK -> {
+                    if (state.ttTabState.progress == progress) state
+                    else state.copy(ttTabState = state.ttTabState.copy(progress = progress))
                 }
             }
         }
@@ -2077,6 +2118,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         state.copy(
                             igTabState = state.igTabState.copy(
+                                canGoBack = canGoBack,
+                                canGoForward = canGoForward,
+                            )
+                        )
+                    }
+                }
+                SiteTarget.TIKTOK -> {
+                    if (state.ttTabState.canGoBack == canGoBack && state.ttTabState.canGoForward == canGoForward) {
+                        state
+                    } else {
+                        state.copy(
+                            ttTabState = state.ttTabState.copy(
                                 canGoBack = canGoBack,
                                 canGoForward = canGoForward,
                             )
@@ -2184,15 +2237,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onPageFinishedInBrowser(site: SiteTarget, url: String) {
         val currentSlot = _uiState.value.activeBrowserSlot
-        if (currentSlot.isTemporary) {
+        if (currentSlot.isTemporary && site != SiteTarget.TIKTOK) {
             if (DomainWhitelist.looksLikeLoginPath(url)) {
                 val hasSavedSession = when (site) {
                     SiteTarget.PR_SOCIAL -> sessionPrefs.getMultiSlotPrCookie(currentSlot.id).isNotBlank()
                     SiteTarget.INSTAGRAM -> sessionPrefs.getMultiSlotIgCookie(currentSlot.id).isNotBlank()
+                    SiteTarget.TIKTOK -> false
                 }
                 val alreadyFlagged = when (site) {
                     SiteTarget.PR_SOCIAL -> sessionPrefs.isMultiSlotPrExpired(currentSlot.id)
                     SiteTarget.INSTAGRAM -> sessionPrefs.isMultiSlotIgExpired(currentSlot.id)
+                    SiteTarget.TIKTOK -> false
                 }
                 // Only flag as expired when a previously saved session got redirected to login.
                 // Never warn when the user intentionally opens an empty slot to sign in normally.
@@ -2200,6 +2255,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     when (site) {
                         SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrExpired(currentSlot.id, true)
                         SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgExpired(currentSlot.id, true)
+                        SiteTarget.TIKTOK -> Unit
                     }
                     _uiState.update {
                         it.copy(
@@ -2219,6 +2275,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val wasReady = when (site) {
                     SiteTarget.PR_SOCIAL -> prevStatus?.isPrConnected == true && !prevStatus.prSessionExpired
                     SiteTarget.INSTAGRAM -> prevStatus?.isIgConnected == true && !prevStatus.igSessionExpired
+                    SiteTarget.TIKTOK -> false
                 }
                 if (cookieStore.syncLiveSlotSessionIfDetected(currentSlot, site, sessionPrefs)) {
                     _uiState.update {
@@ -2276,6 +2333,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             preferredSite != null && target.matches(preferredSite) -> listOf(preferredSite)
             target == ScriptTarget.PR_SOCIAL -> listOf(SiteTarget.PR_SOCIAL)
             target == ScriptTarget.INSTAGRAM -> listOf(SiteTarget.INSTAGRAM)
+            target == ScriptTarget.TIKTOK -> listOf(SiteTarget.TIKTOK)
             else -> listOf(_uiState.value.activeBrowserSite)
         }
         // Switch user to Browser view so they can watch execution immediately
@@ -2454,8 +2512,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
-        /** Temporarily locks Multi-compte access and displays the creator support donation dialog. */
-        const val MULTI_ACCOUNT_LOCKED = false
+        /** Locks Multi-compte access and displays the creator support donation dialog. */
+        const val MULTI_ACCOUNT_LOCKED = true
 
         /**
          * Validates a PR.SOCIAL email verification link pasted from Gmail.

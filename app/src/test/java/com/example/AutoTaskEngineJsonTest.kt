@@ -286,7 +286,7 @@ class AutoTaskEngineJsonTest {
     @Test
     fun allBundledScriptsAreActiveLoadableAndClean() {
         val appContext = RuntimeEnvironment.getApplication()
-        assertEquals(15, BundledScripts.all.size)
+        assertEquals(20, BundledScripts.all.size)
         for (meta in BundledScripts.all) {
             assertTrue("${meta.filename} should be active by default", meta.enabledInQuickBar)
             val src = BundledScripts.loadSource(appContext, meta.filename)
@@ -507,7 +507,7 @@ class AutoTaskEngineJsonTest {
         assertTrue("detectPrPauseBanner must inspect element markers/icons", selectJs.contains("var cardMarkers = collectElementMarkers(card);"))
         assertTrue("detectPrPauseBanner must check Instagram gradient icon", selectJs.contains("hasInstagramGradientIcon(card)"))
         assertTrue("detectPrPauseBanner must never fall back to genericMatchResult", !selectJs.contains("genericMatchResult"))
-        assertTrue("detectPrPauseBanner must strictly skip unverified non-Instagram banners", selectJs.contains("if (!cardHasTarget) {\n          continue;\n        }"))
+        assertTrue("detectPrPauseBanner must strictly skip unverified or non-target banners", selectJs.contains("if (!bannerPlatform) continue;") && selectJs.contains("if (wantedPlatform && bannerPlatform !== wantedPlatform) continue;"))
     }
 
     @Test
@@ -576,7 +576,7 @@ class AutoTaskEngineJsonTest {
 
         val engine = readFile("src/main/java/com/example/browser/AutoTaskEngine.kt")
         val callCount = Regex("""cancelCurrentPrTask\(prView\)""").findAll(engine).count()
-        assertEquals("AutoTaskEngine must only cancel on unavailable (restricted/broken IG) and expired", 3, callCount)
+        assertEquals("AutoTaskEngine must only cancel on unavailable (restricted/broken IG or TT) and expired", 4, callCount)
         assertTrue(engine.contains("Profil Instagram restreint / limite d'âge — tâche annulée sur PR.SOCIAL."))
     }
 
@@ -594,7 +594,7 @@ class AutoTaskEngineJsonTest {
         assertTrue("auto_select must stay on the Tous tab without calling trySelectInstagramTab()", !select.contains("if (trySelectInstagramTab())"))
         assertTrue("auto_select must check open task panel heading", select.contains("function findOpenTaskPanel()"))
         assertTrue("auto_select must reject LinkedIn/TikTok/locked/screenshot tasks", select.contains("Linked\\s*In") && select.contains("Tik\\s*Tok") && select.contains("screenshotTaskRe") && select.contains("lockedHighRewardRe"))
-        assertTrue("auto_select must filter Continuer buttons to Instagram only", select.contains("cPlatform !== 'instagram' || screenshotTaskRe.test(cCardText)"))
+        assertTrue("auto_select must filter Continuer buttons to active targetPlatform only", select.contains("cPlatform !== targetPlatform || screenshotTaskRe.test(cCardText)"))
         assertTrue("auto_select must support inner container scroll for end-of-list refresh", select.contains("didInnerScroll"))
 
         val panel = readFile("src/main/assets/scripts/auto_panel.js")
@@ -693,5 +693,99 @@ class AutoTaskEngineJsonTest {
 
         val select = readFile("src/main/assets/scripts/auto_select.js")
         assertTrue("auto_select must require > 5px inner scroll delta", select.contains("if (sEl.scrollTop > prevTop + 5)"))
+    }
+
+    @Test
+    fun tiktokScriptsAreBundledAndNotDeletedBySync() {
+        val ttFilenames = setOf("tt_follow.js", "tt_state.js", "tt_like.js", "tt_like_state.js", "tt_whoami.js")
+        val bundledNames = BundledScripts.all.map { it.filename }.toSet()
+        assertTrue("All 5 TikTok scripts must be bundled", bundledNames.containsAll(ttFilenames))
+
+        val syncFile = java.io.File("src/main/java/com/example/browser/BundledScripts.kt")
+        val resolved = if (syncFile.exists()) syncFile else java.io.File("app/src/main/java/com/example/browser/BundledScripts.kt")
+        val src = resolved.readText()
+        assertTrue("BundledScripts must not delete TIKTOK scripts", !src.contains("deleteByTarget"))
+    }
+
+    @Test
+    fun instagramDatePauseBannerSwitchesImmediatelyToTikTokWhenConnected() {
+        val screenshotBanner = "Les tâches Instagram sont en pause jusqu'au 4 janv., 08:25 : les abonnements envoyés depuis votre compte n'ont pas été effectués. Les autres réseaux fonctionnent comme d'habitude."
+        assertFalse(
+            "Screenshot Instagram pause banner must be recognized as Instagram pause",
+            AutoTaskEngine.isPauseForOtherPlatform(screenshotBanner, platform = "instagram", targetPlatform = "instagram"),
+        )
+        assertTrue(
+            "Screenshot Instagram pause banner must be ignored while executing TikTok tasks",
+            AutoTaskEngine.isPauseForOtherPlatform(screenshotBanner, platform = "instagram", targetPlatform = "tiktok"),
+        )
+
+        val nowMs = 1_766_880_000_000L
+        assertEquals(
+            "tiktok",
+            AutoTaskEngine.chooseActivePlatformOnPause(
+                pausedPlatform = "instagram",
+                igConnected = true,
+                ttConnected = true,
+                igPausedUntilMs = nowMs + 3_600_000L,
+                ttPausedUntilMs = 0L,
+                nowMs = nowMs,
+            ),
+        )
+        assertEquals(
+            "instagram",
+            AutoTaskEngine.chooseActivePlatformOnPause(
+                pausedPlatform = "tiktok",
+                igConnected = true,
+                ttConnected = true,
+                igPausedUntilMs = 0L,
+                ttPausedUntilMs = nowMs + 3_600_000L,
+                nowMs = nowMs,
+            ),
+        )
+        assertNull(
+            AutoTaskEngine.chooseActivePlatformOnPause(
+                pausedPlatform = "instagram",
+                igConnected = true,
+                ttConnected = false,
+                igPausedUntilMs = nowMs + 3_600_000L,
+                ttPausedUntilMs = 0L,
+                nowMs = nowMs,
+            ),
+        )
+        assertNull(
+            AutoTaskEngine.chooseActivePlatformOnPause(
+                pausedPlatform = "tiktok",
+                igConnected = true,
+                ttConnected = true,
+                igPausedUntilMs = nowMs + 3_600_000L,
+                ttPausedUntilMs = nowMs + 3_600_000L,
+                nowMs = nowMs,
+            ),
+        )
+
+        // TikTok target ignores YouTube/X/Instagram pauses and accepts TikTok pauses
+        assertTrue(AutoTaskEngine.isPauseForOtherPlatform("Pause · YouTube · 45 min", platform = "other", targetPlatform = "tiktok"))
+        assertTrue(AutoTaskEngine.isPauseForOtherPlatform("Pause · X · 10 h", platform = "other", targetPlatform = "tiktok"))
+        assertTrue(AutoTaskEngine.isPauseForOtherPlatform("Pause · Instagram · 15 min", platform = "instagram", targetPlatform = "tiktok"))
+        assertFalse(AutoTaskEngine.isPauseForOtherPlatform("Les tâches TikTok sont en pause · 20 min", platform = "tiktok", targetPlatform = "tiktok"))
+
+        val f = java.io.File("src/main/assets/scripts/auto_select.js")
+        val selectJs = (if (f.exists()) f else java.io.File("app/src/main/assets/scripts/auto_select.js")).readText()
+        assertTrue("auto_select must parse French future date pauses like 'jusqu'au 4 janv., 08:25' or 'avant le 13'", selectJs.contains("parseFutureDatePause"))
+        assertTrue("auto_select must stay on Tous tab and return otherAvailable", selectJs.contains("otherAvailable"))
+    }
+
+    @Test
+    fun filtersBlockedAndAllowedTikTokUrlsProperly() {
+        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl(""))
+        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/"))
+        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/login"))
+        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/explore"))
+        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/foryou"))
+        assertTrue(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/live"))
+
+        assertFalse(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/@creator_name"))
+        assertFalse(AutoTaskEngine.isBlockedTargetTikTokUrl("https://www.tiktok.com/@creator_name/video/7401234567890"))
+        assertFalse(AutoTaskEngine.isBlockedTargetTikTokUrl("https://vm.tiktok.com/ZM123abc/"))
     }
 }

@@ -211,6 +211,10 @@ object CookieCodec {
                 val id = map["ds_user_id"]?.takeIf { it.isNotBlank() }
                 if (id != null) "IG #$id" else "Compte Instagram"
             }
+            SiteTarget.TIKTOK -> {
+                val uid = map["uid_tt"]?.takeIf { it.isNotBlank() }
+                if (uid != null) "TikTok #${uid.take(6)}" else "Compte TikTok"
+            }
             SiteTarget.PR_SOCIAL -> "Compte PR.SOCIAL"
         }
     }
@@ -221,6 +225,10 @@ object CookieCodec {
             "https://www.instagram.com",
             "https://instagram.com",
             "https://i.instagram.com",
+        )
+        SiteTarget.TIKTOK -> listOf(
+            "https://www.tiktok.com",
+            "https://tiktok.com",
         )
     }
 }
@@ -388,6 +396,7 @@ class CookieAccountStore(context: Context) {
         when (site) {
             SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrCookie(slot.id, normalizedHeader)
             SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgCookie(slot.id, normalizedHeader)
+            SiteTarget.TIKTOK -> Unit
         }
         if (isMultiProfileSupported() || injectLiveWebView) {
             val cm = resolveCookieManager(slot)
@@ -437,11 +446,13 @@ class CookieAccountStore(context: Context) {
                 val savedHeader = when (site) {
                     SiteTarget.PR_SOCIAL -> sessionPrefs.getMultiSlotPrCookie(fromSlot.id)
                     SiteTarget.INSTAGRAM -> sessionPrefs.getMultiSlotIgCookie(fromSlot.id)
+                    SiteTarget.TIKTOK -> ""
                 }
                 if (!currentLive.isNullOrBlank() && savedHeader.isNotBlank()) {
                     when (site) {
                         SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrCookie(fromSlot.id, currentLive)
                         SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgCookie(fromSlot.id, currentLive)
+                        SiteTarget.TIKTOK -> Unit
                     }
                 }
             } else {
@@ -452,6 +463,7 @@ class CookieAccountStore(context: Context) {
                 when (site) {
                     SiteTarget.PR_SOCIAL -> sessionPrefs.getMultiSlotPrCookie(toSlot.id)
                     SiteTarget.INSTAGRAM -> sessionPrefs.getMultiSlotIgCookie(toSlot.id)
+                    SiteTarget.TIKTOK -> ""
                 }
             } else {
                 sessionPrefs.getFallbackSnapshotCookie(toSlot.id, site.name)
@@ -558,6 +570,7 @@ class CookieAccountStore(context: Context) {
         when (site) {
             SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrCookie(slot.id, live)
             SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgCookie(slot.id, live)
+            SiteTarget.TIKTOK -> return false
         }
         return true
     }
@@ -584,6 +597,7 @@ class CookieAccountStore(context: Context) {
             val saved = when (site) {
                 SiteTarget.PR_SOCIAL -> sessionPrefs.getMultiSlotPrCookie(slot.id)
                 SiteTarget.INSTAGRAM -> sessionPrefs.getMultiSlotIgCookie(slot.id)
+                SiteTarget.TIKTOK -> ""
             }
             if (isMultiProfileSupported()) {
                 val live = exportLiveHeaderOrNull(resolveCookieManager(slot), site)
@@ -613,6 +627,7 @@ class CookieAccountStore(context: Context) {
             when (site) {
                 SiteTarget.PR_SOCIAL -> sessionPrefs.setMultiSlotPrCookie(slot.id, updatedCookie)
                 SiteTarget.INSTAGRAM -> sessionPrefs.setMultiSlotIgCookie(slot.id, updatedCookie)
+                SiteTarget.TIKTOK -> Unit
             }
         } else {
             sessionPrefs.setFallbackSnapshotCookie(BrowserSlot.PRINCIPAL.id, site.name, updatedCookie)

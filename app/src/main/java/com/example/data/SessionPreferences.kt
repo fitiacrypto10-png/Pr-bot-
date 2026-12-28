@@ -20,6 +20,10 @@ class SessionPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_IG_CONFIRMED, false)
         set(value) = prefs.edit().putBoolean(KEY_IG_CONFIRMED, value).apply()
 
+    var tiktokConfirmed: Boolean
+        get() = prefs.getBoolean(KEY_TT_CONFIRMED, false)
+        set(value) = prefs.edit().putBoolean(KEY_TT_CONFIRMED, value).apply()
+
     var savedSocialAccountId: Long?
         get() = prefs.getLong(KEY_PR_SOCIAL_ACCOUNT_ID, -1L).takeIf { it > 0L }
         set(value) {
@@ -266,6 +270,7 @@ class SessionPreferences(context: Context) {
         private const val KEY_ACTIVE_BROWSER_SLOT = "active_browser_slot"
         private const val KEY_PR_CONFIRMED = "pr_social_confirmed"
         private const val KEY_IG_CONFIRMED = "instagram_confirmed"
+        private const val KEY_TT_CONFIRMED = "tiktok_confirmed"
         private const val KEY_PR_SOCIAL_ACCOUNT_ID = "pr_social_account_id"
         private const val KEY_PR_MAIN_IG_USERNAME = "pr_main_ig_username"
         private const val KEY_BUBBLE_ENABLED = "bubble_enabled"

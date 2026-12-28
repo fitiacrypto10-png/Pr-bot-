@@ -99,6 +99,8 @@ data class AutoRunnerState(
     val errorsInSession: Int = 0,
     val batchRestRemainingSeconds: Int = 0,
     val igUsername: String? = null,
+    val ttUsername: String? = null,
+    val activeTaskPlatform: String = "instagram",
     val stats: PrSocialStats = PrSocialStats(),
     val lastDetail: String = "Prêt · Cycle 45 tâches (pause 25 min)",
     val pauseReason: String = "",
@@ -144,10 +146,19 @@ class AutoTaskEngine(
     private var runnerJob: Job? = null
     private var accessor: WebViewAccessor? = null
     private var lastLoadedIgUrl: String = ""
+    private var lastLoadedTtUrl: String = ""
     @Volatile
     private var igPageLoadToken: Long = 0L
     @Volatile
+    private var ttPageLoadToken: Long = 0L
+    @Volatile
     private var prPageLoadToken: Long = 0L
+    @Volatile
+    private var activeTaskPlatform: String = "instagram"
+    @Volatile
+    private var igPausedUntilMs: Long = 0L
+    @Volatile
+    private var ttPausedUntilMs: Long = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val scriptCache = mutableMapOf<String, String>()
@@ -162,6 +173,8 @@ class AutoTaskEngine(
     var onPauseAnalysisChanged: ((PrPauseAnalysisSummary) -> Unit)? = null
     var pythonApiClient: PythonApiClient? = null
     var prCookieProvider: (() -> String)? = null
+    var isInstagramConnectedProvider: (() -> Boolean)? = null
+    var isTikTokConnectedProvider: (() -> Boolean)? = null
     @Volatile
     private var lastLatencyMeasureMs: Long = 0L
 
@@ -225,9 +238,15 @@ class AutoTaskEngine(
     }
 
     fun onCookieAccountSwitched(site: SiteTarget) {
-        if (site == SiteTarget.INSTAGRAM || site == SiteTarget.PR_SOCIAL) {
+        if (site == SiteTarget.INSTAGRAM || site == SiteTarget.PR_SOCIAL || site == SiteTarget.TIKTOK) {
             smartTracker.clearAll()
             triedTaskKeys.clear()
+            if (site == SiteTarget.INSTAGRAM || site == SiteTarget.PR_SOCIAL) {
+                igPausedUntilMs = 0L
+            }
+            if (site == SiteTarget.TIKTOK || site == SiteTarget.PR_SOCIAL) {
+                ttPausedUntilMs = 0L
+            }
             syncSmartTimersToState()
         }
     }
@@ -362,6 +381,14 @@ class AutoTaskEngine(
                     refreshIgUsername()
                 }
             }
+            SiteTarget.TIKTOK -> {
+                lastLoadedTtUrl = url
+                ttPageLoadToken++
+                scope.launch {
+                    delay(1200)
+                    refreshTtUsername()
+                }
+            }
             SiteTarget.PR_SOCIAL -> {
                 prPageLoadToken++
                 scope.launch {
@@ -385,6 +412,37 @@ class AutoTaskEngine(
                 }
             }
         }
+    }
+
+    fun refreshTtUsername() {
+        val webView = accessor?.getWebView(SiteTarget.TIKTOK) ?: return
+        scope.launch {
+            val json = evalScriptJson(webView, "tt_whoami.js") ?: return@launch
+            val user = json.optString("username", json.optString("u", "")).trim()
+            if (json.optString("r") == "ok" && user.isNotEmpty()) {
+                val previous = _state.value.ttUsername
+                _state.update { it.copy(ttUsername = user) }
+                if (previous != user) {
+                    log("INFO", "tt_whoami", "TikTok", "Compte TikTok détecté : @$user")
+                }
+            }
+        }
+    }
+
+    private fun hasInstagramConnected(acc: WebViewAccessor): Boolean {
+        if (acc.getWebView(SiteTarget.INSTAGRAM) == null) return false
+        return isInstagramConnectedProvider?.invoke() ?: true
+    }
+
+    private fun hasTikTokConnected(acc: WebViewAccessor): Boolean {
+        if (acc.getWebView(SiteTarget.TIKTOK) == null) return false
+        return isTikTokConnectedProvider?.invoke() ?: false
+    }
+
+    private fun setActivePlatform(platform: String) {
+        val normalized = if (platform == "tiktok") "tiktok" else "instagram"
+        activeTaskPlatform = normalized
+        _state.update { it.copy(activeTaskPlatform = normalized) }
     }
 
     fun refreshPrStats() {
@@ -681,6 +739,7 @@ class AutoTaskEngine(
                     acc.getWebView(SiteTarget.PR_SOCIAL),
                     acc.getWebView(SiteTarget.INSTAGRAM),
                     awake = false,
+                    ttView = acc.getWebView(SiteTarget.TIKTOK),
                 )
             }
         }
@@ -748,6 +807,7 @@ class AutoTaskEngine(
             accessor?.getWebView(SiteTarget.PR_SOCIAL),
             accessor?.getWebView(SiteTarget.INSTAGRAM),
             awake = false,
+            ttView = accessor?.getWebView(SiteTarget.TIKTOK),
         )
         _state.update {
             it.copy(
@@ -766,6 +826,8 @@ class AutoTaskEngine(
     fun clearSessionCounters() {
         triedTaskKeys.clear()
         smartTracker.clearAll()
+        igPausedUntilMs = 0L
+        ttPausedUntilMs = 0L
         _state.update {
             it.copy(
                 completedInSession = 0,
@@ -845,9 +907,17 @@ class AutoTaskEngine(
         // Measure real network latency (ms) right away so Follow/PR verification delays match the user's operator
         refreshLatencyIfStale(force = true)
 
-        // First peek Instagram username & snapshot baseline from /dashboard + /my-tasks (up to 5 pages max) for accurate stats
+        // First peek Instagram & TikTok usernames & snapshot baseline from /dashboard + /my-tasks
         if (acc.getWebView(SiteTarget.INSTAGRAM) != null) {
             refreshIgUsername()
+        }
+        if (hasTikTokConnected(acc)) {
+            refreshTtUsername()
+        }
+        if (!hasInstagramConnected(acc) && hasTikTokConnected(acc)) {
+            setActivePlatform("tiktok")
+        } else {
+            setActivePlatform("instagram")
         }
         val prViewInit = acc.getWebView(SiteTarget.PR_SOCIAL)
         if (prViewInit != null) {
@@ -917,46 +987,77 @@ class AutoTaskEngine(
 
                 val prView = acc.getWebView(SiteTarget.PR_SOCIAL)
                 val igView = acc.getWebView(SiteTarget.INSTAGRAM)
+                val ttView = acc.getWebView(SiteTarget.TIKTOK)
+                val igConnected = hasInstagramConnected(acc)
+                val ttConnected = hasTikTokConnected(acc)
 
-                if (prView == null || igView == null) {
-                    updatePhase(RunnerPhase.PAUSED, "En attente des navigateurs (PR.SOCIAL + Instagram)...")
+                if (prView == null || (!igConnected && !ttConnected)) {
+                    updatePhase(RunnerPhase.PAUSED, "En attente des navigateurs (PR.SOCIAL + Instagram/TikTok)...")
                     delay(1500)
                     continue
                 }
                 syncSmartTimersToState()
-                if (smartTracker.isIgShieldActive()) {
+                val nowMs = System.currentTimeMillis()
+                val igShieldActive = smartTracker.isIgShieldActive()
+                val igAvailableNow = igConnected && !igShieldActive && nowMs >= igPausedUntilMs
+                val ttAvailableNow = ttConnected && nowMs >= ttPausedUntilMs
+
+                if (activeTaskPlatform == "instagram" && !igAvailableNow && ttAvailableNow) {
+                    setActivePlatform("tiktok")
+                    emptyReloadCount = 0
+                    consecutiveScrollOnlyCount = 0
+                    consecutiveNextPageCount = 0
+                    log("INFO", "failover", "PR.SOCIAL", "Instagram indisponible/en pause — bascule sur TikTok (onglet Tous).")
+                } else if (activeTaskPlatform == "tiktok" && !ttAvailableNow && igAvailableNow) {
+                    setActivePlatform("instagram")
+                    emptyReloadCount = 0
+                    consecutiveScrollOnlyCount = 0
+                    consecutiveNextPageCount = 0
+                    log("INFO", "failover", "PR.SOCIAL", "TikTok indisponible/en pause — retour sur Instagram (onglet Tous).")
+                }
+
+                if (activeTaskPlatform == "instagram" && igShieldActive) {
                     val rem = smartTracker.igShieldRemainingSeconds()
                     updatePhase(RunnerPhase.RATE_LIMITED, "🛡️ Bouclier IG actif (${formatCountdownMmSs(rem)})")
                     delay(5000)
                     continue
                 }
-                val followPausedNow = smartTracker.isFollowReviewPaused()
+
+                val isTikTokNow = activeTaskPlatform == "tiktok"
+                val platformLabel = if (isTikTokNow) "TikTok" else "Instagram"
+                val followPausedNow = !isTikTokNow && smartTracker.isFollowReviewPaused()
                 val effAllowFollow = allowFollow && !followPausedNow
                 if (!effAllowFollow && !allowLike) {
+                    if (ttAvailableNow && !isTikTokNow) {
+                        setActivePlatform("tiktok")
+                        log("INFO", "failover", "PR.SOCIAL", "Abonnements IG en vérif. — bascule sur TikTok (onglet Tous).")
+                        continue
+                    }
                     val rem = smartTracker.followReviewRemainingSeconds()
                     updatePhase(RunnerPhase.RATE_LIMITED, "⏳ Abonnements en vérif. (${formatCountdownMmSs(rem)})")
                     delay(3000)
                     continue
                 }
-                keepWebViewsAwake(prView, igView, awake = true)
+                keepWebViewsAwake(prView, igView, awake = true, ttView = ttView)
                 refreshLatencyIfStale(force = false)
 
-                // Sync live mode & Instagram target flags into PR.SOCIAL page context
+                // Sync live mode & target platform strictly inside "Tous" tab on PR.SOCIAL
                 evalRaw(
                     prView,
-                    "window.__pbTargetNetwork = 'instagram'; " +
+                    "window.__pbTargetPlatform = '$activeTaskPlatform'; " +
+                        "window.__pbTargetNetwork = '$activeTaskPlatform'; " +
                         "window.__pbAllowFollow = ${if (effAllowFollow) 1 else 0}; " +
                         "window.__pbAllowLike = ${if (allowLike) 1 else 0}; " +
                         "window.__pbSkipContinue = ${if (skipContinue) 1 else 0}; " +
                         "window.__pbVerifyMode = 'click';"
                 )
 
-                // STEP 1: Fast scan & selection on PR.SOCIAL
+                // STEP 1: Fast scan & selection on PR.SOCIAL (stays on "Tous" tab)
                 val searchLabel = when {
-                    !effAllowFollow && allowLike -> "Recherche J'aime Instagram..."
-                    activeMode == TaskMode.FOLLOW_ONLY -> "Recherche Abonnement Instagram..."
-                    activeMode == TaskMode.LIKE_ONLY -> "Recherche J'aime Instagram..."
-                    else -> "Recherche tâche Instagram..."
+                    !effAllowFollow && allowLike -> "Recherche J'aime $platformLabel..."
+                    activeMode == TaskMode.FOLLOW_ONLY -> "Recherche Abonnement $platformLabel..."
+                    activeMode == TaskMode.LIKE_ONLY -> "Recherche J'aime $platformLabel..."
+                    else -> "Recherche tâche $platformLabel (Tous)..."
                 }
                 updatePhase(RunnerPhase.SELECTING_TASK, searchLabel)
                 acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
@@ -1055,19 +1156,54 @@ class AutoTaskEngine(
                     "pr_pause" -> {
                         val bannerHintRaw = selectRes?.optString("hint", "")?.trim().orEmpty()
                         val pausePlatform = selectRes?.optString("platform", "generic")?.trim().orEmpty()
-                        if (isPauseForOtherPlatform(bannerHintRaw, pausePlatform)) {
+                        if (isPauseForOtherPlatform(bannerHintRaw, pausePlatform, targetPlatform = activeTaskPlatform)) {
                             log(
                                 "INFO",
                                 "auto_select",
                                 "PR.SOCIAL",
-                                "Pause d'une autre plateforme ignorée (hors Instagram) : « ${bannerHintRaw.take(90)} ».",
+                                "Pause d'une autre plateforme ignorée (cible $platformLabel) : « ${bannerHintRaw.take(90)} ».",
                             )
                             delay(600)
                             continue
                         }
+                        val rawSecs = selectRes?.optInt("pauseSeconds", 120)?.coerceAtLeast(1) ?: 120
+                        val durationText = selectRes?.optString("durationText", "")?.takeIf { it.isNotBlank() }
+                            ?: formatCountdownMmSs(rawSecs)
+                        val pauseNow = System.currentTimeMillis()
+                        if (activeTaskPlatform == "instagram") {
+                            igPausedUntilMs = pauseNow + rawSecs * 1000L
+                        } else {
+                            ttPausedUntilMs = pauseNow + rawSecs * 1000L
+                        }
                         emptyReloadCount = 0
                         consecutiveScrollOnlyCount = 0
                         consecutiveNextPageCount = 0
+
+                        val nextPlatform = chooseActivePlatformOnPause(
+                            pausedPlatform = activeTaskPlatform,
+                            igConnected = igConnected && !igShieldActive,
+                            ttConnected = ttConnected,
+                            igPausedUntilMs = igPausedUntilMs,
+                            ttPausedUntilMs = ttPausedUntilMs,
+                            nowMs = pauseNow,
+                        )
+                        if (nextPlatform != null && nextPlatform != activeTaskPlatform) {
+                            val nextLabel = if (nextPlatform == "tiktok") "TikTok" else "Instagram"
+                            setActivePlatform(nextPlatform)
+                            updatePhase(
+                                RunnerPhase.SELECTING_TASK,
+                                "$platformLabel en pause ($durationText) → recherche $nextLabel (onglet Tous)",
+                            )
+                            log(
+                                "WARN",
+                                "failover",
+                                "PR.SOCIAL",
+                                "⏸️ $platformLabel en pause ($durationText) : « ${bannerHintRaw.take(90)} » → bascule automatique vers $nextLabel sans quitter l'onglet Tous.",
+                            )
+                            delay(250)
+                            continue
+                        }
+
                         val keepRunning = handlePrPauseBanner(acc, prView, selectRes)
                         if (!keepRunning) break
                         continue
@@ -1075,11 +1211,38 @@ class AutoTaskEngine(
                     "none" -> {
                         consecutiveScrollOnlyCount = 0
                         consecutiveNextPageCount = 0
+                        val otherAvailable = selectRes?.optInt("otherAvailable", 0) ?: 0
+                        val otherPaused = selectRes?.optBoolean("otherPaused", false) == true
+                        val nowCheck = System.currentTimeMillis()
+                        val otherPlatform = if (activeTaskPlatform == "tiktok") "instagram" else "tiktok"
+                        val otherReady = if (otherPlatform == "tiktok") {
+                            ttConnected && nowCheck >= ttPausedUntilMs && !otherPaused
+                        } else {
+                            igConnected && !igShieldActive && nowCheck >= igPausedUntilMs && !otherPaused
+                        }
+                        if (otherReady && otherAvailable > 0) {
+                            val otherLabel = if (otherPlatform == "tiktok") "TikTok" else "Instagram"
+                            setActivePlatform(otherPlatform)
+                            emptyReloadCount = 0
+                            updatePhase(
+                                RunnerPhase.SELECTING_TASK,
+                                "0 tâche $platformLabel → bascule $otherLabel ($otherAvailable dispo)",
+                            )
+                            log(
+                                "INFO",
+                                "failover",
+                                "PR.SOCIAL",
+                                "Aucune tâche $platformLabel visible — bascule immédiate sur $otherLabel ($otherAvailable tâche(s) sur l'onglet Tous).",
+                            )
+                            delay(180)
+                            continue
+                        }
                         emptyReloadCount++
                         val keepGoing = handleEmptyTasksReload(
                             acc = acc,
                             prView = prView,
                             emptyReloadCount = emptyReloadCount,
+                            platformLabel = platformLabel,
                         )
                         if (!keepGoing) break
                         continue
@@ -1233,8 +1396,8 @@ class AutoTaskEngine(
                     taskKind = panelRes?.optString("k", taskKind) ?: taskKind
                     _state.update { it.copy(currentTaskKind = taskKind) }
 
-                    // STEP 3: Extract target URL from panel (Instagram)
-                    val extractRes = extractTaskTargetUrl(prView)
+                    // STEP 3: Extract target URL from panel (Instagram or TikTok)
+                    val extractRes = extractTaskTargetUrl(prView, activeTaskPlatform)
                     if (extractRes.jumpedToNext) {
                         clearLastSelectedKey(prView, lastSelectedKey)
                         lastSelectedKey = null
@@ -1256,8 +1419,8 @@ class AutoTaskEngine(
                             log("INFO", "auto_link", "PR.SOCIAL", "Bouton Vérifier déjà visible — vérification de la tâche en attente.")
                             pendingDirectVerify = true
                         } else {
-                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Lien Instagram introuvable") }
-                            log("WARN", "auto_link", "PR.SOCIAL", "Aucun lien Instagram trouvé sur la fiche.")
+                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Lien $platformLabel introuvable") }
+                            log("WARN", "auto_link", "PR.SOCIAL", "Aucun lien $platformLabel trouvé sur la fiche.")
                             delay(150)
                             continue
                         }
@@ -1269,6 +1432,8 @@ class AutoTaskEngine(
                             acc = acc,
                             prView = prView,
                             igView = igView,
+                            ttView = ttView,
+                            activePlatform = activeTaskPlatform,
                             resolvedTargetUrl = resolvedTargetUrl,
                             taskKind = taskKind,
                             skippedRetryCountByUrl = skippedRetryCountByUrl,
@@ -1397,17 +1562,25 @@ class AutoTaskEngine(
 
     private suspend fun extractTaskTargetUrl(
         prView: WebView,
+        activePlatform: String = "instagram",
     ): ExtractUrlResult {
-        updatePhase(RunnerPhase.FINDING_LINK, "Extraction du lien Instagram...")
+        val isTt = activePlatform == "tiktok"
+        val label = if (isTt) "TikTok" else "Instagram"
+        updatePhase(RunnerPhase.FINDING_LINK, "Extraction du lien $label...")
+        evalRaw(prView, "window.__pbTargetPlatform = '$activePlatform'; window.__pbTargetNetwork = '$activePlatform';")
         var targetUrl: String? = null
         for (attempt in 1..12) {
             val linkRes = evalScriptJson(prView, "auto_link.js")
             when (linkRes?.optString("r", "none") ?: "none") {
                 "link" -> {
                     val candidate = linkRes?.optString("u", "")?.takeIf { it.isNotBlank() }
-                    val isBlockedCandidate = candidate != null && isBlockedTargetInstagramUrl(candidate)
+                    val isBlockedCandidate = candidate != null && if (isTt) {
+                        isBlockedTargetTikTokUrl(candidate)
+                    } else {
+                        isBlockedTargetInstagramUrl(candidate)
+                    }
                     if (isBlockedCandidate) {
-                        log("WARN", "auto_link", "PR.SOCIAL", "Lien PR.SOCIAL / générique ignoré ($candidate) — attente du vrai profil de la tâche...")
+                        log("WARN", "auto_link", "PR.SOCIAL", "Lien PR.SOCIAL / générique ignoré ($candidate) — attente du vrai profil $label...")
                         delay(150)
                     } else {
                         targetUrl = candidate
@@ -1433,19 +1606,24 @@ class AutoTaskEngine(
     private suspend fun runResolvedTargetBranch(
         acc: WebViewAccessor,
         prView: WebView,
-        igView: WebView,
+        igView: WebView?,
+        ttView: WebView?,
+        activePlatform: String,
         resolvedTargetUrl: String,
         taskKind: String,
         skippedRetryCountByUrl: MutableMap<String, Int>,
     ): TargetBranchResult {
+        val isTt = activePlatform == "tiktok"
+        val expectedSite = if (isTt) SiteTarget.TIKTOK else SiteTarget.INSTAGRAM
         val verdict = DomainWhitelist.validateUrl(resolvedTargetUrl)
-        if (!verdict.isAllowed || verdict.matchedSite != SiteTarget.INSTAGRAM) {
-            onBlockedExternal(SiteTarget.PR_SOCIAL, verdict.host, "Lien extrait hors ${SiteTarget.INSTAGRAM.primaryDomain}")
+        if (!verdict.isAllowed || verdict.matchedSite != expectedSite) {
+            onBlockedExternal(SiteTarget.PR_SOCIAL, verdict.host, "Lien extrait hors ${expectedSite.primaryDomain}")
             _state.update { it.copy(skippedInSession = it.skippedInSession + 1) }
             delay(150)
             return TargetBranchResult()
         }
-        if (isBlockedTargetInstagramUrl(resolvedTargetUrl)) {
+        val blocked = if (isTt) isBlockedTargetTikTokUrl(resolvedTargetUrl) else isBlockedTargetInstagramUrl(resolvedTargetUrl)
+        if (blocked) {
             log("WARN", "auto_link", "PR.SOCIAL", "Profil PR.SOCIAL / générique bloqué : $resolvedTargetUrl")
             _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Lien PR.SOCIAL ignoré") }
             delay(150)
@@ -1457,14 +1635,27 @@ class AutoTaskEngine(
             return TargetBranchResult(shouldBreak = true)
         }
 
-        val outcome = performInstagramTaskAction(
-            acc = acc,
-            prView = prView,
-            igView = igView,
-            igUrl = resolvedTargetUrl,
-            taskKind = taskKind,
-            forceReload = true,
-        )
+        val outcome = if (isTt) {
+            val view = ttView ?: return TargetBranchResult(incrementSkip = true)
+            performTikTokTaskAction(
+                acc = acc,
+                prView = prView,
+                ttView = view,
+                ttUrl = resolvedTargetUrl,
+                taskKind = taskKind,
+                forceReload = true,
+            )
+        } else {
+            val view = igView ?: return TargetBranchResult(incrementSkip = true)
+            performInstagramTaskAction(
+                acc = acc,
+                prView = prView,
+                igView = view,
+                igUrl = resolvedTargetUrl,
+                taskKind = taskKind,
+                forceReload = true,
+            )
+        }
         return when (outcome) {
             TaskExecutionOutcome.SUCCESS -> {
                 skippedRetryCountByUrl.remove(resolvedTargetUrl)
@@ -1670,6 +1861,7 @@ class AutoTaskEngine(
         acc: WebViewAccessor,
         prView: WebView,
         emptyReloadCount: Int,
+        platformLabel: String = "Instagram",
     ): Boolean {
         val ranStatsSync = if (tasksSinceMyTasksSync > 0 || emptyReloadCount % 12 == 1) {
             syncStatsFromMyTasks(acc, prView, setAsBaseline = false)
@@ -1681,11 +1873,11 @@ class AutoTaskEngine(
         if (!currentCoroutineContext().isActive || !_state.value.isRunning) return false
 
         val backoffSec = if (ranStatsSync) 1 else 3
-        log("INFO", "auto_select", "PR.SOCIAL", "Aucune tâche Instagram restante — actualisation automatique dans ${backoffSec}s.")
+        log("INFO", "auto_select", "PR.SOCIAL", "Aucune tâche $platformLabel restante — actualisation automatique dans ${backoffSec}s.")
         for (sec in backoffSec downTo 1) {
             awaitIfPaused()
             if (!currentCoroutineContext().isActive || !_state.value.isRunning) return false
-            updatePhase(RunnerPhase.NO_TASKS, "Aucune tâche · nouvelle vérif. dans ${sec}s")
+            updatePhase(RunnerPhase.NO_TASKS, "Aucune tâche $platformLabel · nouvelle vérif. dans ${sec}s")
             delay(1000)
         }
         if (!currentCoroutineContext().isActive || !_state.value.isRunning) return false
@@ -2057,6 +2249,133 @@ class AutoTaskEngine(
                 acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
                 delay(350)
                 return TaskExecutionOutcome.SKIPPED
+            }
+        }
+    }
+
+    private suspend fun performTikTokTaskAction(
+        acc: WebViewAccessor,
+        prView: WebView,
+        ttView: WebView,
+        ttUrl: String,
+        taskKind: String,
+        forceReload: Boolean,
+    ): TaskExecutionOutcome {
+        val currentKey = normalizeIgUrlKey(lastLoadedTtUrl)
+        val targetKey = normalizeIgUrlKey(ttUrl)
+        val needLoad = forceReload || currentKey.isEmpty() || targetKey.isEmpty() || currentKey != targetKey
+
+        updatePhase(RunnerPhase.LOADING_INSTAGRAM, "Chargement TikTok : ${ttUrl.removePrefix("https://www.")}")
+        _state.update { it.copy(currentTargetUrl = ttUrl) }
+
+        val isFollowTask = taskKind != "like"
+        val actionScript = if (isFollowTask) "tt_follow.js" else "tt_like.js"
+        val stateScript = if (isFollowTask) "tt_state.js" else "tt_like_state.js"
+        val expectedConfirmed = if (isFollowTask) "following" else "liked"
+        val loadTimings = currentAdaptiveTimings()
+        val msLabel = _state.value.networkLatencyMs?.let { "$it ms" } ?: "auto"
+
+        if (needLoad) {
+            val tokenBeforeLoad = ttPageLoadToken
+            acc.loadUrl(SiteTarget.TIKTOK, ttUrl)
+            acc.switchVisibleSite(SiteTarget.TIKTOK)
+            var waited = 0
+            while (ttPageLoadToken == tokenBeforeLoad && waited < loadTimings.igPageLoadTimeoutMs) {
+                awaitIfPaused()
+                if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+                    return TaskExecutionOutcome.SKIPPED
+                }
+                if (waited > 0 && waited % 2_000 == 0) {
+                    keepWebViewsAwake(prView, null, awake = true, ttView = ttView)
+                }
+                if (waited >= 1_500 && waited % 1_000 == 0) {
+                    val progress = readWebViewProgress(ttView)
+                    val elapsedSec = waited / 1000
+                    updatePhase(
+                        RunnerPhase.LOADING_INSTAGRAM,
+                        "Chargement TikTok (${elapsedSec}s · $progress% · $msLabel)...",
+                    )
+                }
+                delay(250)
+                waited += 250
+            }
+            delay(if (isFollowTask) 550 else 750)
+        } else {
+            acc.switchVisibleSite(SiteTarget.TIKTOK)
+            keepWebViewsAwake(prView, null, awake = true, ttView = ttView)
+            delay(300)
+        }
+
+        updatePhase(
+            RunnerPhase.EXECUTING_IG_ACTION,
+            if (isFollowTask) "Abonnement TikTok..." else "Exécution J'aime TikTok...",
+        )
+
+        var actionRes = evalScriptJson(ttView, actionScript)
+        var actionCode = actionRes?.optString("r", "none") ?: "none"
+
+        val renderStartMs = SystemClock.elapsedRealtime()
+        val renderDeadlineMs = renderStartMs + loadTimings.igRenderWaitTimeoutMs
+        while ((actionCode == "none" || actionCode == "error") && SystemClock.elapsedRealtime() < renderDeadlineMs) {
+            awaitIfPaused()
+            if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+                return TaskExecutionOutcome.SKIPPED
+            }
+            delay(loadTimings.igRenderPollIntervalMs)
+            actionRes = evalScriptJson(ttView, actionScript)
+            actionCode = actionRes?.optString("r", "none") ?: "none"
+        }
+
+        return when (actionCode) {
+            "login" -> {
+                ttPausedUntilMs = System.currentTimeMillis() + 5 * 60_000L
+                updatePhase(RunnerPhase.NEEDS_LOGIN, "Session TikTok expirée — reconnexion requise")
+                log("WARN", actionScript, "TikTok", "Session TikTok expirée — pause TikTok 5 min.")
+                acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                TaskExecutionOutcome.NEEDS_LOGIN
+            }
+            "not_found" -> {
+                log("WARN", actionScript, "TikTok", "Compte ou vidéo TikTok introuvable — tâche ignorée.")
+                acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                delay(250)
+                cancelCurrentPrTask(prView)
+                delay(300)
+                TaskExecutionOutcome.SKIPPED
+            }
+            "already" -> {
+                log("INFO", actionScript, "TikTok", "Action TikTok déjà effectuée ($taskKind) — retour PR.SOCIAL.")
+                delay(1800)
+                TaskExecutionOutcome.SUCCESS
+            }
+            "clicked" -> {
+                updatePhase(RunnerPhase.CONFIRMING_IG_ACTION, "Confirmation de l'action TikTok...")
+                delay(loadTimings.initialConfirmDelayMs.coerceAtLeast(1200L))
+                var confirmed = false
+                for (poll in 1..4) {
+                    val stateRes = evalScriptJson(ttView, stateScript)
+                    val code = stateRes?.optString("r", "none") ?: "none"
+                    if (code == expectedConfirmed || (isFollowTask && code == "requested")) {
+                        confirmed = true
+                        break
+                    }
+                    delay(loadTimings.pollIntervalMs.coerceAtLeast(600L))
+                }
+                if (confirmed) {
+                    lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
+                    log("INFO", stateScript, "TikTok", "Action TikTok confirmée ($taskKind · $msLabel).")
+                    TaskExecutionOutcome.SUCCESS
+                } else {
+                    log("WARN", stateScript, "TikTok", "Action TikTok non confirmée — tâche ignorée sans annulation.")
+                    acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                    delay(300)
+                    TaskExecutionOutcome.SKIPPED
+                }
+            }
+            else -> {
+                log("WARN", actionScript, "TikTok", "Bouton TikTok introuvable ($actionCode) — tâche ignorée sans annulation.")
+                acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                delay(300)
+                TaskExecutionOutcome.SKIPPED
             }
         }
     }
@@ -2991,9 +3310,9 @@ class AutoTaskEngine(
         }
     }
 
-    private fun keepWebViewsAwake(prView: WebView?, igView: WebView?, awake: Boolean) {
+    private fun keepWebViewsAwake(prView: WebView?, igView: WebView?, awake: Boolean, ttView: WebView? = null) {
         mainHandler.post {
-            listOfNotNull(prView, igView).forEach { wv ->
+            listOfNotNull(prView, igView, ttView).forEach { wv ->
                 (wv as? RestrictedWebViewFactory.KeepAliveWebView)?.keepAwakeInBackground = awake
                 if (awake) {
                     try {
@@ -3119,19 +3438,57 @@ class AutoTaskEngine(
         }
 
         fun isNonInstagramPauseHint(hint: String, platform: String = "generic"): Boolean {
-            return isPauseForOtherPlatform(hint = hint, platform = platform)
+            return isPauseForOtherPlatform(hint = hint, platform = platform, targetPlatform = "instagram")
+        }
+
+        fun chooseActivePlatformOnPause(
+            pausedPlatform: String,
+            igConnected: Boolean,
+            ttConnected: Boolean,
+            igPausedUntilMs: Long,
+            ttPausedUntilMs: Long,
+            nowMs: Long,
+        ): String? {
+            val igReady = igConnected && nowMs >= igPausedUntilMs
+            val ttReady = ttConnected && nowMs >= ttPausedUntilMs
+            return when (pausedPlatform.lowercase()) {
+                "instagram" -> when {
+                    ttReady -> "tiktok"
+                    igReady -> "instagram"
+                    else -> null
+                }
+                "tiktok" -> when {
+                    igReady -> "instagram"
+                    ttReady -> "tiktok"
+                    else -> null
+                }
+                else -> when {
+                    igReady -> "instagram"
+                    ttReady -> "tiktok"
+                    else -> null
+                }
+            }
         }
 
         fun isPauseForOtherPlatform(
             hint: String,
             platform: String = "generic",
+            targetPlatform: String = "instagram",
         ): Boolean {
             if (platform.equals("other", ignoreCase = true)) return true
+            val isTikTokTarget = targetPlatform.equals("tiktok", ignoreCase = true)
 
-            val otherRe = Regex(
-                """\b(?:twitter|tik\s*tok|you\s*tube|face\s*book|snap\s*chat|tele\s*gram|threads|linked\s*in|reddit|pinterest|discord|spotify|twitch|vk(?:ontakte)?|rumble|kick)\b|𝕏""",
-                RegexOption.IGNORE_CASE,
-            )
+            val otherRe = if (isTikTokTarget) {
+                Regex(
+                    """\b(?:instagram|twitter|you\s*tube|face\s*book|snap\s*chat|tele\s*gram|threads|linked\s*in|reddit|pinterest|discord|spotify|twitch|vk(?:ontakte)?|rumble|kick)\b|𝕏""",
+                    RegexOption.IGNORE_CASE,
+                )
+            } else {
+                Regex(
+                    """\b(?:twitter|tik\s*tok|you\s*tube|face\s*book|snap\s*chat|tele\s*gram|threads|linked\s*in|reddit|pinterest|discord|spotify|twitch|vk(?:ontakte)?|rumble|kick)\b|𝕏""",
+                    RegexOption.IGNORE_CASE,
+                )
+            }
             val hasDelimitedX = Regex(
                 """(?:^|[·•|:\-/(,\s])X(?=\s*(?:[·•|:\-/),]|$|\(|limite|limit|pause|abonnements?|j['’]aime|follow|like|comment|post|repost|retweet|t[âa]ches?|tasks?))""",
                 RegexOption.IGNORE_CASE,
@@ -3146,9 +3503,11 @@ class AutoTaskEngine(
                 return true
             }
 
-            // STRICT INSTAGRAM-ONLY ALLOWLIST:
-            // Only accept a pause banner when Instagram is explicitly confirmed either by the JS icon/section
-            // detector (platform == "instagram") or by explicit "Instagram"/"IG" text in the banner hint.
+            // STRICT ALLOWLIST: only accept when the active target platform is explicitly confirmed.
+            if (isTikTokTarget) {
+                if (platform.equals("tiktok", ignoreCase = true)) return false
+                return !Regex("""\btik\s*tok\b""", RegexOption.IGNORE_CASE).containsMatchIn(hint)
+            }
             if (platform.equals("instagram", ignoreCase = true)) {
                 return false
             }
@@ -3209,6 +3568,41 @@ class AutoTaskEngine(
             "static",
             "stories",
         )
+
+        private val BLOCKED_TARGET_TT_SEGMENTS = setOf(
+            "login",
+            "signup",
+            "explore",
+            "foryou",
+            "following",
+            "friends",
+            "messages",
+            "upload",
+            "live",
+            "search",
+            "legal",
+            "about",
+            "privacy",
+            "terms",
+            "support",
+            "help",
+        )
+
+        fun isBlockedTargetTikTokUrl(url: String): Boolean {
+            val trimmed = url.trim().lowercase()
+            if (trimmed.isEmpty()) return true
+            val path = trimmed
+                .replace(Regex("""^https?://[^/]+"""), "")
+                .substringBefore('?')
+                .substringBefore('#')
+                .trim('/')
+            if (path.isEmpty()) return true
+            val parts = path.split('/').filter { it.isNotEmpty() }
+            if (parts.isEmpty()) return true
+            val first = parts[0]
+            if (first in BLOCKED_TARGET_TT_SEGMENTS) return true
+            return false
+        }
 
         fun isBlockedTargetInstagramUrl(url: String): Boolean {
             val trimmed = url.trim().lowercase()

@@ -116,6 +116,7 @@ import com.example.ui.theme.PrSocialBlue
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.WarnAmber
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
@@ -357,6 +358,7 @@ fun FloatingAssistantBubbleOverlay(
         runner.isRunning -> EmeraldPrimary
         runner.phase == RunnerPhase.NO_TASKS || runner.phase == RunnerPhase.COMPLETED -> WarnAmber
         activeSite == SiteTarget.INSTAGRAM -> InstagramMagenta
+        activeSite == SiteTarget.TIKTOK -> TikTokCyan
         else -> PrSocialBlue
     }
 
@@ -1311,6 +1313,13 @@ private fun BubbleQuickControlPanel(
                     accent = InstagramMagenta,
                     selected = activeSite == SiteTarget.INSTAGRAM,
                     onClick = { onSwitchSite(SiteTarget.INSTAGRAM) },
+                    modifier = Modifier.weight(1f),
+                )
+                QuickSitePill(
+                    label = "TikTok",
+                    accent = TikTokCyan,
+                    selected = activeSite == SiteTarget.TIKTOK,
+                    onClick = { onSwitchSite(SiteTarget.TIKTOK) },
                     modifier = Modifier.weight(1f),
                 )
             }

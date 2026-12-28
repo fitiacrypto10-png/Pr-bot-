@@ -61,10 +61,15 @@
       }
     }
 
-    var otherNetworkRe = /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
+    var targetPlatform = String(window.__pbTargetPlatform || 'instagram').toLowerCase() === 'tiktok' ? 'tiktok' : 'instagram';
+    var nonIgNonTtRe = /\b(?:You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
+    var otherNetworkRe = targetPlatform === 'tiktok'
+      ? /\b(?:Instagram|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i
+      : /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
     var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Aimer)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏 ]+/i;
     var igTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
-    var targetTaskTitleRe = igTaskTitleRe;
+    var ttTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|vid[ée]o)\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
+    var targetTaskTitleRe = targetPlatform === 'tiktok' ? ttTaskTitleRe : igTaskTitleRe;
     var screenshotTaskRe = /Ajoutez une capture d['’][ée]cran|Ajouter une capture|Upload(?: a)? screenshot|Add(?: a)? screenshot|screenshot required/i;
 
     function findSheetClose(root) {
@@ -150,8 +155,12 @@
       return fm ? fm[0] : '';
     }
 
-    var otherNetworkIconRe = /\b(?:tik\s*tok|you\s*tube|youtu\.be|face\s*book|fb\.com|fb\.watch|twitter|x\.com|t\.me|tele\s*gram|threads|snap\s*chat|linked\s*in|reddit|pinterest|discord|spotify|twitch|vkontakte|vk\.com|rumble|kick)\b/i;
+    var otherNetworkIconRe = targetPlatform === 'tiktok'
+      ? /\b(?:instagram|ig_icon|insta|you\s*tube|youtu\.be|face\s*book|fb\.com|fb\.watch|twitter|x\.com|t\.me|tele\s*gram|threads|snap\s*chat|linked\s*in|reddit|pinterest|discord|spotify|twitch|vkontakte|vk\.com|rumble|kick)\b/i
+      : /\b(?:tik\s*tok|you\s*tube|youtu\.be|face\s*book|fb\.com|fb\.watch|twitter|x\.com|t\.me|tele\s*gram|threads|snap\s*chat|linked\s*in|reddit|pinterest|discord|spotify|twitch|vkontakte|vk\.com|rumble|kick)\b/i;
+    var nonIgNonTtIconRe = /\b(?:you\s*tube|youtu\.be|face\s*book|fb\.com|fb\.watch|twitter|x\.com|t\.me|tele\s*gram|threads|snap\s*chat|linked\s*in|reddit|pinterest|discord|spotify|twitch|vkontakte|vk\.com|rumble|kick)\b/i;
     var instagramIconRe = /\b(?:instagram|ig_icon|insta)\b|instagram\.com/i;
+    var tiktokIconRe = /\b(?:tik\s*tok|tt_icon|douyin)\b|tiktok\.com/i;
     var lockedHighRewardRe = /R[ée]mun[ée]ration plus [ée]lev[ée]e|d[ée]bloqu[ée]es? au niveau|Higher reward|unlocked at level/i;
 
     function collectElementMarkers(el) {
@@ -230,16 +239,19 @@
       var titleText = titleMatch ? titleMatch[0] : '';
       var markers = collectElementMarkers(target);
 
-      // Explicit other-network title or icon/href/metadata ALWAYS disqualifies the card!
-      if (titleText && otherNetworkRe.test(titleText)) return 'other';
-      if (otherNetworkIconRe.test(markers) && !instagramIconRe.test(titleText)) return 'other';
-      if (otherNetworkIconRe.test(cardText) && !instagramIconRe.test(titleText)) return 'other';
-      if (otherNetworkRe.test(cardText) && !targetTaskTitleRe.test(cardText)) return 'other';
+      // Explicit non-IG/non-TT network title or icon ALWAYS disqualifies the card!
+      if (titleText && nonIgNonTtRe.test(titleText)) return 'other';
+      if (nonIgNonTtIconRe.test(markers) && !instagramIconRe.test(titleText) && !tiktokIconRe.test(titleText)) return 'other';
+      if (nonIgNonTtIconRe.test(cardText) && !instagramIconRe.test(titleText) && !tiktokIconRe.test(titleText)) return 'other';
 
-      // Positive Instagram detection by title OR card icon/metadata/gradient
-      if (targetTaskTitleRe.test(titleText || cardText)) {
-        if (otherNetworkIconRe.test(markers) && !instagramIconRe.test(markers) && !hasInstagramGradientIcon(target)) {
-          return 'other';
+      // Explicit TikTok detection (title OR icon/metadata)
+      if (ttTaskTitleRe.test(titleText || cardText)) return 'tiktok';
+      if (tiktokIconRe.test(markers) && !instagramIconRe.test(markers)) return 'tiktok';
+
+      // Explicit Instagram detection (title OR icon/metadata/gradient)
+      if (igTaskTitleRe.test(titleText || cardText)) {
+        if (tiktokIconRe.test(markers) && !instagramIconRe.test(markers) && !hasInstagramGradientIcon(target)) {
+          return 'tiktok';
         }
         return 'instagram';
       }
@@ -470,19 +482,23 @@
         var cCard = findTaskCard(cBtn);
         var cCardText = cCard ? (cCard.innerText || '').replace(/\s+/g, ' ').trim() : cLbl;
         var cPlatform = detectCardPlatform(cCard, cBtn);
-        if (cPlatform !== 'instagram' || screenshotTaskRe.test(cCardText)) {
-          continue; // Never reopen YouTube / TikTok / X / LinkedIn / locked / screenshot tasks!
+        if (cPlatform !== targetPlatform || screenshotTaskRe.test(cCardText)) {
+          continue; // Never reopen unwanted network / locked / screenshot tasks!
         }
         var cTitleMatch = cCardText.match(anyTaskTitleRe);
         var cTitle = cTitleMatch ? cTitleMatch[0] : cCardText;
-        var cIsFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(cTitle);
-        var cIsLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(cTitle) && !cIsFollow;
+        var cIsFollow = targetPlatform === 'tiktok'
+          ? /(?:Abonnement|Follow)\s+(?:(?:[àa]\s+(?:un|une)\s+compte\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(cTitle)
+          : /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(cTitle);
+        var cIsLike = targetPlatform === 'tiktok'
+          ? /(?:J['’]aime|Like)\s+(?:(?:une\s+vid[ée]o\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(cTitle) && !cIsFollow
+          : /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(cTitle) && !cIsFollow;
         if ((!cIsFollow && !cIsLike) || (cIsFollow && !contAllowFollow) || (cIsLike && !contAllowLike)) {
           continue;
         }
         window.__pbCancelOther = 0;
         scrollAndClick(cBtn);
-        return JSON.stringify({ r: 'continue', k: cIsLike ? 'like' : 'follow' });
+        return JSON.stringify({ r: 'continue', k: cIsLike ? 'like' : 'follow', platform: targetPlatform });
       }
     }
 
@@ -544,14 +560,14 @@
       return /\binstagram\b|\big\b/i.test(String(raw || ''));
     }
 
-    function isTargetPlatformText(raw) {
-      return isInstagramText(raw);
+    function isTikTokText(raw) {
+      return /\btik\s*tok\b/i.test(String(raw || ''));
     }
 
     function isOtherPlatformText(raw) {
       var s = String(raw || '');
       if (!s) return false;
-      var namedRe = /\b(?:twitter|tik\s*tok|you\s*tube|face\s*book|snap\s*chat|tele\s*gram|threads|linked\s*in|reddit|pinterest|discord|spotify|twitch|vkontakte|rumble|kick)\b/i;
+      var namedRe = /\b(?:twitter|you\s*tube|face\s*book|snap\s*chat|tele\s*gram|threads|linked\s*in|reddit|pinterest|discord|spotify|twitch|vkontakte|rumble|kick)\b/i;
       if (namedRe.test(s)) {
         return true;
       }
@@ -568,13 +584,65 @@
       return false;
     }
 
+    function parseFutureDatePause(raw) {
+      var s = String(raw || '').replace(/\s+/g, ' ').trim();
+      var months = {
+        'janv': 0, 'jan': 0, 'janvier': 0, 'january': 0,
+        'fevr': 1, 'fev': 1, 'fevrier': 1, 'feb': 1, 'february': 1,
+        'mars': 2, 'mar': 2, 'march': 2,
+        'avr': 3, 'avril': 3, 'apr': 3, 'april': 3,
+        'mai': 4, 'may': 4,
+        'juin': 5, 'jun': 5, 'june': 5,
+        'juil': 6, 'juillet': 6, 'jul': 6, 'july': 6,
+        'aout': 7, 'aug': 7, 'august': 7,
+        'sept': 8, 'sep': 8, 'septembre': 8, 'september': 8,
+        'oct': 9, 'octobre': 9, 'october': 9,
+        'nov': 10, 'novembre': 10, 'november': 10,
+        'dec': 11, 'decembre': 11, 'december': 11
+      };
+      var norm = s.normalize ? s.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : s;
+      var dm = norm.match(/(?:jusqu['’]?\s*au|avant\s+le|until|before)\s+(\d{1,2})\s+([a-z]{3,10})\.?(?:[\s,]+(?:a\s+)?(\d{1,2})[:h](\d{2}))?/i);
+      if (dm) {
+        var day = parseInt(dm[1], 10);
+        var monKey = String(dm[2] || '').toLowerCase().replace(/\.$/, '');
+        var monIdx = months.hasOwnProperty(monKey) ? months[monKey] : -1;
+        if (monIdx >= 0 && day >= 1 && day <= 31) {
+          var now = new Date();
+          var target = new Date(now.getFullYear(), monIdx, day, dm[3] ? parseInt(dm[3], 10) : 9, dm[4] ? parseInt(dm[4], 10) : 0, 0, 0);
+          if (target.getTime() < now.getTime() - 3600000) {
+            target.setFullYear(now.getFullYear() + 1);
+          }
+          var diffSec = Math.round((target.getTime() - now.getTime()) / 1000);
+          if (diffSec > 0) {
+            return { secs: Math.min(diffSec, 14 * 24 * 3600), text: dm[0].trim() };
+          }
+        }
+      }
+      var bare = norm.match(/(?:jusqu['’]?\s*au|avant\s+le|until|before)\s+(?:le\s+)?(\d{1,2})(?:[\s,]+(?:a\s+)?(\d{1,2})[:h](\d{2}))?(?!\s*(?:h|min|s|sec))/i);
+      if (bare) {
+        var bDay = parseInt(bare[1], 10);
+        if (bDay >= 1 && bDay <= 31) {
+          var bNow = new Date();
+          var bTarget = new Date(bNow.getFullYear(), bNow.getMonth(), bDay, bare[2] ? parseInt(bare[2], 10) : 9, bare[3] ? parseInt(bare[3], 10) : 0, 0, 0);
+          if (bTarget.getTime() < bNow.getTime() - 3600000) {
+            bTarget.setMonth(bNow.getMonth() + 1);
+          }
+          var bDiff = Math.round((bTarget.getTime() - bNow.getTime()) / 1000);
+          if (bDiff > 0) {
+            return { secs: Math.min(bDiff, 14 * 24 * 3600), text: bare[0].trim() };
+          }
+        }
+      }
+      return null;
+    }
+
     function isInsidePlatformTabStrip(el) {
       var cur = el;
       for (var i = 0; i < 4 && cur; i++) {
         var tag = (cur.tagName || '').toLowerCase();
         if (tag === 'button' || tag === 'a' || (cur.getAttribute && cur.getAttribute('role') === 'tab')) {
           var t = (cur.innerText || cur.textContent || '').replace(/\s+/g, ' ').trim();
-          if (t.length <= 28 && !/Une pause pour prot|Limite (?:horaire|journali)/i.test(t)) {
+          if (t.length <= 28 && !/Une pause pour prot|Limite (?:horaire|journali)|en pause jusqu|avant le \d/i.test(t)) {
             return true;
           }
         }
@@ -583,8 +651,8 @@
       return false;
     }
 
-    function detectPrPauseBanner() {
-      var headlineRe = /Une pause pour prot[ée]ger vos comptes|Limite horaire atteinte|Limite journali[èe]re atteinte|pause to protect your accounts|hourly limit reached|daily limit reached/i;
+    function detectPrPauseBanner(wantedPlatform) {
+      var headlineRe = /Une pause pour prot[ée]ger vos comptes|Limite horaire atteinte|Limite journali[èe]re atteinte|sont en pause jusqu['’]|est en pause jusqu['’]|t[âa]ches? .* en pause|ne pouvez pas (?:encore )?faire de t[âa]ches? avant|pause to protect your accounts|hourly limit reached|daily limit reached|tasks? (?:are |is )?paused until|cannot do tasks? (?:yet )?before/i;
       var stopExpandRe = /\$\s*\d+[.,]\d+|(?:Commentaire|Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+(?:Instagram|X|Twitter|TikTok|YouTube|Facebook|Snapchat|Telegram)|il y a\s+\d+\s*(?:min|h|heure|jour|sec)|\bago\b/i;
       var multiNetworkHeaderRe = /Tous les r[ée]seaux|All networks/i;
 
@@ -595,7 +663,7 @@
         if (!vis(el)) continue;
         if (isInsidePlatformTabStrip(el)) continue;
         var txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
-        if (txt.length < 18 || txt.length > 260) continue;
+        if (txt.length < 18 || txt.length > 520) continue;
         if (headlineRe.test(txt)) {
           candidates.push({ el: el, len: txt.length });
         }
@@ -611,7 +679,7 @@
           var par = card.parentElement;
           if (!par || par === document.body || par === document.documentElement) break;
           var pt = (par.innerText || '').replace(/\s+/g, ' ').trim();
-          if (pt.length > 260 || stopExpandRe.test(pt) || multiNetworkHeaderRe.test(pt)) break;
+          if (pt.length > 520 || stopExpandRe.test(pt) || multiNetworkHeaderRe.test(pt)) break;
           card = par;
         }
         if (seenCards.indexOf(card) >= 0) continue;
@@ -619,77 +687,74 @@
 
         var cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
         var cardMarkers = collectElementMarkers(card);
-        var cardHasTarget = isTargetPlatformText(cardText)
-          || instagramIconRe.test(cardMarkers)
-          || hasInstagramGradientIcon(card);
-        var cardHasOther = isOtherPlatformText(cardText)
-          || otherNetworkIconRe.test(cardMarkers)
-          || otherNetworkIconRe.test(cardText);
+        var hasIg = isInstagramText(cardText) || instagramIconRe.test(cardMarkers) || hasInstagramGradientIcon(card);
+        var hasTt = isTikTokText(cardText) || tiktokIconRe.test(cardMarkers);
+        var hasOther = isOtherPlatformText(cardText) || nonIgNonTtIconRe.test(cardMarkers) || nonIgNonTtIconRe.test(cardText);
 
-        // HARD FILTER 1: Any mention/icon of X/Twitter/YouTube/TikTok/etc. disqualifies this pause card.
-        if (cardHasOther) {
-          continue;
-        }
+        // HARD FILTER 1: Any mention/icon of X/Twitter/YouTube/VK/etc. disqualifies this pause card.
+        if (hasOther) continue;
 
-        // Inspect up to 3 short ancestor section wrappers (never crossing "Tous les réseaux" or task prices)
-        // in case the platform icon or label sits just outside the inner alert box.
+        // Inspect short ancestor wrappers if icon/label sits just outside the inner alert box
         var anc = card.parentElement;
         var blockedByAncestor = false;
         for (var ad = 0; ad < 3 && anc && anc !== document.body && anc !== document.documentElement; ad++) {
           var ancTxt = (anc.innerText || '').replace(/\s+/g, ' ').trim();
-          if (ancTxt.length > 420 || multiNetworkHeaderRe.test(ancTxt) || stopExpandRe.test(ancTxt)) break;
+          if (ancTxt.length > 620 || multiNetworkHeaderRe.test(ancTxt) || stopExpandRe.test(ancTxt)) break;
           var ancMarkers = collectElementMarkers(anc);
-          var ancHasOther = isOtherPlatformText(ancTxt)
-            || otherNetworkIconRe.test(ancMarkers)
-            || otherNetworkIconRe.test(ancTxt);
-          var ancHasTarget = isTargetPlatformText(ancTxt)
-            || instagramIconRe.test(ancMarkers)
-            || hasInstagramGradientIcon(anc);
-          if (ancHasOther && !cardHasTarget) {
+          var ancOther = isOtherPlatformText(ancTxt) || nonIgNonTtIconRe.test(ancMarkers) || nonIgNonTtIconRe.test(ancTxt);
+          var ancIg = isInstagramText(ancTxt) || instagramIconRe.test(ancMarkers) || hasInstagramGradientIcon(anc);
+          var ancTt = isTikTokText(ancTxt) || tiktokIconRe.test(ancMarkers);
+          if (ancOther && !hasIg && !hasTt) {
             blockedByAncestor = true;
             break;
           }
-          if (!cardHasTarget && ancHasTarget && !ancHasOther) {
-            cardHasTarget = true;
+          if (!hasIg && !hasTt && !ancOther) {
+            if (ancIg) hasIg = true;
+            if (ancTt) hasTt = true;
           }
           anc = anc.parentElement;
         }
-        if (blockedByAncestor) {
-          continue;
-        }
+        if (blockedByAncestor) continue;
 
-        // HARD FILTER 2 (STRICT INSTAGRAM-ONLY):
-        // Never treat an unidentified/generic pause banner in "Tous" as Instagram —
-        // X (Twitter), YouTube, TikTok and others often show generic banners or icon-only badges.
-        if (!cardHasTarget) {
-          continue;
-        }
+        var bannerPlatform = (hasIg && !hasTt) ? 'instagram' : (hasTt && !hasIg) ? 'tiktok' : '';
+        if (!bannerPlatform) continue;
+        if (wantedPlatform && bannerPlatform !== wantedPlatform) continue;
 
         var secs = 0;
         var durationSource = 'fallback';
         var durationText = '';
 
-        // 1. Priorite absolue : petit badge horloge autonome (ex: "2 min", "15 min", "1 h 10 min").
-        var inner = card.querySelectorAll('span, small, strong, b, div, time');
-        for (var bi = 0; bi < inner.length; bi++) {
-          var bEl = inner[bi];
-          if (!vis(bEl)) continue;
-          if (bEl.children && bEl.children.length > 2) continue;
-          var bTxt = (bEl.innerText || bEl.textContent || '').replace(/\s+/g, ' ').trim();
-          if (!bTxt || bTxt.length > 28) continue;
-          var hasClockIcon = !!(bEl.querySelector && bEl.querySelector('svg'))
-            || /[⏱⏰⏳]/.test(bTxt)
-            || !!(bEl.parentElement && bEl.parentElement.querySelector && bEl.parentElement.querySelector('svg'));
-          var parsedBadge = parseStrictDuration(bTxt, hasClockIcon);
-          if (parsedBadge > 0) {
-            secs = parsedBadge;
-            durationSource = 'badge';
-            durationText = bTxt;
-            break;
+        // 0. Priorite absolue aux dates longues ("jusqu'au 4 janv., 08:25", "avant le 13")
+        var futureDate = parseFutureDatePause(cardText);
+        if (futureDate && futureDate.secs > 0) {
+          secs = futureDate.secs;
+          durationSource = 'date';
+          durationText = futureDate.text;
+        }
+
+        // 1. Badge horloge autonome (ex: "2 min", "15 min", "1 h 10 min").
+        if (secs <= 0) {
+          var inner = card.querySelectorAll('span, small, strong, b, div, time');
+          for (var bi = 0; bi < inner.length; bi++) {
+            var bEl = inner[bi];
+            if (!vis(bEl)) continue;
+            if (bEl.children && bEl.children.length > 2) continue;
+            var bTxt = (bEl.innerText || bEl.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!bTxt || bTxt.length > 28) continue;
+            var hasClockIcon = !!(bEl.querySelector && bEl.querySelector('svg'))
+              || /[⏱⏰⏳]/.test(bTxt)
+              || !!(bEl.parentElement && bEl.parentElement.querySelector && bEl.parentElement.querySelector('svg'));
+            var parsedBadge = parseStrictDuration(bTxt, hasClockIcon);
+            if (parsedBadge > 0) {
+              secs = parsedBadge;
+              durationSource = 'badge';
+              durationText = bTxt;
+              break;
+            }
           }
         }
 
-        // 2. Fallback cible : phrases explicites de duree apres suppression des limites ("atteinte: 50", "200 tâches", "il y a X min").
+        // 2. Fallback cible : phrases explicites de duree.
         if (secs <= 0) {
           var cleaned = cardText
             .replace(/(?:atteinte|reached|limit(?:e)?)\s*[:·\-]?\s*\d+/gi, ' ')
@@ -741,7 +806,7 @@
         return {
           pauseSeconds: secs,
           scope: scope,
-          platform: 'instagram',
+          platform: bannerPlatform,
           durationSource: durationSource,
           durationText: durationText,
           hint: cardText.slice(0, 140)
@@ -751,7 +816,8 @@
       return null;
     }
 
-    var prPause = detectPrPauseBanner();
+    var prPause = detectPrPauseBanner(targetPlatform);
+    var otherPlatformPause = detectPrPauseBanner(targetPlatform === 'tiktok' ? 'instagram' : 'tiktok');
     if (prPause) {
       if (prPause.scope === 'all' || (prPause.scope === 'follow' && !allowLike) || (prPause.scope === 'like' && !allowFollow)) {
         return JSON.stringify({
@@ -840,14 +906,20 @@
       window.__pbSorted = 1;
     }
 
-    var reFollow = /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i;
-    var reLike = /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i;
+    var reFollow = targetPlatform === 'tiktok'
+      ? /(?:Abonnement|Follow)\s+(?:(?:[àa]\s+(?:un|une)\s+compte\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|Follow)/i
+      : /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i;
+    var reLike = targetPlatform === 'tiktok'
+      ? /(?:J['’]aime|Like)\s+(?:(?:une\s+vid[ée]o\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:J['’]aime|Like)/i
+      : /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i;
 
     var list = els();
     var newFollow = null;
     var newLike = null;
     var oldFollow = null;
     var oldLike = null;
+    var otherTargetVisibleCount = 0;
+    var otherTargetName = targetPlatform === 'tiktok' ? 'instagram' : 'tiktok';
 
     for (var i = 0; i < list.length; i++) {
       var b = list[i];
@@ -857,6 +929,11 @@
       var t = label(b);
       if (t.length > 220) {
         continue;
+      }
+      var cardCheck = findTaskCard(b);
+      var cardPlatformQuick = detectCardPlatform(cardCheck, b);
+      if (cardPlatformQuick === otherTargetName) {
+        otherTargetVisibleCount++;
       }
       var isFollow = reFollow.test(t);
       var isLike = reLike.test(t) && !isFollow;
@@ -871,10 +948,10 @@
         continue;
       }
 
-      var card = findTaskCard(b);
+      var card = cardCheck;
       var cardText = card ? (card.innerText || '').replace(/\s+/g, ' ').trim() : t;
-      var cardPlatform = detectCardPlatform(card, b);
-      if (cardPlatform !== 'instagram' || screenshotTaskRe.test(cardText) || lockedHighRewardRe.test(cardText)) {
+      var cardPlatform = cardPlatformQuick;
+      if (cardPlatform !== targetPlatform || screenshotTaskRe.test(cardText) || lockedHighRewardRe.test(cardText)) {
         continue;
       }
       var priceMatch = cardText.match(/\$\s*(\d+[.,]\d+)/);
@@ -916,6 +993,7 @@
       scrollAndClick(chosen.el);
       return JSON.stringify({
         r: 'clicked',
+        platform: targetPlatform,
         t: chosen.label.slice(0, 140),
         k: chosen.kind,
         key: chosen.key,
@@ -976,6 +1054,9 @@
     window.scrollTo(0, 0);
     return JSON.stringify({
       r: 'none',
+      platform: targetPlatform,
+      otherAvailable: otherTargetVisibleCount,
+      otherPaused: !!otherPlatformPause,
       rows: document.querySelectorAll('button, a, [role="button"]').length,
       scrolled: window.__pbScroll || 0,
       allowFollow: allowFollow,

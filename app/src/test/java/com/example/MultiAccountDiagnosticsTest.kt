@@ -72,8 +72,8 @@ class MultiAccountDiagnosticsTest {
     }
 
     @Test
-    fun multiAccountTestBuildIsUnlockedAndStrictlyIsolated() {
-        assertFalse("Multi-compte must be unlocked for test build", MainViewModel.MULTI_ACCOUNT_LOCKED)
+    fun multiAccountIsLockedAndStrictlyIsolated() {
+        assertTrue("Multi-compte must be locked", MainViewModel.MULTI_ACCOUNT_LOCKED)
 
         fun readFile(relPath: String): String {
             val f = File(relPath)
