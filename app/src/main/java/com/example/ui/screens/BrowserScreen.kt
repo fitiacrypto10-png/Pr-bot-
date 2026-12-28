@@ -1064,6 +1064,7 @@ fun BrowserWorkspace(
                             profileName = uiState.activeBrowserSlot.webViewProfileName,
                             attachScriptBridge = true,
                             useSoftwareRendering = effectiveSoftwareMode,
+                            desktopMode = true,
                             allowTikTokOAuthProvider = { true },
                             callbacks = callbacks,
                         ).also {

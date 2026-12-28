@@ -61,7 +61,7 @@
     var otherNetworkRe = targetPlatform === 'tiktok'
       ? /\b(?:Instagram|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i
       : /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
-    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Aimer)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏 ]+/i;
+    var anyTaskTitleRe = /(?:(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Suivre|Aimer)\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|profil|vid[ée]o|publication)\s+)?(?:(?:sur|on)\s+)?)?[A-Za-zÀ-ÿ0-9𝕏 ]+|(?:Tik\s*Tok|Instagram|You\s*Tube|Face\s*book|Twitter)\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like))/i;
     var screenshotTaskRe = /Ajoutez une capture d['’][ée]cran|Ajouter une capture|Upload(?: a)? screenshot|Add(?: a)? screenshot|screenshot required/i;
 
     function findSheetClose(root) {
@@ -187,7 +187,7 @@
     }
 
     // Scope alert checks to modal/alert first so background list text does not cause false positives
-    var alertEl = document.querySelector('[role="alert"]');
+    var alertEl = document.querySelector('[role="alert"], .toast, [class*="toast" i], [class*="alert" i]');
     var alertText = alertEl && vis(alertEl) ? (alertEl.innerText || '').replace(/\s+/g, ' ').trim() : '';
     var apiSnap = window.__pbLastPrApi;
     var apiFresh = apiSnap && (Date.now() - Number(apiSnap.ts || 0)) < 10000 ? apiSnap : null;
@@ -202,7 +202,7 @@
     if (apiFresh && apiFresh.status === 409) {
       return JSON.stringify({ r: 'conflict_409', text: (apiFresh.msg || alertText || '409').slice(0, 140) });
     }
-    var inProgressRe = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress|cannot start task/i;
+    var inProgressRe = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress|cannot start task|task already in progress/i;
     if ((text && inProgressRe.test(text)) || inProgressRe.test(alertText)) {
       var okAlert = find(/^(?:OK|Compris|Got it|Understood|Dismiss)$/i) || close;
       if (okAlert) {
@@ -228,13 +228,13 @@
     // STRICT TARGET-NETWORK CLASSIFICATION using the isolated sheet title first!
     var titleToCheck = headingText || text;
     var isFollow = targetPlatform === 'tiktok'
-      ? /(?:Abonnement|Follow)\s+(?:(?:[àa]\s+(?:un|une)\s+compte\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(titleToCheck)
+      ? /(?:Abonnement|S['’]abonner|Suivre|Follow)(?:\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|profil)\s+)?(?:(?:sur|on)\s+)?)?)?\s*Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|S['’]abonner|Suivre|Follow)/i.test(titleToCheck)
       : /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(titleToCheck);
     var isLike = targetPlatform === 'tiktok'
-      ? /(?:J['’]aime|Like)\s+(?:(?:une\s+vid[ée]o\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(titleToCheck) && !isFollow
+      ? /(?:J['’]aime|Aimer|Like)(?:\s+(?:(?:une\s+vid[ée]o\s+)?(?:(?:sur|on)\s+)?)?)?\s*Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:J['’]aime|Aimer|Like)/i.test(titleToCheck) && !isFollow
       : /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(titleToCheck) && !isFollow;
     var isComment = targetPlatform === 'tiktok'
-      ? /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Tik\s*Tok/i.test(titleToCheck)
+      ? /(?:Commenter|Commentaire|Comment)(?:\s+(?:(?:sur|on)\s+)?)?\s*Tik\s*Tok/i.test(titleToCheck)
       : /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(titleToCheck);
     var isOtherNetwork = otherNetworkRe.test(titleToCheck);
     var isScreenshot = !!uploadShot || screenshotTaskRe.test(text);

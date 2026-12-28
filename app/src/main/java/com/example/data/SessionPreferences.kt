@@ -29,7 +29,7 @@ class SessionPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_TT_SYNC_STEP_DONE, value).apply()
 
     var tiktokDesktopMode: Boolean
-        get() = prefs.getBoolean(KEY_TT_DESKTOP_MODE, false)
+        get() = prefs.getBoolean(KEY_TT_DESKTOP_MODE, true)
         set(value) = prefs.edit().putBoolean(KEY_TT_DESKTOP_MODE, value).apply()
 
     var savedSocialAccountId: Long?

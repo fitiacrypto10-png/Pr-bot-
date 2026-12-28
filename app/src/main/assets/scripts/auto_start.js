@@ -57,7 +57,7 @@
       }
     }
 
-    var alertEl = document.querySelector('[role="alert"]');
+    var alertEl = document.querySelector('[role="alert"], .toast, [class*="toast" i], [class*="alert" i]');
     var alertText = alertEl && vis(alertEl) ? (alertEl.innerText || '').replace(/\s+/g, ' ').trim() : '';
     var apiSnap = window.__pbLastPrApi;
     var apiFresh = apiSnap && (Date.now() - Number(apiSnap.ts || 0)) < 10000 ? apiSnap : null;
@@ -78,15 +78,18 @@
         safeClick(nextTask);
         return JSON.stringify({ r: 'next_task' });
       }
+      var closeInProg = find(/^(?:OK|Compris|Got it|Understood|Fermer|Close|Dismiss)$/i);
+      if (closeInProg) safeClick(closeInProg);
+      return JSON.stringify({ r: 'inprogress_alert' });
     }
 
     var targetPlatform = String(window.__pbTargetPlatform || 'instagram').toLowerCase() === 'tiktok' ? 'tiktok' : 'instagram';
     var otherNetworkRe = targetPlatform === 'tiktok'
       ? /\b(?:Instagram|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i
       : /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
-    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Aimer)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏 ]+/i;
+    var anyTaskTitleRe = /(?:(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Suivre|Aimer)\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|profil|vid[ée]o|publication)\s+)?(?:(?:sur|on)\s+)?)?[A-Za-zÀ-ÿ0-9𝕏 ]+|(?:Tik\s*Tok|Instagram|You\s*Tube|Face\s*book|Twitter)\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like))/i;
     var igTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
-    var ttTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|vid[ée]o)\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
+    var ttTaskTitleRe = /(?:Abonnement|S['’]abonner|Suivre|J['’]aime|Aimer|Follow|Like)(?:\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|profil|vid[ée]o|publication)\s+)?(?:(?:sur|on)\s+)?)?)?\s*Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|S['’]abonner|Suivre|J['’]aime|Aimer|Follow|Like)/i;
     var targetTaskTitleRe = targetPlatform === 'tiktok' ? ttTaskTitleRe : igTaskTitleRe;
 
     function findPanel(anchor) {

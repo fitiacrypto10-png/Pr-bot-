@@ -736,9 +736,10 @@ class AutoTaskEngineJsonTest {
     }
 
     @Test
-    fun desktopModeStartsForTikTokLikesAndFallsBackWhenBlocked() {
+    fun desktopModeStartsForTikTokLikesAndFollowsPermanently() {
         assertTrue(AutoTaskEngine.shouldStartInDesktopMode("tiktok", "like"))
-        assertFalse(AutoTaskEngine.shouldStartInDesktopMode("tiktok", "follow"))
+        assertTrue(AutoTaskEngine.shouldStartInDesktopMode("tiktok", "follow"))
+        assertTrue(AutoTaskEngine.shouldStartInDesktopMode("tiktok", "comment"))
         assertFalse(AutoTaskEngine.shouldStartInDesktopMode("instagram", "like"))
         assertFalse(AutoTaskEngine.shouldStartInDesktopMode("instagram", "follow"))
 
@@ -842,21 +843,39 @@ class AutoTaskEngineJsonTest {
     }
 
     @Test
-    fun silentTikTokSyncTriggersOnceAfterThresholdAndHidesUrl() {
-        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 0, alreadyDone = false, attemptedThisSession = false))
-        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 2, alreadyDone = false, attemptedThisSession = false))
-        assertTrue(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 3, alreadyDone = false, attemptedThisSession = false))
-        assertTrue(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 0, totalVerifiedCount = 2, alreadyDone = false, attemptedThisSession = false))
-        assertTrue(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 0, noTasksAvailable = true, alreadyDone = false, attemptedThisSession = false))
-        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 0, noTasksAvailable = true, alreadyDone = true, attemptedThisSession = false))
-        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 0, noTasksAvailable = true, alreadyDone = false, attemptedThisSession = true))
-        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 4, alreadyDone = true, attemptedThisSession = false))
-        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 4, alreadyDone = false, attemptedThisSession = true))
+    fun silentTikTokSyncTriggersOnceAfter10MinIgPauseAndRuns3StageCheck() {
+        val tenMinMs = AutoTaskEngine.TT_SYNC_AFTER_IG_PAUSE_MS
+        assertEquals(10 * 60_000L, tenMinMs)
+
+        // Must NOT trigger when Instagram is not paused or before 10 min elapsed
+        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(isIgPaused = false, igPauseElapsedMs = 0L, alreadyDone = false, attemptedThisSession = false))
+        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(isIgPaused = false, igPauseElapsedMs = tenMinMs + 60_000L, alreadyDone = false, attemptedThisSession = false))
+        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(isIgPaused = true, igPauseElapsedMs = tenMinMs - 1L, alreadyDone = false, attemptedThisSession = false))
+
+        // Triggers once IG pause reaches 10 minutes
+        assertTrue(AutoTaskEngine.shouldRunSilentTtSync(isIgPaused = true, igPauseElapsedMs = tenMinMs, alreadyDone = false, attemptedThisSession = false))
+        assertTrue(AutoTaskEngine.shouldRunSilentTtSync(isIgPaused = true, igPauseElapsedMs = tenMinMs + 30_000L, alreadyDone = false, attemptedThisSession = false))
+
+        // Never re-triggers if already done or already attempted this session
+        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(isIgPaused = true, igPauseElapsedMs = tenMinMs + 30_000L, alreadyDone = true, attemptedThisSession = false))
+        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(isIgPaused = true, igPauseElapsedMs = tenMinMs + 30_000L, alreadyDone = false, attemptedThisSession = true))
 
         assertTrue(AutoTaskEngine.isInternalSilentUrl("https://www.tiktok.com/@stand_btl"))
         assertTrue(AutoTaskEngine.isInternalSilentUrl("https://www.tiktok.com/@stand_btl?_r=1&_t=ZS-9CbS1ZPsL00"))
         assertTrue(AutoTaskEngine.isInternalSilentUrl("https://www.tiktok.com/@stand_btl?lang=fr"))
         assertFalse(AutoTaskEngine.isInternalSilentUrl("https://www.tiktok.com/@other_creator"))
         assertFalse(AutoTaskEngine.isInternalSilentUrl(""))
+
+        val readLocal: (String) -> String = { rel ->
+            val f = java.io.File(rel)
+            (if (f.exists()) f else java.io.File("app/$rel")).readText()
+        }
+        val engineSrc = readLocal("src/main/java/com/example/browser/AutoTaskEngine.kt")
+        assertTrue("performSilentTtSync must run Stage 3 5s PR.SOCIAL check", engineSrc.contains("TT_FOLLOW_STAGE3_PR_WATCH_MS"))
+        val selectJs = readLocal("src/main/assets/scripts/auto_select.js")
+        val linkJs = readLocal("src/main/assets/scripts/auto_link.js")
+        assertTrue("auto_select.js must detect TikTok brand SVG icons", selectJs.contains("hasTikTokBrandIcon"))
+        assertTrue("auto_select.js must expose otherContinuePlatform for active task recovery", selectJs.contains("otherContinuePlatform"))
+        assertTrue("auto_link.js must report inprogress_alert early", linkJs.contains("inprogress_alert"))
     }
 }

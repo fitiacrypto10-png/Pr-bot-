@@ -17,15 +17,21 @@
       if (btn.getAttribute && btn.getAttribute('aria-pressed') === 'true') return true;
       var aria = ((btn.getAttribute && btn.getAttribute('aria-label')) || '').toLowerCase();
       if (/retirer.*j['’]aime|unlike|liked/.test(aria)) return true;
-      var svg = btn.querySelector && btn.querySelector('svg');
-      if (svg) {
-        var fill = String(svg.getAttribute('fill') || getComputedStyle(svg).color || '').toLowerCase();
+      var shapes = btn.querySelectorAll ? btn.querySelectorAll('svg, svg path, [data-e2e*="like-icon" i]') : [];
+      for (var si = 0; si < shapes.length; si++) {
+        var sEl = shapes[si];
+        var cs = window.getComputedStyle ? getComputedStyle(sEl) : null;
+        var fill = [
+          sEl.getAttribute && sEl.getAttribute('fill') || '',
+          cs ? (cs.fill || '') : '',
+          cs ? (cs.color || '') : ''
+        ].join(' ').toLowerCase();
         if (/fe2c55|rgb\(\s*254,\s*44,\s*85\s*\)|red/.test(fill)) return true;
       }
       return false;
     }
 
-    var target = document.querySelector('[data-e2e="like-icon"], [data-e2e="browse-like-icon"], [data-e2e="feed-like-icon"]');
+    var target = document.querySelector('[data-e2e="like-icon"], [data-e2e="browse-like-icon"], [data-e2e="feed-like-icon"], [data-e2e="video-like-button"]');
     var btn = target ? (target.closest('button, [role="button"]') || target) : null;
     if (btn && vis(btn)) {
       return JSON.stringify({ r: isLikedBtn(btn) ? 'liked' : 'not' });

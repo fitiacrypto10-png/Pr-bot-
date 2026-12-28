@@ -200,9 +200,9 @@
     var otherNetworkRe = targetPlatform === 'tiktok'
       ? /\b(?:Instagram|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i
       : /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
-    var anyTaskTitleRe = /(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Aimer)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏 ]+/i;
+    var anyTaskTitleRe = /(?:(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Suivre|Aimer)\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|profil|vid[ée]o|publication)\s+)?(?:(?:sur|on)\s+)?)?[A-Za-zÀ-ÿ0-9𝕏 ]+|(?:Tik\s*Tok|Instagram|You\s*Tube|Face\s*book|Twitter)\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like))/i;
     var igTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
-    var ttTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|vid[ée]o)\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
+    var ttTaskTitleRe = /(?:Abonnement|S['’]abonner|Suivre|J['’]aime|Aimer|Follow|Like)(?:\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|profil|vid[ée]o|publication)\s+)?(?:(?:sur|on)\s+)?)?)?\s*Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|S['’]abonner|Suivre|J['’]aime|Aimer|Follow|Like)/i;
     var targetTaskTitleRe = targetPlatform === 'tiktok' ? ttTaskTitleRe : igTaskTitleRe;
     var screenshotTaskRe = /Ajoutez une capture d['’][ée]cran|Ajouter une capture|Upload(?: a)? screenshot|Add(?: a)? screenshot/i;
     var pendingStartLinkRe = /Le lien appara[îi]t une fois la t[âa]che commenc[ée]e|The link appears once the task (?:is |has )?started|link will appear once you start/i;
@@ -379,10 +379,19 @@
       return { link: null, mismatch: mismatch };
     }
 
-    // 1. Search strictly inside the active task modal/panel first (avoids grabbing PR.SOCIAL footer/header links!)
+    // 1. Check first if PR.SOCIAL rejected Start because another task is already in progress!
+    var inProgressRe = /Impossible de commencer la t[âa]che|Vous avez d[ée]j[àa] une t[âa]che en cours|already have a task in progress|cannot start task|task already in progress/i;
+    var alertBoxLink = document.querySelector('[role="alert"], .toast, [class*="toast" i], [class*="alert" i]');
+    var alertLinkTxt = alertBoxLink && vis(alertBoxLink) ? (alertBoxLink.innerText || '').replace(/\s+/g, ' ').trim() : '';
+
+    // Search strictly inside the active task modal/panel first (avoids grabbing PR.SOCIAL footer/header links!)
     var modalRoot = findModalRoot();
     var modalHeading = headingOf(modalRoot);
     var modal = modalRoot ? (modalRoot.innerText || '').replace(/\s+/g, ' ').trim() : '';
+    if (inProgressRe.test(alertLinkTxt) || inProgressRe.test(modal)) {
+      closeModal(modalRoot);
+      return JSON.stringify({ r: 'inprogress_alert' });
+    }
 
     // STRICT TARGET-NETWORK GUARD: immediately close any wrong-network / screenshot modal!
     if (modalRoot && (otherNetworkRe.test(modalHeading) || screenshotTaskRe.test(modal) || (modalHeading && !targetTaskTitleRe.test(modalHeading)))) {
@@ -415,13 +424,13 @@
     var allowLike = !!window.__pbAllowLike;
     var allowFollow = window.__pbAllowFollow !== undefined ? !!window.__pbAllowFollow : !allowLike;
     var isFollow = targetPlatform === 'tiktok'
-      ? /(?:Abonnement|Follow)\s+(?:(?:[àa]\s+(?:un|une)\s+compte\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|Follow)/i.test(modalHeading)
+      ? /(?:Abonnement|S['’]abonner|Suivre|Follow)(?:\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|profil)\s+)?(?:(?:sur|on)\s+)?)?)?\s*Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|S['’]abonner|Suivre|Follow)/i.test(modalHeading)
       : /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram/i.test(modalHeading);
     var isLike = targetPlatform === 'tiktok'
-      ? /(?:J['’]aime|Like)\s+(?:(?:une\s+vid[ée]o\s+)?(?:sur|on)\s+)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:J['’]aime|Like)/i.test(modalHeading) && !isFollow
+      ? /(?:J['’]aime|Aimer|Like)(?:\s+(?:(?:une\s+vid[ée]o\s+)?(?:(?:sur|on)\s+)?)?)?\s*Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:J['’]aime|Aimer|Like)/i.test(modalHeading) && !isFollow
       : /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram/i.test(modalHeading) && !isFollow;
     var isComment = targetPlatform === 'tiktok'
-      ? /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Tik\s*Tok/i.test(modalHeading)
+      ? /(?:Commenter|Commentaire|Comment)(?:\s+(?:(?:sur|on)\s+)?)?\s*Tik\s*Tok/i.test(modalHeading)
       : /(?:Commenter|Commentaire|Comment)\s+(?:sur|on)\s+Instagram/i.test(modalHeading);
     if (isComment || (!isFollow && !isLike) || (isLike && !allowLike) || (isFollow && !allowFollow)) {
       closeModal(modalRoot);

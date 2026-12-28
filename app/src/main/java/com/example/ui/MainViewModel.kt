@@ -128,7 +128,7 @@ data class MainUiState(
     val autoUpdatePaused: Boolean = false,
     val showCookieManager: Boolean = false,
     val showMultiAccountLockedDialog: Boolean = false,
-    val tiktokDesktopMode: Boolean = false,
+    val tiktokDesktopMode: Boolean = true,
     val showTikTokCookieDialog: Boolean = false,
     val tiktokCookieError: String? = null,
     val cookieManagerSite: SiteTarget = SiteTarget.INSTAGRAM,

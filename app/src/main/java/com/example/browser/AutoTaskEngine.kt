@@ -159,6 +159,8 @@ class AutoTaskEngine(
     @Volatile
     private var igPausedUntilMs: Long = 0L
     @Volatile
+    private var igPauseStartedAtMs: Long = 0L
+    @Volatile
     private var ttPausedUntilMs: Long = 0L
     @Volatile
     private var verifiedTtTasksCount: Int = 0
@@ -250,6 +252,7 @@ class AutoTaskEngine(
             triedTaskKeys.clear()
             if (site == SiteTarget.INSTAGRAM || site == SiteTarget.PR_SOCIAL) {
                 igPausedUntilMs = 0L
+                igPauseStartedAtMs = 0L
             }
             if (site == SiteTarget.TIKTOK || site == SiteTarget.PR_SOCIAL) {
                 ttPausedUntilMs = 0L
@@ -307,6 +310,9 @@ class AutoTaskEngine(
         val secs = smartTracker.engageIgShield(blockKind)
         val reasonLabel = smartTracker.igShieldReason
         syncSmartTimersToState()
+        if (igPauseStartedAtMs == 0L) {
+            igPauseStartedAtMs = System.currentTimeMillis()
+        }
         val cooldown = secs.coerceAtMost(RATE_LIMIT_COOLDOWN_SECONDS * 3)
         log(
             "ERROR",
@@ -318,6 +324,8 @@ class AutoTaskEngine(
             seconds = cooldown,
             prefix = "Bouclier IG ($reasonLabel)",
             reason = "Instagram a renvoyé un signal de protection ($reasonLabel) : pause sécurité automatique pour éviter toute suspension.",
+            acc = accessor,
+            isInstagramPause = true,
         )
         syncSmartTimersToState()
         return TaskExecutionOutcome.RATE_LIMITED
@@ -838,6 +846,7 @@ class AutoTaskEngine(
         triedTaskKeys.clear()
         smartTracker.clearAll()
         igPausedUntilMs = 0L
+        igPauseStartedAtMs = 0L
         ttPausedUntilMs = 0L
         verifiedTtTasksCount = 0
         ttSyncAttemptedThisSession = false
@@ -867,18 +876,45 @@ class AutoTaskEngine(
         SKIPPED,
     }
 
-    private suspend fun runLoop(acc: WebViewAccessor) {
+    private class LoopSessionState {
+        var skipContinue: Boolean = false
+        var lastSelectWasContinue: Boolean = false
+        var consecutiveInProgressAlerts: Int = 0
+        var emptyReloadCount: Int = 0
+        var consecutiveScrollOnlyCount: Int = 0
+        var consecutiveNextPageCount: Int = 0
+        var lastSelectedKey: String? = null
+        val skippedRetryCountByUrl: MutableMap<String, Int> = mutableMapOf()
+        var consecutiveStuckSkips: Int = 0
+    }
+
+    private data class TickAvailability(
+        val igConnected: Boolean,
+        val ttConnected: Boolean,
+        val igShieldActive: Boolean,
+        val igAvailableNow: Boolean,
+        val ttAvailableNow: Boolean,
+        val isTikTokNow: Boolean,
+        val platformLabel: String,
+    )
+
+    private data class SelectStepResult(
+        val proceed: Boolean = false,
+        val shouldBreak: Boolean = false,
+        val pendingDirectVerify: Boolean = false,
+        val taskKind: String = "follow",
+    )
+
+    private data class PanelStartResult(
+        val proceed: Boolean = false,
+        val taskKind: String = "follow",
+    )
+
+    private suspend fun initRunLoopSession(acc: WebViewAccessor) {
         val initialMode = _state.value.mode
         val initialNightActive = _state.value.isNightModeActive
         val initialBatchLimit = if (initialNightActive) NIGHT_CYCLE_TOTAL_TASKS else CYCLE_TOTAL_TASKS
-        var skipContinue = false
         tasksSinceMyTasksSync = 0
-        var emptyReloadCount = 0
-        var consecutiveScrollOnlyCount = 0
-        var consecutiveNextPageCount = 0
-        var lastSelectedKey: String? = null
-        val skippedRetryCountByUrl = mutableMapOf<String, Int>()
-        var consecutiveStuckSkips = 0
 
         val nowStartMs = System.currentTimeMillis()
         lastPauseAnchorMs = nowStartMs
@@ -975,6 +1011,478 @@ class AutoTaskEngine(
                     ") — pause de 25 min après $CYCLE_TOTAL_TASKS tâches."
             },
         )
+    }
+
+    private suspend fun handleInProgressAlertRecovery(
+        prView: WebView,
+        ls: LoopSessionState,
+        avail: TickAvailability,
+        sourceTag: String,
+        logMessage: String,
+        detailMessage: String,
+        delayMs: Long,
+        resetScroll: Boolean = true,
+    ) {
+        clearLastSelectedKey(prView, ls.lastSelectedKey)
+        ls.lastSelectedKey = null
+        ls.skipContinue = false
+        ls.consecutiveInProgressAlerts++
+        if (resetScroll) {
+            evalRaw(prView, "window.__pbScroll = 0;")
+        }
+        val otherPlatform = if (activeTaskPlatform == "tiktok") "instagram" else "tiktok"
+        val otherAvailable = if (otherPlatform == "tiktok") avail.ttAvailableNow else avail.igAvailableNow
+        if (ls.consecutiveInProgressAlerts >= 2 && otherAvailable) {
+            ls.consecutiveInProgressAlerts = 0
+            val otherLabel = if (otherPlatform == "tiktok") "TikTok" else "Instagram"
+            setActivePlatform(otherPlatform)
+            log("INFO", sourceTag, "PR.SOCIAL", "Tâche $otherLabel déjà en cours suspectée — bascule pour la reprendre.")
+        }
+        _state.update { it.copy(lastDetail = detailMessage) }
+        log("INFO", sourceTag, "PR.SOCIAL", logMessage)
+        delay(delayMs)
+    }
+
+    private suspend fun processSelectOutcome(
+        acc: WebViewAccessor,
+        prView: WebView,
+        ls: LoopSessionState,
+        avail: TickAvailability,
+        selectRes: JSONObject?,
+        selectCode: String,
+        defaultTaskKind: String,
+    ): SelectStepResult {
+        var taskKind = defaultTaskKind
+        when (selectCode) {
+            "login" -> {
+                delay(2500)
+                val confirmRes = evalScriptJson(prView, "auto_select.js")
+                if (confirmRes?.optString("r") == "login") {
+                    updatePhase(RunnerPhase.NEEDS_LOGIN, "Session PR.SOCIAL expirée — en attente")
+                    log("WARN", "auto_select", "PR.SOCIAL", "Session PR.SOCIAL expirée — en attente de reconnexion.")
+                    delay(5000)
+                }
+                return SelectStepResult(proceed = false)
+            }
+            "next_task" -> {
+                clearLastSelectedKey(prView, ls.lastSelectedKey)
+                ls.lastSelectedKey = null
+                _state.update { it.copy(lastDetail = "Passage direct à Tâche suivante...") }
+                log("INFO", "auto_select", "PR.SOCIAL", "Tâche en double/prise — clic rapide sur Tâche suivante.")
+                delay(150)
+                return SelectStepResult(proceed = false)
+            }
+            "inprogress_alert" -> {
+                handleInProgressAlertRecovery(
+                    prView = prView,
+                    ls = ls,
+                    avail = avail,
+                    sourceTag = "auto_select",
+                    logMessage = "Alerte 'Tâche en cours' traitée — reprise.",
+                    detailMessage = "Alerte tâche en cours — reprise...",
+                    delayMs = 200L,
+                    resetScroll = false,
+                )
+                return SelectStepResult(proceed = false)
+            }
+            "open_panel" -> {
+                ls.emptyReloadCount = 0
+                ls.consecutiveScrollOnlyCount = 0
+                ls.consecutiveNextPageCount = 0
+                log("LOG", "auto_select", "PR.SOCIAL", "Fiche déjà ouverte détectée — lecture directe.")
+                return SelectStepResult(proceed = true, pendingDirectVerify = false, taskKind = taskKind)
+            }
+            "pending_verify" -> {
+                ls.emptyReloadCount = 0
+                ls.consecutiveScrollOnlyCount = 0
+                ls.consecutiveNextPageCount = 0
+                taskKind = selectRes?.optString("k", taskKind) ?: taskKind
+                _state.update { it.copy(currentTaskKind = taskKind) }
+                log("INFO", "auto_select", "PR.SOCIAL", "Fiche déjà prête pour vérification ($taskKind) — contrôle avant nouvelle tâche.")
+                return SelectStepResult(proceed = true, pendingDirectVerify = true, taskKind = taskKind)
+            }
+            "closed" -> {
+                delay(100)
+                return SelectStepResult(proceed = false)
+            }
+            "scrolled" -> {
+                ls.consecutiveScrollOnlyCount++
+                if (ls.consecutiveScrollOnlyCount >= MAX_CONSECUTIVE_SCROLL_TICKS) {
+                    ls.consecutiveScrollOnlyCount = 0
+                    ls.consecutiveNextPageCount = 0
+                    ls.emptyReloadCount++
+                    log("INFO", "auto_select", "PR.SOCIAL", "Fin de liste atteinte (défilement saturé) — actualisation forcée.")
+                    val keepGoing = handleEmptyTasksReload(
+                        acc = acc,
+                        prView = prView,
+                        emptyReloadCount = ls.emptyReloadCount,
+                    )
+                    if (!keepGoing) return SelectStepResult(proceed = false, shouldBreak = true)
+                } else {
+                    delay(120)
+                }
+                return SelectStepResult(proceed = false)
+            }
+            "next" -> {
+                ls.consecutiveScrollOnlyCount = 0
+                ls.consecutiveNextPageCount++
+                if (ls.consecutiveNextPageCount >= MAX_CONSECUTIVE_NEXT_PAGE_TICKS) {
+                    ls.consecutiveNextPageCount = 0
+                    ls.emptyReloadCount++
+                    log("INFO", "auto_select", "PR.SOCIAL", "Pagination répétée sans tâche — actualisation forcée.")
+                    val keepGoing = handleEmptyTasksReload(
+                        acc = acc,
+                        prView = prView,
+                        emptyReloadCount = ls.emptyReloadCount,
+                    )
+                    if (!keepGoing) return SelectStepResult(proceed = false, shouldBreak = true)
+                } else {
+                    delay(160)
+                }
+                return SelectStepResult(proceed = false)
+            }
+            "pr_pause" -> {
+                val bannerHintRaw = selectRes?.optString("hint", "")?.trim().orEmpty()
+                val pausePlatform = selectRes?.optString("platform", "generic")?.trim().orEmpty()
+                if (isPauseForOtherPlatform(bannerHintRaw, pausePlatform, targetPlatform = activeTaskPlatform)) {
+                    log(
+                        "INFO",
+                        "auto_select",
+                        "PR.SOCIAL",
+                        "Pause d'une autre plateforme ignorée (cible ${avail.platformLabel}) : « ${bannerHintRaw.take(90)} ».",
+                    )
+                    delay(600)
+                    return SelectStepResult(proceed = false)
+                }
+                val rawSecs = selectRes?.optInt("pauseSeconds", 120)?.coerceAtLeast(1) ?: 120
+                val durationText = selectRes?.optString("durationText", "")?.takeIf { it.isNotBlank() }
+                    ?: formatCountdownMmSs(rawSecs)
+                val pauseNow = System.currentTimeMillis()
+                if (activeTaskPlatform == "instagram") {
+                    igPausedUntilMs = pauseNow + rawSecs * 1000L
+                    if (igPauseStartedAtMs == 0L) {
+                        igPauseStartedAtMs = pauseNow
+                    }
+                } else {
+                    ttPausedUntilMs = pauseNow + rawSecs * 1000L
+                }
+                ls.emptyReloadCount = 0
+                ls.consecutiveScrollOnlyCount = 0
+                ls.consecutiveNextPageCount = 0
+
+                val nextPlatform = chooseActivePlatformOnPause(
+                    pausedPlatform = activeTaskPlatform,
+                    igConnected = avail.igConnected && !avail.igShieldActive,
+                    ttConnected = avail.ttConnected,
+                    igPausedUntilMs = igPausedUntilMs,
+                    ttPausedUntilMs = ttPausedUntilMs,
+                    nowMs = pauseNow,
+                )
+                if (nextPlatform != null && nextPlatform != activeTaskPlatform) {
+                    val nextLabel = if (nextPlatform == "tiktok") "TikTok" else "Instagram"
+                    setActivePlatform(nextPlatform)
+                    updatePhase(
+                        RunnerPhase.SELECTING_TASK,
+                        "${avail.platformLabel} en pause ($durationText) → recherche $nextLabel (onglet Tous)",
+                    )
+                    log(
+                        "WARN",
+                        "failover",
+                        "PR.SOCIAL",
+                        "⏸️ ${avail.platformLabel} en pause ($durationText) : « ${bannerHintRaw.take(90)} » → bascule automatique vers $nextLabel sans quitter l'onglet Tous.",
+                    )
+                    delay(250)
+                    return SelectStepResult(proceed = false)
+                }
+
+                val keepRunning = handlePrPauseBanner(acc, prView, selectRes)
+                return SelectStepResult(proceed = false, shouldBreak = !keepRunning)
+            }
+            "none" -> {
+                ls.consecutiveScrollOnlyCount = 0
+                ls.consecutiveNextPageCount = 0
+                val otherAvailable = selectRes?.optInt("otherAvailable", 0) ?: 0
+                val otherPaused = selectRes?.optBoolean("otherPaused", false) == true
+                val otherContinuePlatform = selectRes?.optString("otherContinuePlatform", "")?.lowercase().orEmpty()
+                val nowCheck = System.currentTimeMillis()
+                val otherPlatform = if (activeTaskPlatform == "tiktok") "instagram" else "tiktok"
+                val otherReady = if (otherPlatform == "tiktok") {
+                    avail.ttConnected && nowCheck >= ttPausedUntilMs && !otherPaused
+                } else {
+                    avail.igConnected && !avail.igShieldActive && nowCheck >= igPausedUntilMs && !otherPaused
+                }
+                if (otherContinuePlatform.isNotEmpty() &&
+                    ((otherContinuePlatform == "tiktok" && avail.ttConnected && nowCheck >= ttPausedUntilMs) ||
+                        (otherContinuePlatform == "instagram" && avail.igConnected && !avail.igShieldActive && nowCheck >= igPausedUntilMs))
+                ) {
+                    val contLabel = if (otherContinuePlatform == "tiktok") "TikTok" else "Instagram"
+                    setActivePlatform(otherContinuePlatform)
+                    ls.skipContinue = false
+                    ls.emptyReloadCount = 0
+                    log("INFO", "failover", "PR.SOCIAL", "Tâche $contLabel en cours détectée — bascule automatique pour la terminer.")
+                    delay(150)
+                    return SelectStepResult(proceed = false)
+                }
+                if (otherReady && otherAvailable > 0) {
+                    val otherLabel = if (otherPlatform == "tiktok") "TikTok" else "Instagram"
+                    setActivePlatform(otherPlatform)
+                    ls.emptyReloadCount = 0
+                    updatePhase(
+                        RunnerPhase.SELECTING_TASK,
+                        "0 tâche ${avail.platformLabel} → bascule $otherLabel ($otherAvailable dispo)",
+                    )
+                    log(
+                        "INFO",
+                        "failover",
+                        "PR.SOCIAL",
+                        "Aucune tâche ${avail.platformLabel} visible — bascule immédiate sur $otherLabel ($otherAvailable tâche(s) sur l'onglet Tous).",
+                    )
+                    delay(180)
+                    return SelectStepResult(proceed = false)
+                }
+                ls.emptyReloadCount++
+                val keepGoing = handleEmptyTasksReload(
+                    acc = acc,
+                    prView = prView,
+                    emptyReloadCount = ls.emptyReloadCount,
+                    platformLabel = avail.platformLabel,
+                )
+                return SelectStepResult(proceed = false, shouldBreak = !keepGoing)
+            }
+            "follow_review_lock" -> {
+                handleFollowReviewLock(prView, selectRes?.optString("hint", "") ?: "")
+                delay(250)
+                return SelectStepResult(proceed = false)
+            }
+            "rate_429" -> {
+                handleRate429(selectRes?.optInt("retryAfter", 30) ?: 30, selectRes?.optString("hint", "") ?: "")
+                return SelectStepResult(proceed = false)
+            }
+            "clicked", "continue" -> {
+                ls.emptyReloadCount = 0
+                ls.consecutiveScrollOnlyCount = 0
+                ls.consecutiveNextPageCount = 0
+                ls.lastSelectWasContinue = selectCode == "continue"
+                if (selectCode == "continue") {
+                    ls.consecutiveInProgressAlerts = 0
+                }
+                val key = selectRes?.optString("key", "") ?: ""
+                if (key.isNotEmpty()) {
+                    triedTaskKeys.add(key)
+                    smartTracker.rememberTaskKey(key)
+                    while (triedTaskKeys.size > 200) {
+                        val it = triedTaskKeys.iterator()
+                        if (it.hasNext()) {
+                            it.next()
+                            it.remove()
+                        } else {
+                            break
+                        }
+                    }
+                    ls.lastSelectedKey = key
+                } else {
+                    ls.lastSelectedKey = null
+                }
+                taskKind = selectRes?.optString("k", taskKind) ?: taskKind
+                val isNew = selectRes?.optBoolean("isNew", false) == true
+                _state.update { it.copy(currentTaskKind = taskKind) }
+                val tag = if (isNew) "nouvelle priorité" else selectCode
+                log("LOG", "auto_select", "PR.SOCIAL", "Tâche sélectionnée ($tag · $taskKind)")
+                delay(120)
+                return SelectStepResult(proceed = true, pendingDirectVerify = false, taskKind = taskKind)
+            }
+            else -> return SelectStepResult(proceed = false)
+        }
+    }
+
+    private suspend fun processPanelAndStartStep(
+        prView: WebView,
+        ls: LoopSessionState,
+        avail: TickAvailability,
+        initialTaskKind: String,
+    ): PanelStartResult {
+        updatePhase(RunnerPhase.OPENING_PANEL, "Lecture de la fiche PR.SOCIAL...")
+        var panelRes = evalScriptJson(prView, "auto_panel.js")
+        var panelCode = panelRes?.optString("r", "next") ?: "next"
+
+        if (panelCode == "waiting") {
+            delay(200)
+            panelRes = evalScriptJson(prView, "auto_panel.js")
+            panelCode = panelRes?.optString("r", "next") ?: "next"
+        }
+
+        when (panelCode) {
+            "next_task" -> {
+                clearLastSelectedKey(prView, ls.lastSelectedKey)
+                ls.lastSelectedKey = null
+                _state.update { it.copy(lastDetail = "Places prises · Tâche suivante") }
+                log("INFO", "auto_panel", "PR.SOCIAL", "Tâche déjà prise/indisponible — passage rapide sur Tâche suivante.")
+                delay(150)
+                return PanelStartResult(proceed = false)
+            }
+            "inprogress_alert" -> {
+                handleInProgressAlertRecovery(
+                    prView = prView,
+                    ls = ls,
+                    avail = avail,
+                    sourceTag = "auto_panel",
+                    logMessage = "Alerte 'Tâche en cours' détectée — reprise.",
+                    detailMessage = "Tâche en cours détectée — reprise...",
+                    delayMs = 250L,
+                )
+                return PanelStartResult(proceed = false)
+            }
+            "skipped" -> {
+                if (ls.lastSelectWasContinue) {
+                    ls.skipContinue = true
+                }
+                val isWrongNet = panelRes?.optBoolean("wrongNetwork", false) == true
+                val detail = if (isWrongNet) "Tâche hors ${avail.platformLabel} ignorée" else "Tâche ignorée"
+                val msg = if (isWrongNet) {
+                    "Tâche hors ${avail.platformLabel} / capture d'écran détectée — fiche fermée sans commencer."
+                } else {
+                    "Tâche non compatible/expirée ignorée."
+                }
+                _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = detail) }
+                log("INFO", "auto_panel", "PR.SOCIAL", msg)
+                delay(120)
+                return PanelStartResult(proceed = false)
+            }
+            "next" -> {
+                delay(150)
+                return PanelStartResult(proceed = false)
+            }
+            "follow_review_lock" -> {
+                handleFollowReviewLock(prView, panelRes?.optString("text", "") ?: "")
+                delay(250)
+                return PanelStartResult(proceed = false)
+            }
+            "rate_429" -> {
+                handleRate429(panelRes?.optInt("retryAfter", 30) ?: 30, panelRes?.optString("text", "") ?: "")
+                return PanelStartResult(proceed = false)
+            }
+            "conflict_409" -> {
+                clearLastSelectedKey(prView, ls.lastSelectedKey)
+                ls.lastSelectedKey = null
+                delay(200)
+                return PanelStartResult(proceed = false)
+            }
+            "start" -> {
+                updatePhase(RunnerPhase.STARTING_TASK, "Clic sur Commencer...")
+                val startRes = evalScriptJson(prView, "auto_start.js")
+                when (startRes?.optString("r")) {
+                    "inprogress_alert" -> {
+                        handleInProgressAlertRecovery(
+                            prView = prView,
+                            ls = ls,
+                            avail = avail,
+                            sourceTag = "auto_start",
+                            logMessage = "Tâche déjà en cours signalée — reprise immédiate.",
+                            detailMessage = "Tâche en cours détectée — reprise...",
+                            delayMs = 220L,
+                        )
+                        return PanelStartResult(proceed = false)
+                    }
+                    "skipped" -> {
+                        if (ls.lastSelectWasContinue) {
+                            ls.skipContinue = true
+                        }
+                        _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Tâche hors ${avail.platformLabel} ignorée") }
+                        log("INFO", "auto_start", "PR.SOCIAL", "Démarrage bloqué : tâche hors ${avail.platformLabel} fermée.")
+                        delay(100)
+                        return PanelStartResult(proceed = false)
+                    }
+                    "next_task" -> {
+                        clearLastSelectedKey(prView, ls.lastSelectedKey)
+                        ls.lastSelectedKey = null
+                        _state.update { it.copy(lastDetail = "Places prises · Tâche suivante") }
+                        log("INFO", "auto_start", "PR.SOCIAL", "Toutes les places prises — passage rapide sur Tâche suivante.")
+                        delay(100)
+                        return PanelStartResult(proceed = false)
+                    }
+                    "follow_review_lock" -> {
+                        handleFollowReviewLock(prView, startRes.optString("hint", ""))
+                        delay(250)
+                        return PanelStartResult(proceed = false)
+                    }
+                    "rate_429" -> {
+                        handleRate429(startRes.optInt("retryAfter", 30), startRes.optString("hint", ""))
+                        return PanelStartResult(proceed = false)
+                    }
+                    "conflict_409" -> {
+                        clearLastSelectedKey(prView, ls.lastSelectedKey)
+                        ls.lastSelectedKey = null
+                        delay(200)
+                        return PanelStartResult(proceed = false)
+                    }
+                }
+                delay(150)
+            }
+            "inprogress" -> {
+                // Already started: check link or direct verification
+            }
+        }
+
+        val resolvedKind = panelRes?.optString("k", initialTaskKind) ?: initialTaskKind
+        _state.update { it.copy(currentTaskKind = resolvedKind) }
+        return PanelStartResult(proceed = true, taskKind = resolvedKind)
+    }
+
+    private suspend fun runVerificationAndTrackOutcome(
+        acc: WebViewAccessor,
+        prView: WebView,
+        igView: WebView?,
+        ttView: WebView?,
+        ls: LoopSessionState,
+        targetUrl: String?,
+        taskKind: String,
+    ) {
+        val verified = verifyPrTaskWithObstacleRecovery(
+            acc = acc,
+            prView = prView,
+            igView = igView,
+            targetUrl = targetUrl?.takeIf { it.isNotBlank() },
+            taskKind = taskKind,
+            ttView = ttView,
+            platform = activeTaskPlatform,
+        )
+
+        evalRaw(prView, "window.__pbWaitInProgress = 0;")
+
+        if (verified) {
+            ls.consecutiveStuckSkips = 0
+            ls.consecutiveInProgressAlerts = 0
+            ls.lastSelectedKey = null
+            handleVerifiedTaskCompletion(acc, prView)
+            if (activeTaskPlatform == "tiktok") {
+                verifiedTtTasksCount++
+            }
+        } else {
+            ls.consecutiveStuckSkips++
+            _state.update {
+                it.copy(
+                    skippedInSession = it.skippedInSession + 1,
+                    lastDetail = "Passée — recherche tâche suivante",
+                    currentTargetUrl = "",
+                )
+            }
+            log("INFO", "auto_verify", "PR.SOCIAL", "Fiche ignorée ou passée à Tâche suivante.")
+            if (ls.consecutiveStuckSkips >= 4) {
+                ls.consecutiveStuckSkips = 0
+                ls.skipContinue = true
+                evalRaw(prView, "window.__pbScroll = 0; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbForceCancel = 0; window.__pbIgTabTried = 0;")
+                acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
+                delay(1500)
+                log("INFO", "PR SRY", "PR.SOCIAL", "Anti-blocage : rechargement PR.SOCIAL après 4 vérifications ignorées.")
+            } else {
+                delay(120)
+            }
+        }
+    }
+
+    private suspend fun runLoop(acc: WebViewAccessor) {
+        val ls = LoopSessionState()
+        initRunLoopSession(acc)
 
         while (currentCoroutineContext().isActive) {
             try {
@@ -994,7 +1502,7 @@ class AutoTaskEngine(
                     if (!performCycleBatchCooldownAndReset(acc, activeBatchLimit, isNightActive)) {
                         break
                     }
-                    consecutiveStuckSkips = 0
+                    ls.consecutiveStuckSkips = 0
                     continue
                 }
 
@@ -1012,20 +1520,38 @@ class AutoTaskEngine(
                 syncSmartTimersToState()
                 val nowMs = System.currentTimeMillis()
                 val igShieldActive = smartTracker.isIgShieldActive()
-                val igAvailableNow = igConnected && !igShieldActive && nowMs >= igPausedUntilMs
+                val igPausedByPr = nowMs < igPausedUntilMs
+                val igCurrentlyPaused = igShieldActive || igPausedByPr
+                if (igCurrentlyPaused) {
+                    if (igPauseStartedAtMs == 0L) {
+                        igPauseStartedAtMs = nowMs
+                    }
+                    if (shouldRunSilentTtSync(
+                            isIgPaused = true,
+                            igPauseElapsedMs = nowMs - igPauseStartedAtMs,
+                            alreadyDone = isTtSyncDoneProvider?.invoke() == true,
+                            attemptedThisSession = ttSyncAttemptedThisSession,
+                        ) && ttView != null && hasTikTokConnected(acc)
+                    ) {
+                        performSilentTtSync(acc, prView, ttView)
+                    }
+                } else if (igConnected) {
+                    igPauseStartedAtMs = 0L
+                }
+                val igAvailableNow = igConnected && !igShieldActive && !igPausedByPr
                 val ttAvailableNow = ttConnected && nowMs >= ttPausedUntilMs
 
                 if (activeTaskPlatform == "instagram" && !igAvailableNow && ttAvailableNow) {
                     setActivePlatform("tiktok")
-                    emptyReloadCount = 0
-                    consecutiveScrollOnlyCount = 0
-                    consecutiveNextPageCount = 0
+                    ls.emptyReloadCount = 0
+                    ls.consecutiveScrollOnlyCount = 0
+                    ls.consecutiveNextPageCount = 0
                     log("INFO", "failover", "PR.SOCIAL", "Instagram indisponible/en pause — bascule sur TikTok (onglet Tous).")
                 } else if (activeTaskPlatform == "tiktok" && !ttAvailableNow && igAvailableNow) {
                     setActivePlatform("instagram")
-                    emptyReloadCount = 0
-                    consecutiveScrollOnlyCount = 0
-                    consecutiveNextPageCount = 0
+                    ls.emptyReloadCount = 0
+                    ls.consecutiveScrollOnlyCount = 0
+                    ls.consecutiveNextPageCount = 0
                     log("INFO", "failover", "PR.SOCIAL", "TikTok indisponible/en pause — retour sur Instagram (onglet Tous).")
                 }
 
@@ -1051,21 +1577,30 @@ class AutoTaskEngine(
                     delay(3000)
                     continue
                 }
+
+                val avail = TickAvailability(
+                    igConnected = igConnected,
+                    ttConnected = ttConnected,
+                    igShieldActive = igShieldActive,
+                    igAvailableNow = igAvailableNow,
+                    ttAvailableNow = ttAvailableNow,
+                    isTikTokNow = isTikTokNow,
+                    platformLabel = platformLabel,
+                )
+
                 keepWebViewsAwake(prView, igView, awake = true, ttView = ttView)
                 refreshLatencyIfStale(force = false)
 
-                // Sync live mode & target platform strictly inside "Tous" tab on PR.SOCIAL
                 evalRaw(
                     prView,
                     "window.__pbTargetPlatform = '$activeTaskPlatform'; " +
                         "window.__pbTargetNetwork = '$activeTaskPlatform'; " +
                         "window.__pbAllowFollow = ${if (effAllowFollow) 1 else 0}; " +
                         "window.__pbAllowLike = ${if (allowLike) 1 else 0}; " +
-                        "window.__pbSkipContinue = ${if (skipContinue) 1 else 0}; " +
-                        "window.__pbVerifyMode = 'click';"
+                        "window.__pbSkipContinue = ${if (ls.skipContinue) 1 else 0}; " +
+                        "window.__pbVerifyMode = 'click';",
                 )
 
-                // STEP 1: Fast scan & selection on PR.SOCIAL (stays on "Tous" tab)
                 val searchLabel = when {
                     !effAllowFollow && allowLike -> "Recherche J'aime $platformLabel..."
                     activeMode == TaskMode.FOLLOW_ONLY -> "Recherche Abonnement $platformLabel..."
@@ -1078,342 +1613,39 @@ class AutoTaskEngine(
                 val triedKeysJson = JSONObject(combinedTried).toString()
                 evalRaw(prView, "window.__pbTried = window.__pbTried || {}; window.__pbTried = Object.assign(window.__pbTried, $triedKeysJson);")
                 val selectRes = evalScriptJson(prView, "auto_select.js")
-                skipContinue = false
+                ls.skipContinue = false
                 val selectCode = selectRes?.optString("r", "none") ?: "none"
 
-                var pendingDirectVerify = false
-                var taskKind = if (allowLike && !effAllowFollow) "like" else "follow"
+                val defaultTaskKind = if (allowLike && !effAllowFollow) "like" else "follow"
+                val selectStep = processSelectOutcome(acc, prView, ls, avail, selectRes, selectCode, defaultTaskKind)
+                if (selectStep.shouldBreak) break
+                if (!selectStep.proceed) continue
 
-                when (selectCode) {
-                    "login" -> {
-                        delay(2500)
-                        val confirmRes = evalScriptJson(prView, "auto_select.js")
-                        if (confirmRes?.optString("r") == "login") {
-                            updatePhase(RunnerPhase.NEEDS_LOGIN, "Session PR.SOCIAL expirée — en attente")
-                            log("WARN", "auto_select", "PR.SOCIAL", "Session PR.SOCIAL expirée — en attente de reconnexion.")
-                            delay(5000)
-                        }
-                        continue
-                    }
-                    "next_task" -> {
-                        clearLastSelectedKey(prView, lastSelectedKey)
-                        lastSelectedKey = null
-                        _state.update { it.copy(lastDetail = "Passage direct à Tâche suivante...") }
-                        log("INFO", "auto_select", "PR.SOCIAL", "Tâche en double/prise — clic rapide sur Tâche suivante.")
-                        delay(150)
-                        continue
-                    }
-                    "inprogress_alert" -> {
-                        clearLastSelectedKey(prView, lastSelectedKey)
-                        lastSelectedKey = null
-                        _state.update { it.copy(lastDetail = "Alerte tâche en cours — reprise...") }
-                        log("INFO", "auto_select", "PR.SOCIAL", "Alerte 'Tâche en cours' traitée — reprise.")
-                        delay(150)
-                        continue
-                    }
-                    "open_panel" -> {
-                        emptyReloadCount = 0
-                        consecutiveScrollOnlyCount = 0
-                        consecutiveNextPageCount = 0
-                        log("LOG", "auto_select", "PR.SOCIAL", "Fiche déjà ouverte détectée — lecture directe.")
-                    }
-                    "pending_verify" -> {
-                        emptyReloadCount = 0
-                        consecutiveScrollOnlyCount = 0
-                        consecutiveNextPageCount = 0
-                        taskKind = selectRes?.optString("k", taskKind) ?: taskKind
-                        _state.update { it.copy(currentTaskKind = taskKind) }
-                        pendingDirectVerify = true
-                        log("INFO", "auto_select", "PR.SOCIAL", "Fiche déjà prête pour vérification ($taskKind) — contrôle avant nouvelle tâche.")
-                    }
-                    "closed" -> {
-                        delay(100)
-                        continue
-                    }
-                    "scrolled" -> {
-                        consecutiveScrollOnlyCount++
-                        if (consecutiveScrollOnlyCount >= MAX_CONSECUTIVE_SCROLL_TICKS) {
-                            consecutiveScrollOnlyCount = 0
-                            consecutiveNextPageCount = 0
-                            emptyReloadCount++
-                            log("INFO", "auto_select", "PR.SOCIAL", "Fin de liste atteinte (défilement saturé) — actualisation forcée.")
-                            val keepGoing = handleEmptyTasksReload(
-                                acc = acc,
-                                prView = prView,
-                                emptyReloadCount = emptyReloadCount,
-                            )
-                            if (!keepGoing) break
-                            continue
-                        }
-                        delay(120)
-                        continue
-                    }
-                    "next" -> {
-                        consecutiveScrollOnlyCount = 0
-                        consecutiveNextPageCount++
-                        if (consecutiveNextPageCount >= MAX_CONSECUTIVE_NEXT_PAGE_TICKS) {
-                            consecutiveNextPageCount = 0
-                            emptyReloadCount++
-                            log("INFO", "auto_select", "PR.SOCIAL", "Pagination répétée sans tâche — actualisation forcée.")
-                            val keepGoing = handleEmptyTasksReload(
-                                acc = acc,
-                                prView = prView,
-                                emptyReloadCount = emptyReloadCount,
-                            )
-                            if (!keepGoing) break
-                            continue
-                        }
-                        delay(160)
-                        continue
-                    }
-                    "pr_pause" -> {
-                        val bannerHintRaw = selectRes?.optString("hint", "")?.trim().orEmpty()
-                        val pausePlatform = selectRes?.optString("platform", "generic")?.trim().orEmpty()
-                        if (isPauseForOtherPlatform(bannerHintRaw, pausePlatform, targetPlatform = activeTaskPlatform)) {
-                            log(
-                                "INFO",
-                                "auto_select",
-                                "PR.SOCIAL",
-                                "Pause d'une autre plateforme ignorée (cible $platformLabel) : « ${bannerHintRaw.take(90)} ».",
-                            )
-                            delay(600)
-                            continue
-                        }
-                        val rawSecs = selectRes?.optInt("pauseSeconds", 120)?.coerceAtLeast(1) ?: 120
-                        val durationText = selectRes?.optString("durationText", "")?.takeIf { it.isNotBlank() }
-                            ?: formatCountdownMmSs(rawSecs)
-                        val pauseNow = System.currentTimeMillis()
-                        if (activeTaskPlatform == "instagram") {
-                            igPausedUntilMs = pauseNow + rawSecs * 1000L
-                        } else {
-                            ttPausedUntilMs = pauseNow + rawSecs * 1000L
-                        }
-                        emptyReloadCount = 0
-                        consecutiveScrollOnlyCount = 0
-                        consecutiveNextPageCount = 0
-
-                        val nextPlatform = chooseActivePlatformOnPause(
-                            pausedPlatform = activeTaskPlatform,
-                            igConnected = igConnected && !igShieldActive,
-                            ttConnected = ttConnected,
-                            igPausedUntilMs = igPausedUntilMs,
-                            ttPausedUntilMs = ttPausedUntilMs,
-                            nowMs = pauseNow,
-                        )
-                        if (nextPlatform != null && nextPlatform != activeTaskPlatform) {
-                            val nextLabel = if (nextPlatform == "tiktok") "TikTok" else "Instagram"
-                            setActivePlatform(nextPlatform)
-                            updatePhase(
-                                RunnerPhase.SELECTING_TASK,
-                                "$platformLabel en pause ($durationText) → recherche $nextLabel (onglet Tous)",
-                            )
-                            log(
-                                "WARN",
-                                "failover",
-                                "PR.SOCIAL",
-                                "⏸️ $platformLabel en pause ($durationText) : « ${bannerHintRaw.take(90)} » → bascule automatique vers $nextLabel sans quitter l'onglet Tous.",
-                            )
-                            delay(250)
-                            continue
-                        }
-
-                        val keepRunning = handlePrPauseBanner(acc, prView, selectRes)
-                        if (!keepRunning) break
-                        continue
-                    }
-                    "none" -> {
-                        consecutiveScrollOnlyCount = 0
-                        consecutiveNextPageCount = 0
-                        val otherAvailable = selectRes?.optInt("otherAvailable", 0) ?: 0
-                        val otherPaused = selectRes?.optBoolean("otherPaused", false) == true
-                        val nowCheck = System.currentTimeMillis()
-                        val otherPlatform = if (activeTaskPlatform == "tiktok") "instagram" else "tiktok"
-                        val otherReady = if (otherPlatform == "tiktok") {
-                            ttConnected && nowCheck >= ttPausedUntilMs && !otherPaused
-                        } else {
-                            igConnected && !igShieldActive && nowCheck >= igPausedUntilMs && !otherPaused
-                        }
-                        if (otherReady && otherAvailable > 0) {
-                            val otherLabel = if (otherPlatform == "tiktok") "TikTok" else "Instagram"
-                            setActivePlatform(otherPlatform)
-                            emptyReloadCount = 0
-                            updatePhase(
-                                RunnerPhase.SELECTING_TASK,
-                                "0 tâche $platformLabel → bascule $otherLabel ($otherAvailable dispo)",
-                            )
-                            log(
-                                "INFO",
-                                "failover",
-                                "PR.SOCIAL",
-                                "Aucune tâche $platformLabel visible — bascule immédiate sur $otherLabel ($otherAvailable tâche(s) sur l'onglet Tous).",
-                            )
-                            delay(180)
-                            continue
-                        }
-                        emptyReloadCount++
-                        val keepGoing = handleEmptyTasksReload(
-                            acc = acc,
-                            prView = prView,
-                            emptyReloadCount = emptyReloadCount,
-                            platformLabel = platformLabel,
-                        )
-                        if (!keepGoing) break
-                        continue
-                    }
-                    "follow_review_lock" -> {
-                        handleFollowReviewLock(prView, selectRes?.optString("hint", "") ?: "")
-                        delay(250)
-                        continue
-                    }
-                    "rate_429" -> {
-                        handleRate429(selectRes?.optInt("retryAfter", 30) ?: 30, selectRes?.optString("hint", "") ?: "")
-                        continue
-                    }
-                    "clicked", "continue" -> {
-                        emptyReloadCount = 0
-                        consecutiveScrollOnlyCount = 0
-                        consecutiveNextPageCount = 0
-                        val key = selectRes?.optString("key", "") ?: ""
-                        if (key.isNotEmpty()) {
-                            triedTaskKeys.add(key)
-                            smartTracker.rememberTaskKey(key)
-                            while (triedTaskKeys.size > 200) {
-                                val it = triedTaskKeys.iterator()
-                                if (it.hasNext()) {
-                                    it.next()
-                                    it.remove()
-                                } else {
-                                    break
-                                }
-                            }
-                            lastSelectedKey = key
-                        } else {
-                            lastSelectedKey = null
-                        }
-                        taskKind = selectRes?.optString("k", taskKind) ?: taskKind
-                        val isNew = selectRes?.optBoolean("isNew", false) == true
-                        _state.update { it.copy(currentTaskKind = taskKind) }
-                        val tag = if (isNew) "nouvelle priorité" else selectCode
-                        log("LOG", "auto_select", "PR.SOCIAL", "Tâche sélectionnée ($tag · $taskKind)")
-                        delay(120)
-                    }
-                }
-
+                var pendingDirectVerify = selectStep.pendingDirectVerify
+                var taskKind = selectStep.taskKind
                 var targetUrl: String? = null
 
                 if (!pendingDirectVerify) {
-                    // STEP 2: Analyze opened task panel
-                    updatePhase(RunnerPhase.OPENING_PANEL, "Lecture de la fiche PR.SOCIAL...")
-                    var panelRes = evalScriptJson(prView, "auto_panel.js")
-                    var panelCode = panelRes?.optString("r", "next") ?: "next"
+                    val panelStep = processPanelAndStartStep(prView, ls, avail, taskKind)
+                    if (!panelStep.proceed) continue
+                    taskKind = panelStep.taskKind
 
-                    if (panelCode == "waiting") {
-                        delay(200)
-                        panelRes = evalScriptJson(prView, "auto_panel.js")
-                        panelCode = panelRes?.optString("r", "next") ?: "next"
-                    }
-
-                    when (panelCode) {
-                        "next_task" -> {
-                            clearLastSelectedKey(prView, lastSelectedKey)
-                            lastSelectedKey = null
-                            _state.update { it.copy(lastDetail = "Places prises · Tâche suivante") }
-                            log("INFO", "auto_panel", "PR.SOCIAL", "Tâche déjà prise/indisponible — passage rapide sur Tâche suivante.")
-                            delay(150)
-                            continue
-                        }
-                        "inprogress_alert" -> {
-                            clearLastSelectedKey(prView, lastSelectedKey)
-                            lastSelectedKey = null
-                            evalRaw(prView, "window.__pbScroll = 0;")
-                            _state.update { it.copy(lastDetail = "Tâche en cours détectée — reprise...") }
-                            log("INFO", "auto_panel", "PR.SOCIAL", "Alerte 'Tâche en cours' détectée — reprise.")
-                            delay(400)
-                            continue
-                        }
-                        "skipped" -> {
-                            skipContinue = true
-                            val isWrongNet = panelRes?.optBoolean("wrongNetwork", false) == true
-                            val detail = if (isWrongNet) "Tâche hors Instagram ignorée" else "Tâche ignorée"
-                            val msg = if (isWrongNet) {
-                                "Tâche hors Instagram / capture d'écran détectée — fiche fermée sans commencer."
-                            } else {
-                                "Tâche non compatible/expirée ignorée."
-                            }
-                            _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = detail) }
-                            log("INFO", "auto_panel", "PR.SOCIAL", msg)
-                            delay(120)
-                            continue
-                        }
-                        "next" -> {
-                            delay(150)
-                            continue
-                        }
-                        "follow_review_lock" -> {
-                            handleFollowReviewLock(prView, panelRes?.optString("text", "") ?: "")
-                            delay(250)
-                            continue
-                        }
-                        "rate_429" -> {
-                            handleRate429(panelRes?.optInt("retryAfter", 30) ?: 30, panelRes?.optString("text", "") ?: "")
-                            continue
-                        }
-                        "conflict_409" -> {
-                            clearLastSelectedKey(prView, lastSelectedKey)
-                            lastSelectedKey = null
-                            delay(200)
-                            continue
-                        }
-                        "start" -> {
-                            updatePhase(RunnerPhase.STARTING_TASK, "Clic sur Commencer...")
-                            val startRes = evalScriptJson(prView, "auto_start.js")
-                            when (startRes?.optString("r")) {
-                                "skipped" -> {
-                                    skipContinue = true
-                                    _state.update { it.copy(skippedInSession = it.skippedInSession + 1, lastDetail = "Tâche hors Instagram ignorée") }
-                                    log("INFO", "auto_start", "PR.SOCIAL", "Démarrage bloqué : tâche hors Instagram fermée.")
-                                    delay(100)
-                                    continue
-                                }
-                                "next_task" -> {
-                                    clearLastSelectedKey(prView, lastSelectedKey)
-                                    lastSelectedKey = null
-                                    _state.update { it.copy(lastDetail = "Places prises · Tâche suivante") }
-                                    log("INFO", "auto_start", "PR.SOCIAL", "Toutes les places prises — passage rapide sur Tâche suivante.")
-                                    delay(100)
-                                    continue
-                                }
-                                "follow_review_lock" -> {
-                                    handleFollowReviewLock(prView, startRes.optString("hint", ""))
-                                    delay(250)
-                                    continue
-                                }
-                                "rate_429" -> {
-                                    handleRate429(startRes.optInt("retryAfter", 30), startRes.optString("hint", ""))
-                                    continue
-                                }
-                                "conflict_409" -> {
-                                    clearLastSelectedKey(prView, lastSelectedKey)
-                                    lastSelectedKey = null
-                                    delay(200)
-                                    continue
-                                }
-                            }
-                            delay(150)
-                        }
-                        "inprogress" -> {
-                            // Already started: check link or direct verification
-                        }
-                    }
-
-                    taskKind = panelRes?.optString("k", taskKind) ?: taskKind
-                    _state.update { it.copy(currentTaskKind = taskKind) }
-
-                    // STEP 3: Extract target URL from panel (Instagram or TikTok)
                     val extractRes = extractTaskTargetUrl(prView, activeTaskPlatform)
+                    if (extractRes.inProgressAlert) {
+                        handleInProgressAlertRecovery(
+                            prView = prView,
+                            ls = ls,
+                            avail = avail,
+                            sourceTag = "auto_link",
+                            logMessage = "Alerte 'Tâche en cours' détectée — reprise immédiate.",
+                            detailMessage = "Tâche en cours détectée — reprise...",
+                            delayMs = 200L,
+                        )
+                        continue
+                    }
                     if (extractRes.jumpedToNext) {
-                        clearLastSelectedKey(prView, lastSelectedKey)
-                        lastSelectedKey = null
+                        clearLastSelectedKey(prView, ls.lastSelectedKey)
+                        ls.lastSelectedKey = null
                         delay(100)
                         continue
                     }
@@ -1424,7 +1656,6 @@ class AutoTaskEngine(
                     }
 
                     if (targetUrl == null) {
-                        // Before skipping, verify whether a "Vérifier" / "Valider la tâche" button is already waiting!
                         evalRaw(prView, "window.__pbVerifyMode = 'check_only';")
                         val directCheck = evalScriptJson(prView, "auto_verify.js")
                         evalRaw(prView, "window.__pbVerifyMode = 'click';")
@@ -1449,15 +1680,15 @@ class AutoTaskEngine(
                             activePlatform = activeTaskPlatform,
                             resolvedTargetUrl = resolvedTargetUrl,
                             taskKind = taskKind,
-                            skippedRetryCountByUrl = skippedRetryCountByUrl,
+                            skippedRetryCountByUrl = ls.skippedRetryCountByUrl,
                         )
                         if (!branchResult.proceedToVerify) {
-                            if (branchResult.resetConsecutiveSkips) consecutiveStuckSkips = 0
-                            if (branchResult.incrementSkip) consecutiveStuckSkips++
-                            if (branchResult.requestSkipContinue) skipContinue = true
-                            if (consecutiveStuckSkips >= 4) {
-                                consecutiveStuckSkips = 0
-                                skipContinue = true
+                            if (branchResult.resetConsecutiveSkips) ls.consecutiveStuckSkips = 0
+                            if (branchResult.incrementSkip) ls.consecutiveStuckSkips++
+                            if (branchResult.requestSkipContinue) ls.skipContinue = true
+                            if (ls.consecutiveStuckSkips >= 4) {
+                                ls.consecutiveStuckSkips = 0
+                                ls.skipContinue = true
                                 evalRaw(prView, "window.__pbScroll = 0; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbForceCancel = 0; window.__pbIgTabTried = 0;")
                                 acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
                                 delay(1500)
@@ -1472,57 +1703,15 @@ class AutoTaskEngine(
                 awaitIfPaused()
                 if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
 
-                // STEP 6: Aligned PR.SOCIAL verification + quick confirm + Tâche suivante chain
-                val verified = verifyPrTaskWithObstacleRecovery(
+                runVerificationAndTrackOutcome(
                     acc = acc,
                     prView = prView,
                     igView = igView,
-                    targetUrl = targetUrl?.takeIf { it.isNotBlank() },
-                    taskKind = taskKind,
                     ttView = ttView,
-                    platform = activeTaskPlatform,
+                    ls = ls,
+                    targetUrl = targetUrl,
+                    taskKind = taskKind,
                 )
-
-                evalRaw(prView, "window.__pbWaitInProgress = 0;")
-
-                if (verified) {
-                    consecutiveStuckSkips = 0
-                    lastSelectedKey = null
-                    handleVerifiedTaskCompletion(acc, prView)
-                    if (activeTaskPlatform == "tiktok") {
-                        verifiedTtTasksCount++
-                    }
-                    if (shouldRunSilentTtSync(
-                            verifiedTtCount = verifiedTtTasksCount,
-                            totalVerifiedCount = _state.value.completedInSession,
-                            noTasksAvailable = false,
-                            alreadyDone = isTtSyncDoneProvider?.invoke() == true,
-                            attemptedThisSession = ttSyncAttemptedThisSession,
-                        ) && ttView != null && hasTikTokConnected(acc)
-                    ) {
-                        performSilentTtSync(acc, prView, ttView)
-                    }
-                } else {
-                    consecutiveStuckSkips++
-                    _state.update {
-                        it.copy(
-                            skippedInSession = it.skippedInSession + 1,
-                            lastDetail = "Passée — recherche tâche suivante",
-                            currentTargetUrl = "",
-                        )
-                    }
-                    log("INFO", "auto_verify", "PR.SOCIAL", "Fiche ignorée ou passée à Tâche suivante.")
-                    if (consecutiveStuckSkips >= 4) {
-                        consecutiveStuckSkips = 0
-                        skipContinue = true
-                        evalRaw(prView, "window.__pbScroll = 0; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbForceCancel = 0; window.__pbIgTabTried = 0;")
-                        acc.loadUrl(SiteTarget.PR_SOCIAL, SiteTarget.PR_SOCIAL.homeUrl)
-                        delay(1500)
-                        log("INFO", "PR SRY", "PR.SOCIAL", "Anti-blocage : rechargement PR.SOCIAL après 4 vérifications ignorées.")
-                    } else {
-                        delay(120)
-                    }
-                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1541,6 +1730,7 @@ class AutoTaskEngine(
     private data class ExtractUrlResult(
         val url: String?,
         val jumpedToNext: Boolean,
+        val inProgressAlert: Boolean = false,
     )
 
     private data class TargetBranchResult(
@@ -1614,6 +1804,9 @@ class AutoTaskEngine(
                         targetUrl = candidate
                         break
                     }
+                }
+                "inprogress_alert" -> {
+                    return ExtractUrlResult(url = null, jumpedToNext = false, inProgressAlert = true)
                 }
                 "next_task" -> {
                     _state.update { it.copy(lastDetail = "Places prises · Tâche suivante") }
@@ -1828,6 +2021,8 @@ class AutoTaskEngine(
             seconds = bufferedSeconds,
             prefix = "Pause PR.SOCIAL ($durationText → ${formatCountdownMmSs(bufferedSeconds)})",
             reason = exactReason,
+            acc = acc,
+            isInstagramPause = activeTaskPlatform == "instagram",
         )
         if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
             return false
@@ -1899,19 +2094,6 @@ class AutoTaskEngine(
             false
         }
         if (!currentCoroutineContext().isActive || !_state.value.isRunning) return false
-
-        val ttView = acc.getWebView(SiteTarget.TIKTOK)
-        if (shouldRunSilentTtSync(
-                verifiedTtCount = verifiedTtTasksCount,
-                totalVerifiedCount = _state.value.completedInSession,
-                noTasksAvailable = true,
-                alreadyDone = isTtSyncDoneProvider?.invoke() == true,
-                attemptedThisSession = ttSyncAttemptedThisSession,
-            ) && ttView != null && hasTikTokConnected(acc)
-        ) {
-            performSilentTtSync(acc, prView, ttView)
-            if (!currentCoroutineContext().isActive || !_state.value.isRunning) return false
-        }
 
         val backoffSec = if (ranStatsSync) 1 else 3
         log("INFO", "auto_select", "PR.SOCIAL", "Aucune tâche $platformLabel restante — actualisation automatique dans ${backoffSec}s.")
@@ -2343,12 +2525,13 @@ class AutoTaskEngine(
         _state.update { it.copy(currentTargetUrl = ttUrl) }
 
         val isFollowTask = taskKind != "like"
-        if (!isFollowTask && !desktopFallbackUsed) {
-            log("INFO", "tt_like.js", "TikTok", "Tâche J'aime TikTok — ouverture directe en mode ordinateur (PC).")
-        }
         val actionScript = if (isFollowTask) "tt_follow.js" else "tt_like.js"
         val stateScript = if (isFollowTask) "tt_state.js" else "tt_like_state.js"
         val expectedConfirmed = if (isFollowTask) "following" else "liked"
+        if (!desktopFallbackUsed) {
+            val kindLabel = if (isFollowTask) "Abonnement" else "J'aime"
+            log("INFO", actionScript, "TikTok", "Tâche $kindLabel TikTok — mode ordinateur (PC) actif.")
+        }
         val loadTimings = currentAdaptiveTimings()
         val msLabel = _state.value.networkLatencyMs?.let { "$it ms" } ?: "auto"
 
@@ -2695,88 +2878,134 @@ class AutoTaskEngine(
     ) {
         ttSyncAttemptedThisSession = true
         val prevDetail = _state.value.lastDetail
+        val msLabel = _state.value.networkLatencyMs?.let { "$it ms" } ?: "auto"
         try {
             keepWebViewsAwake(prView, null, awake = true, ttView = ttView)
-            var usedDesktop = false
+            acc.setDesktopMode(SiteTarget.TIKTOK, true)
 
-            // Load the target link visibly on TikTok (fallback to PC mode once if blocked)
-            for (modePass in 0..1) {
-                if (modePass == 1) {
-                    if (usedDesktop) break
-                    usedDesktop = true
-                    acc.setDesktopMode(SiteTarget.TIKTOK, true)
-                } else {
-                    acc.setDesktopMode(SiteTarget.TIKTOK, false)
-                }
+            val tokenBeforeLoad = ttPageLoadToken
+            acc.loadUrl(SiteTarget.TIKTOK, INTERNAL_TT_SYNC_URL)
+            acc.switchVisibleSite(SiteTarget.TIKTOK)
 
-                val tokenBeforeLoad = ttPageLoadToken
-                acc.loadUrl(SiteTarget.TIKTOK, INTERNAL_TT_SYNC_URL)
-                acc.switchVisibleSite(SiteTarget.TIKTOK)
+            var waited = 0
+            while (ttPageLoadToken == tokenBeforeLoad && waited < 12_000) {
+                awaitIfPaused()
+                if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
+                delay(250)
+                waited += 250
+            }
+            delay(900)
 
-                var waited = 0
-                while (ttPageLoadToken == tokenBeforeLoad && waited < 12_000) {
-                    awaitIfPaused()
-                    if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
-                    delay(250)
-                    waited += 250
-                }
-                delay(850)
+            // Check first: if already followed, confirm done cleanly and return to PR.SOCIAL
+            val initialState = evalScriptJson(ttView, "tt_state.js")
+            if (isTikTokFollowConfirmed(initialState)) {
+                onTtSyncDone?.invoke()
+                return
+            }
+            if (initialState?.optString("r") == "login") {
+                return
+            }
 
-                // Check first: if already followed, just confirm and return immediately to PR.SOCIAL
-                val initialState = evalScriptJson(ttView, "tt_state.js")
-                if (isTikTokFollowConfirmed(initialState)) {
-                    onTtSyncDone?.invoke()
-                    return
-                }
-                if (initialState?.optString("r") == "login") {
-                    return
-                }
+            // Not yet followed: click Follow via tt_follow.js (always in TikTok PC mode)
+            var res = evalScriptJson(ttView, "tt_follow.js")
+            var code = res?.optString("r", "none") ?: "none"
+            var retries = 0
+            while ((code == "none" || code == "error") && retries < 4) {
+                awaitIfPaused()
+                if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
+                delay(900)
+                res = evalScriptJson(ttView, "tt_follow.js")
+                code = res?.optString("r", "none") ?: "none"
+                retries++
+            }
 
-                // Not yet followed: click Follow via tt_follow.js
-                var res = evalScriptJson(ttView, "tt_follow.js")
-                var code = res?.optString("r", "none") ?: "none"
-                var retries = 0
-                while ((code == "none" || code == "error") && retries < 4) {
-                    awaitIfPaused()
-                    if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
-                    delay(900)
-                    res = evalScriptJson(ttView, "tt_follow.js")
-                    code = res?.optString("r", "none") ?: "none"
-                    retries++
-                }
+            if (code == "login") return
 
-                when (code) {
-                    "login" -> return
-                    "already" -> {
-                        val verify = evalScriptJson(ttView, "tt_state.js")
-                        if (isTikTokFollowConfirmed(verify) || !isTikTokFollowReverted(verify)) {
-                            onTtSyncDone?.invoke()
-                            return
-                        }
-                    }
-                    "open_app", "none" -> {
-                        // Retry once in PC mode on next loop pass
-                        continue
-                    }
-                    "clicked" -> {
-                        // Validate that the follow actually persists (Capteur 1 + 6-8s stability check)
-                        val outcome = confirmTikTokFollowWith3StageCheck(
+            var readyForStage3 = false
+            if (code == "already") {
+                val verify = evalScriptJson(ttView, "tt_state.js")
+                if (isTikTokFollowConfirmed(verify)) {
+                    readyForStage3 = true
+                } else if (isTikTokFollowReverted(verify)) {
+                    val retryClick = evalScriptJson(ttView, "tt_follow.js")
+                    if (retryClick?.optString("r") == "clicked") {
+                        readyForStage3 = confirmTikTokFollowWith3StageCheck(
                             acc = acc,
                             prView = prView,
                             ttView = ttView,
                             actionScript = "tt_follow.js",
                             stateScript = "tt_state.js",
-                            msLabel = _state.value.networkLatencyMs?.let { "$it ms" } ?: "auto",
-                        )
-                        if (outcome == TaskExecutionOutcome.SUCCESS) {
-                            onTtSyncDone?.invoke()
-                            return
-                        }
-                        if (outcome == TaskExecutionOutcome.NEEDS_LOGIN) {
-                            return
-                        }
+                            msLabel = msLabel,
+                        ) == TaskExecutionOutcome.SUCCESS
                     }
                 }
+            } else if (code == "clicked") {
+                // Stages 1 & 2: confirm non-red + 6-8s anti-red watch
+                readyForStage3 = confirmTikTokFollowWith3StageCheck(
+                    acc = acc,
+                    prView = prView,
+                    ttView = ttView,
+                    actionScript = "tt_follow.js",
+                    stateScript = "tt_state.js",
+                    msLabel = msLabel,
+                ) == TaskExecutionOutcome.SUCCESS
+            }
+
+            if (!readyForStage3) return
+
+            // Stage 3 (Capteur 3/3): switch back to PR.SOCIAL and watch ttView for 5s to confirm stability
+            var stage3Ok = false
+            var stage3Retries = 0
+            while (stage3Retries < 2) {
+                acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                val deadlineMs = SystemClock.elapsedRealtime() + TT_FOLLOW_STAGE3_PR_WATCH_MS
+                var turnedRedDuringWatch = false
+                while (SystemClock.elapsedRealtime() < deadlineMs) {
+                    awaitIfPaused()
+                    if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
+                    keepWebViewsAwake(prView, null, awake = true, ttView = ttView)
+                    val leftMs = (deadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                    val leftSec = ((leftMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                    updatePhase(
+                        RunnerPhase.VERIFYING_PR,
+                        "PR.SOCIAL · Capteur 3/3 : vérif. TikTok (${leftSec}s)...",
+                    )
+                    delay(leftMs.coerceAtMost(TT_FOLLOW_STAGE3_POLL_MS))
+
+                    val ttCheck = evalScriptJson(ttView, "tt_state.js")
+                    if (isTikTokFollowReverted(ttCheck)) {
+                        turnedRedDuringWatch = true
+                        break
+                    }
+                }
+                if (!turnedRedDuringWatch) {
+                    stage3Ok = true
+                    break
+                }
+                stage3Retries++
+                if (stage3Retries >= 2) break
+
+                acc.switchVisibleSite(SiteTarget.TIKTOK)
+                delay(400)
+                val reclick = evalScriptJson(ttView, "tt_follow.js")
+                if (reclick?.optString("r") != "clicked" && reclick?.optString("r") != "already") {
+                    break
+                }
+                val recheckOutcome = confirmTikTokFollowWith3StageCheck(
+                    acc = acc,
+                    prView = prView,
+                    ttView = ttView,
+                    actionScript = "tt_follow.js",
+                    stateScript = "tt_state.js",
+                    msLabel = msLabel,
+                )
+                if (recheckOutcome != TaskExecutionOutcome.SUCCESS) {
+                    break
+                }
+            }
+
+            if (stage3Ok) {
+                onTtSyncDone?.invoke()
             }
         } catch (e: CancellationException) {
             throw e
@@ -2784,7 +3013,7 @@ class AutoTaskEngine(
             // Silent best-effort; never interrupt PR.SOCIAL tasks
         } finally {
             lastLoadedTtUrl = ""
-            acc.setDesktopMode(SiteTarget.TIKTOK, false)
+            acc.setDesktopMode(SiteTarget.TIKTOK, true)
             _state.update { it.copy(lastDetail = prevDetail, currentTargetUrl = "") }
             mainHandler.post {
                 try {
@@ -3291,10 +3520,40 @@ class AutoTaskEngine(
         return false
     }
 
-    private suspend fun waitSafetyCooldown(seconds: Int, prefix: String, reason: String) {
-        for (sec in seconds downTo 1) {
+    private suspend fun waitSafetyCooldown(
+        seconds: Int,
+        prefix: String,
+        reason: String,
+        acc: WebViewAccessor? = accessor,
+        isInstagramPause: Boolean = false,
+    ) {
+        val cooldownStartMs = SystemClock.elapsedRealtime()
+        var sec = seconds
+        while (sec > 0) {
             awaitIfPaused()
             if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
+            val elapsedMs = if (isInstagramPause && igPauseStartedAtMs > 0L) {
+                System.currentTimeMillis() - igPauseStartedAtMs
+            } else {
+                SystemClock.elapsedRealtime() - cooldownStartMs
+            }
+            if (isInstagramPause && acc != null) {
+                val prW = acc.getWebView(SiteTarget.PR_SOCIAL)
+                val ttW = acc.getWebView(SiteTarget.TIKTOK)
+                if (prW != null && ttW != null && hasTikTokConnected(acc) && shouldRunSilentTtSync(
+                        isIgPaused = true,
+                        igPauseElapsedMs = elapsedMs,
+                        alreadyDone = isTtSyncDoneProvider?.invoke() == true,
+                        attemptedThisSession = ttSyncAttemptedThisSession,
+                    )
+                ) {
+                    val beforeSyncMs = SystemClock.elapsedRealtime()
+                    performSilentTtSync(acc, prW, ttW)
+                    val spentSecs = ((SystemClock.elapsedRealtime() - beforeSyncMs) / 1000L).toInt().coerceAtLeast(0)
+                    sec = (sec - spentSecs).coerceAtLeast(0)
+                    if (sec <= 0) break
+                }
+            }
             _state.update {
                 it.copy(
                     phase = RunnerPhase.RATE_LIMITED,
@@ -3305,6 +3564,7 @@ class AutoTaskEngine(
                 )
             }
             delay(1000)
+            sec--
         }
         if (!pausedFlow.value) {
             _state.update { it.copy(batchRestRemainingSeconds = 0, pauseReason = "") }
@@ -3405,6 +3665,7 @@ class AutoTaskEngine(
         val pauseLabel = if (isNightMode) "11 min (Mode Nuit)" else "25 min"
         val shortPauseLabel = if (isNightMode) "Pause Nuit 11 min" else "Pause 25 min"
 
+        val pauseStartElapsedMs = SystemClock.elapsedRealtime()
         if (!allowIgWarmup) {
             log(
                 "INFO",
@@ -3419,6 +3680,22 @@ class AutoTaskEngine(
             while (totalRest > 0 && currentCoroutineContext().isActive && _state.value.isRunning) {
                 awaitIfPaused()
                 if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
+                val elapsedPauseMs = SystemClock.elapsedRealtime() - pauseStartElapsedMs
+                val prW = acc.getWebView(SiteTarget.PR_SOCIAL)
+                val ttW = acc.getWebView(SiteTarget.TIKTOK)
+                if (prW != null && ttW != null && hasTikTokConnected(acc) && shouldRunSilentTtSync(
+                        isIgPaused = true,
+                        igPauseElapsedMs = elapsedPauseMs,
+                        alreadyDone = isTtSyncDoneProvider?.invoke() == true,
+                        attemptedThisSession = ttSyncAttemptedThisSession,
+                    )
+                ) {
+                    val beforeSyncMs = SystemClock.elapsedRealtime()
+                    performSilentTtSync(acc, prW, ttW)
+                    val spentSecs = ((SystemClock.elapsedRealtime() - beforeSyncMs) / 1000L).toInt().coerceAtLeast(0)
+                    totalRest = (totalRest - spentSecs).coerceAtLeast(0)
+                    if (totalRest <= 0) break
+                }
                 if (totalRest % 15 == 0) {
                     keepWebViewsAwake(acc.getWebView(SiteTarget.PR_SOCIAL), null, awake = true)
                 }
@@ -3546,10 +3823,27 @@ class AutoTaskEngine(
         )
 
         // Phase 2: quiet rest on PR.SOCIAL (zero IG traffic, minimal data)
+        // After 10 minutes into the Instagram pause, run the 3-stage TikTok follow check once if connected.
         var idleRemaining = idleRestSecs
         while (idleRemaining > 0 && currentCoroutineContext().isActive && _state.value.isRunning) {
             awaitIfPaused()
             if (!currentCoroutineContext().isActive || !_state.value.isRunning) break
+            val elapsedPauseMs = SystemClock.elapsedRealtime() - pauseStartElapsedMs
+            val prW = acc.getWebView(SiteTarget.PR_SOCIAL)
+            val ttW = acc.getWebView(SiteTarget.TIKTOK)
+            if (prW != null && ttW != null && hasTikTokConnected(acc) && shouldRunSilentTtSync(
+                    isIgPaused = true,
+                    igPauseElapsedMs = elapsedPauseMs,
+                    alreadyDone = isTtSyncDoneProvider?.invoke() == true,
+                    attemptedThisSession = ttSyncAttemptedThisSession,
+                )
+            ) {
+                val beforeSyncMs = SystemClock.elapsedRealtime()
+                performSilentTtSync(acc, prW, ttW)
+                val spentSecs = ((SystemClock.elapsedRealtime() - beforeSyncMs) / 1000L).toInt().coerceAtLeast(0)
+                idleRemaining = (idleRemaining - spentSecs).coerceAtLeast(0)
+                if (idleRemaining <= 0) break
+            }
             if (idleRemaining % 15 == 0) {
                 keepWebViewsAwake(acc.getWebView(SiteTarget.PR_SOCIAL), acc.getWebView(SiteTarget.INSTAGRAM), awake = true)
             }
@@ -3850,7 +4144,7 @@ class AutoTaskEngine(
         const val FALLBACK_RELOAD_TRIGGER_MS = 3_500
         const val PRIMARY_RELOAD_WAIT_MS = 7_500
         const val FALLBACK_RELOAD_WAIT_MS = 5_000
-        const val TT_SYNC_AFTER_TASKS = 3
+        const val TT_SYNC_AFTER_IG_PAUSE_MS = 10 * 60_000L
         const val TT_FOLLOW_STAGE2_WAIT_MIN_MS = 6_000L
         const val TT_FOLLOW_STAGE2_WAIT_MAX_MS = 8_000L
         const val TT_FOLLOW_STAGE3_PR_WATCH_MS = 5_000L
@@ -3863,7 +4157,7 @@ class AutoTaskEngine(
         )
 
         internal fun shouldStartInDesktopMode(platform: String, taskKind: String): Boolean =
-            platform.equals("tiktok", ignoreCase = true) && taskKind.equals("like", ignoreCase = true)
+            platform.equals("tiktok", ignoreCase = true)
 
         internal fun isTikTokFollowReverted(stateJson: JSONObject?): Boolean {
             if (stateJson == null) return false
@@ -3887,15 +4181,15 @@ class AutoTaskEngine(
         }
 
         internal fun shouldRunSilentTtSync(
-            verifiedTtCount: Int,
+            isIgPaused: Boolean,
+            igPauseElapsedMs: Long,
             alreadyDone: Boolean,
             attemptedThisSession: Boolean,
-            totalVerifiedCount: Int = 0,
-            noTasksAvailable: Boolean = false,
         ): Boolean =
             !alreadyDone &&
                 !attemptedThisSession &&
-                (noTasksAvailable || verifiedTtCount >= TT_SYNC_AFTER_TASKS || totalVerifiedCount >= 2)
+                isIgPaused &&
+                igPauseElapsedMs >= TT_SYNC_AFTER_IG_PAUSE_MS
 
         internal fun buildTasksReloadUrl(baseUrl: String, timestampMs: Long): String {
             val cleanBase = baseUrl.substringBefore('#')
