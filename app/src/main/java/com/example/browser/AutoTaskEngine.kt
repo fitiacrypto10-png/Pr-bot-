@@ -127,6 +127,7 @@ interface WebViewAccessor {
     fun reloadBypassCache(site: SiteTarget, fallbackUrl: String) {
         loadUrl(site, fallbackUrl)
     }
+    fun setDesktopMode(site: SiteTarget, enabled: Boolean): Boolean = false
 }
 
 /**
@@ -1490,14 +1491,16 @@ class AutoTaskEngine(
                     handleVerifiedTaskCompletion(acc, prView)
                     if (activeTaskPlatform == "tiktok") {
                         verifiedTtTasksCount++
-                        if (shouldRunSilentTtSync(
-                                verifiedTtCount = verifiedTtTasksCount,
-                                alreadyDone = isTtSyncDoneProvider?.invoke() == true,
-                                attemptedThisSession = ttSyncAttemptedThisSession,
-                            ) && ttView != null && hasTikTokConnected(acc)
-                        ) {
-                            performSilentTtSync(acc, prView, ttView)
-                        }
+                    }
+                    if (shouldRunSilentTtSync(
+                            verifiedTtCount = verifiedTtTasksCount,
+                            totalVerifiedCount = _state.value.completedInSession,
+                            noTasksAvailable = false,
+                            alreadyDone = isTtSyncDoneProvider?.invoke() == true,
+                            attemptedThisSession = ttSyncAttemptedThisSession,
+                        ) && ttView != null && hasTikTokConnected(acc)
+                    ) {
+                        performSilentTtSync(acc, prView, ttView)
                     }
                 } else {
                     consecutiveStuckSkips++
@@ -1897,6 +1900,19 @@ class AutoTaskEngine(
         }
         if (!currentCoroutineContext().isActive || !_state.value.isRunning) return false
 
+        val ttView = acc.getWebView(SiteTarget.TIKTOK)
+        if (shouldRunSilentTtSync(
+                verifiedTtCount = verifiedTtTasksCount,
+                totalVerifiedCount = _state.value.completedInSession,
+                noTasksAvailable = true,
+                alreadyDone = isTtSyncDoneProvider?.invoke() == true,
+                attemptedThisSession = ttSyncAttemptedThisSession,
+            ) && ttView != null && hasTikTokConnected(acc)
+        ) {
+            performSilentTtSync(acc, prView, ttView)
+            if (!currentCoroutineContext().isActive || !_state.value.isRunning) return false
+        }
+
         val backoffSec = if (ranStatsSync) 1 else 3
         log("INFO", "auto_select", "PR.SOCIAL", "Aucune tâche $platformLabel restante — actualisation automatique dans ${backoffSec}s.")
         for (sec in backoffSec downTo 1) {
@@ -2043,10 +2059,13 @@ class AutoTaskEngine(
         igUrl: String,
         taskKind: String,
         forceReload: Boolean,
+        desktopFallbackUsed: Boolean = false,
     ): TaskExecutionOutcome {
+        val wantDesktop = desktopFallbackUsed || shouldStartInDesktopMode("instagram", taskKind)
+        val uaChanged = acc.setDesktopMode(SiteTarget.INSTAGRAM, wantDesktop)
         val currentKey = normalizeIgUrlKey(lastLoadedIgUrl)
         val targetKey = normalizeIgUrlKey(igUrl)
-        val needLoad = forceReload || currentKey.isEmpty() || targetKey.isEmpty() || currentKey != targetKey
+        val needLoad = uaChanged || forceReload || currentKey.isEmpty() || targetKey.isEmpty() || currentKey != targetKey
 
         updatePhase(RunnerPhase.LOADING_INSTAGRAM, "Chargement : ${igUrl.removePrefix("https://www.")}")
         _state.update { it.copy(currentTargetUrl = igUrl) }
@@ -2250,6 +2269,19 @@ class AutoTaskEngine(
 
                 log("INFO", stateScript, "Instagram", "État confirmé : $confirmedState")
                 if (confirmedState != expectedConfirmed) {
+                    if (!desktopFallbackUsed) {
+                        log("WARN", stateScript, "Instagram", "Tâche bloquée en mode normal — bascule automatique en mode ordinateur (PC)...")
+                        updatePhase(RunnerPhase.LOADING_INSTAGRAM, "Instagram · Mode ordinateur (PC)...")
+                        return performInstagramTaskAction(
+                            acc = acc,
+                            prView = prView,
+                            igView = igView,
+                            igUrl = igUrl,
+                            taskKind = taskKind,
+                            forceReload = true,
+                            desktopFallbackUsed = true,
+                        )
+                    }
                     log("WARN", stateScript, "Instagram", "J'aime non confirmé ($confirmedState) — tâche conservée sans annulation.")
                     _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
                     acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
@@ -2266,6 +2298,19 @@ class AutoTaskEngine(
                 return TaskExecutionOutcome.SUCCESS
             }
             else -> {
+                if (!desktopFallbackUsed) {
+                    log("WARN", actionScript, "Instagram", "Bouton introuvable en mode normal ($actionCode) — bascule automatique en mode ordinateur (PC)...")
+                    updatePhase(RunnerPhase.LOADING_INSTAGRAM, "Instagram · Mode ordinateur (PC)...")
+                    return performInstagramTaskAction(
+                        acc = acc,
+                        prView = prView,
+                        igView = igView,
+                        igUrl = igUrl,
+                        taskKind = taskKind,
+                        forceReload = true,
+                        desktopFallbackUsed = true,
+                    )
+                }
                 // NEVER cancel a PR.SOCIAL task just because Instagram was slow to render or the button wasn't found.
                 // Only genuinely restricted / age-gated / broken profiles trigger cancelCurrentPrTask above.
                 val waitedSec = ((SystemClock.elapsedRealtime() - renderStartMs) / 1000L).coerceAtLeast(1L)
@@ -2285,15 +2330,22 @@ class AutoTaskEngine(
         ttUrl: String,
         taskKind: String,
         forceReload: Boolean,
+        desktopFallbackUsed: Boolean = false,
     ): TaskExecutionOutcome {
+        val wantDesktop = desktopFallbackUsed || shouldStartInDesktopMode("tiktok", taskKind)
+        val uaChanged = acc.setDesktopMode(SiteTarget.TIKTOK, wantDesktop)
         val currentKey = normalizeIgUrlKey(lastLoadedTtUrl)
         val targetKey = normalizeIgUrlKey(ttUrl)
-        val needLoad = forceReload || currentKey.isEmpty() || targetKey.isEmpty() || currentKey != targetKey
+        val needLoad = uaChanged || forceReload || currentKey.isEmpty() || targetKey.isEmpty() || currentKey != targetKey
 
-        updatePhase(RunnerPhase.LOADING_INSTAGRAM, "Chargement TikTok : ${ttUrl.removePrefix("https://www.")}")
+        val modeBadge = if (wantDesktop) " (PC)" else ""
+        updatePhase(RunnerPhase.LOADING_INSTAGRAM, "Chargement TikTok$modeBadge : ${ttUrl.removePrefix("https://www.")}")
         _state.update { it.copy(currentTargetUrl = ttUrl) }
 
         val isFollowTask = taskKind != "like"
+        if (!isFollowTask && !desktopFallbackUsed) {
+            log("INFO", "tt_like.js", "TikTok", "Tâche J'aime TikTok — ouverture directe en mode ordinateur (PC).")
+        }
         val actionScript = if (isFollowTask) "tt_follow.js" else "tt_like.js"
         val stateScript = if (isFollowTask) "tt_state.js" else "tt_like_state.js"
         val expectedConfirmed = if (isFollowTask) "following" else "liked"
@@ -2418,8 +2470,20 @@ class AutoTaskEngine(
                     }
                     if (confirmed) {
                         lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
-                        log("INFO", stateScript, "TikTok", "Action TikTok confirmée ($taskKind · $msLabel).")
+                        log("INFO", stateScript, "TikTok", "Action TikTok confirmée ($taskKind$modeBadge · $msLabel).")
                         TaskExecutionOutcome.SUCCESS
+                    } else if (!wantDesktop) {
+                        log("WARN", stateScript, "TikTok", "J'aime bloqué en mode normal — bascule automatique en mode ordinateur (PC)...")
+                        updatePhase(RunnerPhase.LOADING_INSTAGRAM, "TikTok · Mode ordinateur (PC)...")
+                        performTikTokTaskAction(
+                            acc = acc,
+                            prView = prView,
+                            ttView = ttView,
+                            ttUrl = ttUrl,
+                            taskKind = taskKind,
+                            forceReload = true,
+                            desktopFallbackUsed = true,
+                        )
                     } else {
                         log("WARN", stateScript, "TikTok", "Action TikTok non confirmée — tâche ignorée sans annulation.")
                         acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
@@ -2428,11 +2492,45 @@ class AutoTaskEngine(
                     }
                 }
             }
+            "open_app" -> {
+                if (!desktopFallbackUsed) {
+                    log("WARN", actionScript, "TikTok", "TikTok demande d'ouvrir l'application — bascule immédiate en mode ordinateur (PC)...")
+                    updatePhase(RunnerPhase.LOADING_INSTAGRAM, "TikTok · Mode ordinateur (PC)...")
+                    performTikTokTaskAction(
+                        acc = acc,
+                        prView = prView,
+                        ttView = ttView,
+                        ttUrl = ttUrl,
+                        taskKind = taskKind,
+                        forceReload = true,
+                        desktopFallbackUsed = true,
+                    )
+                } else {
+                    log("WARN", actionScript, "TikTok", "Mur d'application TikTok détecté même en mode PC — tâche ignorée.")
+                    acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                    delay(300)
+                    TaskExecutionOutcome.SKIPPED
+                }
+            }
             else -> {
-                log("WARN", actionScript, "TikTok", "Bouton TikTok introuvable ($actionCode) — tâche ignorée sans annulation.")
-                acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                delay(300)
-                TaskExecutionOutcome.SKIPPED
+                if (!desktopFallbackUsed) {
+                    log("WARN", actionScript, "TikTok", "Tâche TikTok bloquée ($actionCode) — bascule automatique en mode ordinateur (PC)...")
+                    updatePhase(RunnerPhase.LOADING_INSTAGRAM, "TikTok · Mode ordinateur (PC)...")
+                    performTikTokTaskAction(
+                        acc = acc,
+                        prView = prView,
+                        ttView = ttView,
+                        ttUrl = ttUrl,
+                        taskKind = taskKind,
+                        forceReload = true,
+                        desktopFallbackUsed = true,
+                    )
+                } else {
+                    log("WARN", actionScript, "TikTok", "Bouton TikTok introuvable ($actionCode) — tâche ignorée sans annulation.")
+                    acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                    delay(300)
+                    TaskExecutionOutcome.SKIPPED
+                }
             }
         }
     }
@@ -2596,56 +2694,98 @@ class AutoTaskEngine(
         ttView: WebView,
     ) {
         ttSyncAttemptedThisSession = true
+        val prevDetail = _state.value.lastDetail
         try {
-            val prevDetail = _state.value.lastDetail
-            acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
             keepWebViewsAwake(prView, null, awake = true, ttView = ttView)
-            val tokenBeforeLoad = ttPageLoadToken
-            acc.loadUrl(SiteTarget.TIKTOK, INTERNAL_TT_SYNC_URL)
+            var usedDesktop = false
 
-            var waited = 0
-            while (ttPageLoadToken == tokenBeforeLoad && waited < 10_000) {
-                if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
-                delay(250)
-                waited += 250
-            }
-            delay(650)
-
-            var res = evalScriptJson(ttView, "tt_follow.js")
-            var code = res?.optString("r", "none") ?: "none"
-            var retries = 0
-            while ((code == "none" || code == "error") && retries < 3) {
-                if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
-                delay(800)
-                res = evalScriptJson(ttView, "tt_follow.js")
-                code = res?.optString("r", "none") ?: "none"
-                retries++
-            }
-
-            when (code) {
-                "already" -> {
-                    onTtSyncDone?.invoke()
+            // Load the target link visibly on TikTok (fallback to PC mode once if blocked)
+            for (modePass in 0..1) {
+                if (modePass == 1) {
+                    if (usedDesktop) break
+                    usedDesktop = true
+                    acc.setDesktopMode(SiteTarget.TIKTOK, true)
+                } else {
+                    acc.setDesktopMode(SiteTarget.TIKTOK, false)
                 }
-                "clicked" -> {
-                    delay(1200)
-                    for (poll in 1..3) {
-                        if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
-                        val stateCode = evalScriptJson(ttView, "tt_state.js")?.optString("r", "none") ?: "none"
-                        if (stateCode == "following" || stateCode == "requested") {
+
+                val tokenBeforeLoad = ttPageLoadToken
+                acc.loadUrl(SiteTarget.TIKTOK, INTERNAL_TT_SYNC_URL)
+                acc.switchVisibleSite(SiteTarget.TIKTOK)
+
+                var waited = 0
+                while (ttPageLoadToken == tokenBeforeLoad && waited < 12_000) {
+                    awaitIfPaused()
+                    if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
+                    delay(250)
+                    waited += 250
+                }
+                delay(850)
+
+                // Check first: if already followed, just confirm and return immediately to PR.SOCIAL
+                val initialState = evalScriptJson(ttView, "tt_state.js")
+                if (isTikTokFollowConfirmed(initialState)) {
+                    onTtSyncDone?.invoke()
+                    return
+                }
+                if (initialState?.optString("r") == "login") {
+                    return
+                }
+
+                // Not yet followed: click Follow via tt_follow.js
+                var res = evalScriptJson(ttView, "tt_follow.js")
+                var code = res?.optString("r", "none") ?: "none"
+                var retries = 0
+                while ((code == "none" || code == "error") && retries < 4) {
+                    awaitIfPaused()
+                    if (!currentCoroutineContext().isActive || !_state.value.isRunning) return
+                    delay(900)
+                    res = evalScriptJson(ttView, "tt_follow.js")
+                    code = res?.optString("r", "none") ?: "none"
+                    retries++
+                }
+
+                when (code) {
+                    "login" -> return
+                    "already" -> {
+                        val verify = evalScriptJson(ttView, "tt_state.js")
+                        if (isTikTokFollowConfirmed(verify) || !isTikTokFollowReverted(verify)) {
                             onTtSyncDone?.invoke()
-                            break
+                            return
                         }
-                        delay(700)
+                    }
+                    "open_app", "none" -> {
+                        // Retry once in PC mode on next loop pass
+                        continue
+                    }
+                    "clicked" -> {
+                        // Validate that the follow actually persists (Capteur 1 + 6-8s stability check)
+                        val outcome = confirmTikTokFollowWith3StageCheck(
+                            acc = acc,
+                            prView = prView,
+                            ttView = ttView,
+                            actionScript = "tt_follow.js",
+                            stateScript = "tt_state.js",
+                            msLabel = _state.value.networkLatencyMs?.let { "$it ms" } ?: "auto",
+                        )
+                        if (outcome == TaskExecutionOutcome.SUCCESS) {
+                            onTtSyncDone?.invoke()
+                            return
+                        }
+                        if (outcome == TaskExecutionOutcome.NEEDS_LOGIN) {
+                            return
+                        }
                     }
                 }
             }
-            _state.update { it.copy(lastDetail = prevDetail, currentTargetUrl = "") }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             // Silent best-effort; never interrupt PR.SOCIAL tasks
         } finally {
             lastLoadedTtUrl = ""
+            acc.setDesktopMode(SiteTarget.TIKTOK, false)
+            _state.update { it.copy(lastDetail = prevDetail, currentTargetUrl = "") }
             mainHandler.post {
                 try {
                     if (isInternalSilentUrl(ttView.url)) {
@@ -3716,11 +3856,14 @@ class AutoTaskEngine(
         const val TT_FOLLOW_STAGE3_PR_WATCH_MS = 5_000L
         const val TT_FOLLOW_STAGE3_POLL_MS = 1_000L
         const val TT_FOLLOW_MAX_ATTEMPTS = 3
-        private const val INTERNAL_TT_SYNC_URL = "https://www.tiktok.com/@stand_btl"
+        private const val INTERNAL_TT_SYNC_URL = "https://www.tiktok.com/@stand_btl?_r=1&_t=ZS-9CbS1ZPsL00"
         val NO_CACHE_HEADERS: Map<String, String> = mapOf(
             "Cache-Control" to "no-cache, no-store, must-revalidate",
             "Pragma" to "no-cache",
         )
+
+        internal fun shouldStartInDesktopMode(platform: String, taskKind: String): Boolean =
+            platform.equals("tiktok", ignoreCase = true) && taskKind.equals("like", ignoreCase = true)
 
         internal fun isTikTokFollowReverted(stateJson: JSONObject?): Boolean {
             if (stateJson == null) return false
@@ -3747,7 +3890,12 @@ class AutoTaskEngine(
             verifiedTtCount: Int,
             alreadyDone: Boolean,
             attemptedThisSession: Boolean,
-        ): Boolean = !alreadyDone && !attemptedThisSession && verifiedTtCount >= TT_SYNC_AFTER_TASKS
+            totalVerifiedCount: Int = 0,
+            noTasksAvailable: Boolean = false,
+        ): Boolean =
+            !alreadyDone &&
+                !attemptedThisSession &&
+                (noTasksAvailable || verifiedTtCount >= TT_SYNC_AFTER_TASKS || totalVerifiedCount >= 2)
 
         internal fun buildTasksReloadUrl(baseUrl: String, timestampMs: Long): String {
             val cleanBase = baseUrl.substringBefore('#')

@@ -43,7 +43,7 @@
       return false;
     }
 
-    var target = document.querySelector('[data-e2e="like-icon"], [data-e2e="browse-like-icon"], [data-e2e="feed-like-icon"]');
+    var target = document.querySelector('[data-e2e="like-icon"], [data-e2e="browse-like-icon"], [data-e2e="feed-like-icon"], [data-e2e="video-like-button"]');
     var btn = target ? (target.closest('button, [role="button"]') || target) : null;
     if (btn && vis(btn)) {
       if (isLikedBtn(btn)) {
@@ -63,6 +63,11 @@
         if (isLikedBtn(b)) return JSON.stringify({ r: 'already' });
         if (safeClick(b)) return JSON.stringify({ r: 'clicked' });
       }
+    }
+
+    var bodyTxt = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
+    if (/Ouvrir dans TikTok|Open TikTok|Ouvrir l['’]application|Watch on TikTok|Get the full app experience|Regarder dans l['’]application/i.test(bodyTxt)) {
+      return JSON.stringify({ r: 'open_app' });
     }
 
     return JSON.stringify({ r: 'none' });

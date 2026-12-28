@@ -642,6 +642,25 @@ fun BrowserWorkspace(
                         }
                     }
                 }
+
+                override fun setDesktopMode(site: SiteTarget, enabled: Boolean): Boolean {
+                    val wv = webViewHolder.get(site) ?: return false
+                    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                        return RestrictedWebViewFactory.applyDesktopMode(wv, enabled)
+                    }
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    var changed = false
+                    mainHandler.post {
+                        changed = RestrictedWebViewFactory.applyDesktopMode(wv, enabled)
+                        latch.countDown()
+                    }
+                    try {
+                        latch.await(1_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    } catch (_: Exception) {
+                        // Safe best-effort wait
+                    }
+                    return changed
+                }
             }
         )
         onDispose {

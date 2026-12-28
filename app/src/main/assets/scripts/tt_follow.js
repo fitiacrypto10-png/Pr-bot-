@@ -104,6 +104,10 @@
       return JSON.stringify({ r: 'clicked', label: best.label, via: 'text' });
     }
 
+    if (/Ouvrir dans TikTok|Open TikTok|Ouvrir l['’]application|Get the full app experience|Regarder dans l['’]application/i.test(bodyTxt)) {
+      return JSON.stringify({ r: 'open_app' });
+    }
+
     return JSON.stringify({ r: 'none' });
   } catch (err) {
     return JSON.stringify({ r: 'error', msg: String(err) });

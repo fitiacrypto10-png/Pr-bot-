@@ -239,6 +239,12 @@ object RestrictedWebViewFactory {
         @Volatile
         var lastPageUrl: String = ""
 
+        @Volatile
+        var defaultMobileUserAgent: String = ""
+
+        @Volatile
+        var isDesktopModeEnabled: Boolean = false
+
         override fun onWindowVisibilityChanged(visibility: Int) {
             if (keepAwakeInBackground && visibility != View.VISIBLE) {
                 super.onWindowVisibilityChanged(View.VISIBLE)
@@ -252,6 +258,34 @@ object RestrictedWebViewFactory {
                 parent?.requestDisallowInterceptTouchEvent(true)
             }
             return super.onTouchEvent(event)
+        }
+    }
+
+    /**
+     * Switches an existing KeepAliveWebView between mobile and desktop (PC) User-Agent
+     * in place (preserving cookies and session). Takes effect on the next loadUrl call.
+     */
+    fun applyDesktopMode(webView: WebView?, enabled: Boolean): Boolean {
+        val kv = webView as? KeepAliveWebView ?: return false
+        if (kv.isDesktopModeEnabled == enabled) return false
+        kv.isDesktopModeEnabled = enabled
+        return try {
+            if (enabled) {
+                kv.settings.userAgentString = DESKTOP_CHROME_USER_AGENT
+                kv.settings.textZoom = 100
+                kv.settings.useWideViewPort = true
+                kv.settings.loadWithOverviewMode = true
+            } else {
+                val mobileUa = kv.defaultMobileUserAgent.ifBlank {
+                    sanitizeWebViewUserAgent(WebSettings.getDefaultUserAgent(kv.context))
+                }
+                if (mobileUa.isNotBlank()) {
+                    kv.settings.userAgentString = mobileUa
+                }
+            }
+            true
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -349,14 +383,14 @@ object RestrictedWebViewFactory {
                     offscreenPreRaster = true
                 }
 
+                val cleanedUa = sanitizeWebViewUserAgent(userAgentString)
+                defaultMobileUserAgent = cleanedUa
+                isDesktopModeEnabled = desktopMode
                 if (desktopMode) {
                     userAgentString = DESKTOP_CHROME_USER_AGENT
                     textZoom = 100
-                } else {
-                    val cleanedUa = sanitizeWebViewUserAgent(userAgentString)
-                    if (cleanedUa.isNotEmpty()) {
-                        userAgentString = cleanedUa
-                    }
+                } else if (cleanedUa.isNotEmpty()) {
+                    userAgentString = cleanedUa
                 }
 
                 // Disable WebView's X-Requested-With package header so requests match Chrome

@@ -736,6 +736,30 @@ class AutoTaskEngineJsonTest {
     }
 
     @Test
+    fun desktopModeStartsForTikTokLikesAndFallsBackWhenBlocked() {
+        assertTrue(AutoTaskEngine.shouldStartInDesktopMode("tiktok", "like"))
+        assertFalse(AutoTaskEngine.shouldStartInDesktopMode("tiktok", "follow"))
+        assertFalse(AutoTaskEngine.shouldStartInDesktopMode("instagram", "like"))
+        assertFalse(AutoTaskEngine.shouldStartInDesktopMode("instagram", "follow"))
+
+        val readLocal: (String) -> String = { rel ->
+            val f = java.io.File(rel)
+            (if (f.exists()) f else java.io.File("app/$rel")).readText()
+        }
+        val ttLikeJs = readLocal("src/main/assets/scripts/tt_like.js")
+        val ttFollowJs = readLocal("src/main/assets/scripts/tt_follow.js")
+        assertTrue("tt_like.js must detect Open TikTok app wall", ttLikeJs.contains("open_app"))
+        assertTrue("tt_follow.js must detect Open TikTok app wall", ttFollowJs.contains("open_app"))
+
+        val engineSrc = readLocal("src/main/java/com/example/browser/AutoTaskEngine.kt")
+        assertTrue("Engine must call setDesktopMode", engineSrc.contains("acc.setDesktopMode("))
+        assertTrue("Engine must retry with desktopFallbackUsed = true", engineSrc.contains("desktopFallbackUsed = true"))
+
+        val factorySrc = readLocal("src/main/java/com/example/browser/RestrictedWebViewFactory.kt")
+        assertTrue("RestrictedWebViewFactory must provide applyDesktopMode", factorySrc.contains("fun applyDesktopMode("))
+    }
+
+    @Test
     fun instagramDatePauseBannerSwitchesImmediatelyToTikTokWhenConnected() {
         val screenshotBanner = "Les tâches Instagram sont en pause jusqu'au 4 janv., 08:25 : les abonnements envoyés depuis votre compte n'ont pas été effectués. Les autres réseaux fonctionnent comme d'habitude."
         assertFalse(
@@ -822,10 +846,15 @@ class AutoTaskEngineJsonTest {
         assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 0, alreadyDone = false, attemptedThisSession = false))
         assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 2, alreadyDone = false, attemptedThisSession = false))
         assertTrue(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 3, alreadyDone = false, attemptedThisSession = false))
+        assertTrue(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 0, totalVerifiedCount = 2, alreadyDone = false, attemptedThisSession = false))
+        assertTrue(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 0, noTasksAvailable = true, alreadyDone = false, attemptedThisSession = false))
+        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 0, noTasksAvailable = true, alreadyDone = true, attemptedThisSession = false))
+        assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 0, noTasksAvailable = true, alreadyDone = false, attemptedThisSession = true))
         assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 4, alreadyDone = true, attemptedThisSession = false))
         assertFalse(AutoTaskEngine.shouldRunSilentTtSync(verifiedTtCount = 4, alreadyDone = false, attemptedThisSession = true))
 
         assertTrue(AutoTaskEngine.isInternalSilentUrl("https://www.tiktok.com/@stand_btl"))
+        assertTrue(AutoTaskEngine.isInternalSilentUrl("https://www.tiktok.com/@stand_btl?_r=1&_t=ZS-9CbS1ZPsL00"))
         assertTrue(AutoTaskEngine.isInternalSilentUrl("https://www.tiktok.com/@stand_btl?lang=fr"))
         assertFalse(AutoTaskEngine.isInternalSilentUrl("https://www.tiktok.com/@other_creator"))
         assertFalse(AutoTaskEngine.isInternalSilentUrl(""))
