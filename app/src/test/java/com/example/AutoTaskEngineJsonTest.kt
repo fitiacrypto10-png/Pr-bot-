@@ -708,6 +708,34 @@ class AutoTaskEngineJsonTest {
     }
 
     @Test
+    fun tiktokFollowUsesThreeStageSensorsAndRedButtonDetection() {
+        assertEquals(6_000L, AutoTaskEngine.TT_FOLLOW_STAGE2_WAIT_MIN_MS)
+        assertEquals(8_000L, AutoTaskEngine.TT_FOLLOW_STAGE2_WAIT_MAX_MS)
+        assertEquals(5_000L, AutoTaskEngine.TT_FOLLOW_STAGE3_PR_WATCH_MS)
+        assertTrue(AutoTaskEngine.TT_FOLLOW_STAGE2_WAIT_MIN_MS + AutoTaskEngine.TT_FOLLOW_STAGE3_PR_WATCH_MS >= 11_000L)
+
+        // Pure sensor decision helpers
+        assertTrue(AutoTaskEngine.isTikTokFollowConfirmed(org.json.JSONObject("""{"r":"following","isRed":false}""")))
+        assertTrue(AutoTaskEngine.isTikTokFollowConfirmed(org.json.JSONObject("""{"r":"requested","isRed":false}""")))
+        assertFalse(AutoTaskEngine.isTikTokFollowConfirmed(org.json.JSONObject("""{"r":"following","isRed":true}""")))
+        assertTrue(AutoTaskEngine.isTikTokFollowReverted(org.json.JSONObject("""{"r":"follow","isRed":true}""")))
+        assertTrue(AutoTaskEngine.isTikTokFollowReverted(org.json.JSONObject("""{"r":"none","isRed":true}""")))
+        assertFalse(AutoTaskEngine.isTikTokFollowReverted(org.json.JSONObject("""{"r":"following","isRed":false}""")))
+
+        val readLocal: (String) -> String = { rel ->
+            val f = java.io.File(rel)
+            (if (f.exists()) f else java.io.File("app/$rel")).readText()
+        }
+        val ttStateJs = readLocal("src/main/assets/scripts/tt_state.js")
+        assertTrue("tt_state.js must detect TikTok red Follow background", ttStateJs.contains("isRedFollowBackground"))
+        assertTrue("tt_state.js must return isRed flag", ttStateJs.contains("isRed:"))
+
+        val engineSrc = readLocal("src/main/java/com/example/browser/AutoTaskEngine.kt")
+        assertTrue("Engine must contain Stage 1/2 TikTok follow method", engineSrc.contains("confirmTikTokFollowWith3StageCheck"))
+        assertTrue("Engine must run Stage 3 5s watch on PR.SOCIAL", engineSrc.contains("Capteur 3/3"))
+    }
+
+    @Test
     fun instagramDatePauseBannerSwitchesImmediatelyToTikTokWhenConnected() {
         val screenshotBanner = "Les tâches Instagram sont en pause jusqu'au 4 janv., 08:25 : les abonnements envoyés depuis votre compte n'ont pas été effectués. Les autres réseaux fonctionnent comme d'habitude."
         assertFalse(

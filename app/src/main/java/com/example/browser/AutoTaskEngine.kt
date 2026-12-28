@@ -1478,6 +1478,8 @@ class AutoTaskEngine(
                     igView = igView,
                     targetUrl = targetUrl?.takeIf { it.isNotBlank() },
                     taskKind = taskKind,
+                    ttView = ttView,
+                    platform = activeTaskPlatform,
                 )
 
                 evalRaw(prView, "window.__pbWaitInProgress = 0;")
@@ -2366,32 +2368,64 @@ class AutoTaskEngine(
                 TaskExecutionOutcome.SKIPPED
             }
             "already" -> {
-                log("INFO", actionScript, "TikTok", "Action TikTok déjà effectuée ($taskKind) — retour PR.SOCIAL.")
-                delay(1800)
-                TaskExecutionOutcome.SUCCESS
-            }
-            "clicked" -> {
-                updatePhase(RunnerPhase.CONFIRMING_IG_ACTION, "Confirmation de l'action TikTok...")
-                delay(loadTimings.initialConfirmDelayMs.coerceAtLeast(1200L))
-                var confirmed = false
-                for (poll in 1..4) {
-                    val stateRes = evalScriptJson(ttView, stateScript)
-                    val code = stateRes?.optString("r", "none") ?: "none"
-                    if (code == expectedConfirmed || (isFollowTask && code == "requested")) {
-                        confirmed = true
-                        break
+                if (isFollowTask) {
+                    val verifyAlready = evalScriptJson(ttView, stateScript)
+                    if (isTikTokFollowReverted(verifyAlready)) {
+                        log("WARN", stateScript, "TikTok", "Capteur 1/3 : bouton TikTok encore rouge — reprise de l'appui...")
+                        val retryClick = evalScriptJson(ttView, actionScript)
+                        if (retryClick?.optString("r") == "clicked") {
+                            return confirmTikTokFollowWith3StageCheck(
+                                acc = acc,
+                                prView = prView,
+                                ttView = ttView,
+                                actionScript = actionScript,
+                                stateScript = stateScript,
+                                msLabel = msLabel,
+                            )
+                        }
                     }
-                    delay(loadTimings.pollIntervalMs.coerceAtLeast(600L))
-                }
-                if (confirmed) {
-                    lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
-                    log("INFO", stateScript, "TikTok", "Action TikTok confirmée ($taskKind · $msLabel).")
+                    lastIgFreshActionAtMs = 0L
+                    log("INFO", actionScript, "TikTok", "Déjà suivi — passage au capteur 3/3 (5s sur PR.SOCIAL).")
                     TaskExecutionOutcome.SUCCESS
                 } else {
-                    log("WARN", stateScript, "TikTok", "Action TikTok non confirmée — tâche ignorée sans annulation.")
-                    acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                    delay(300)
-                    TaskExecutionOutcome.SKIPPED
+                    log("INFO", actionScript, "TikTok", "Action TikTok déjà effectuée ($taskKind) — retour PR.SOCIAL.")
+                    delay(1800)
+                    TaskExecutionOutcome.SUCCESS
+                }
+            }
+            "clicked" -> {
+                if (isFollowTask) {
+                    confirmTikTokFollowWith3StageCheck(
+                        acc = acc,
+                        prView = prView,
+                        ttView = ttView,
+                        actionScript = actionScript,
+                        stateScript = stateScript,
+                        msLabel = msLabel,
+                    )
+                } else {
+                    updatePhase(RunnerPhase.CONFIRMING_IG_ACTION, "Confirmation de l'action TikTok...")
+                    delay(loadTimings.initialConfirmDelayMs.coerceAtLeast(1200L))
+                    var confirmed = false
+                    for (poll in 1..4) {
+                        val stateRes = evalScriptJson(ttView, stateScript)
+                        val code = stateRes?.optString("r", "none") ?: "none"
+                        if (code == expectedConfirmed) {
+                            confirmed = true
+                            break
+                        }
+                        delay(loadTimings.pollIntervalMs.coerceAtLeast(600L))
+                    }
+                    if (confirmed) {
+                        lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
+                        log("INFO", stateScript, "TikTok", "Action TikTok confirmée ($taskKind · $msLabel).")
+                        TaskExecutionOutcome.SUCCESS
+                    } else {
+                        log("WARN", stateScript, "TikTok", "Action TikTok non confirmée — tâche ignorée sans annulation.")
+                        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                        delay(300)
+                        TaskExecutionOutcome.SKIPPED
+                    }
                 }
             }
             else -> {
@@ -2401,6 +2435,154 @@ class AutoTaskEngine(
                 TaskExecutionOutcome.SKIPPED
             }
         }
+    }
+
+    /**
+     * Capteurs 1 & 2 pour les abonnements TikTok :
+     * - Capteur 1 : vérifie après l'appui que le bouton a quitté le rouge ("Suivre") et est bien validé.
+     * - Capteur 2 : attend 6 à 8 secondes sur TikTok en surveillant si le bouton redevient rouge.
+     *   Si le bouton revient rouge, ré-appuie automatiquement (jusqu'à [TT_FOLLOW_MAX_ATTEMPTS]).
+     *   Le Capteur 3 (5s de surveillance TikTok depuis PR.SOCIAL avant validation) est exécuté
+     *   ensuite dans [verifyPrTaskWithObstacleRecovery].
+     */
+    private suspend fun confirmTikTokFollowWith3StageCheck(
+        acc: WebViewAccessor,
+        prView: WebView,
+        ttView: WebView,
+        actionScript: String,
+        stateScript: String,
+        msLabel: String,
+    ): TaskExecutionOutcome {
+        val timings = currentAdaptiveTimings()
+        val pollMs = timings.pollIntervalMs.coerceAtLeast(600L)
+
+        for (attempt in 1..TT_FOLLOW_MAX_ATTEMPTS) {
+            awaitIfPaused()
+            if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+                return TaskExecutionOutcome.SKIPPED
+            }
+
+            // Capteur 1/3 : Appui effectué — vérifie que le suivi est validé (plus rouge)
+            updatePhase(
+                RunnerPhase.CONFIRMING_IG_ACTION,
+                "TikTok · Capteur 1/3 : vérif. suivi ($attempt/$TT_FOLLOW_MAX_ATTEMPTS)...",
+            )
+            delay(timings.initialConfirmDelayMs.coerceAtLeast(1200L))
+
+            var stage1Confirmed = false
+            var revertedToRed = false
+            for (poll in 1..6) {
+                awaitIfPaused()
+                if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+                    return TaskExecutionOutcome.SKIPPED
+                }
+                val stateRes = evalScriptJson(ttView, stateScript)
+                val code = stateRes?.optString("r", "none") ?: "none"
+                if (code == "login") {
+                    ttPausedUntilMs = System.currentTimeMillis() + 5 * 60_000L
+                    acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                    return TaskExecutionOutcome.NEEDS_LOGIN
+                }
+                when {
+                    isTikTokFollowConfirmed(stateRes) -> {
+                        stage1Confirmed = true
+                        break
+                    }
+                    isTikTokFollowReverted(stateRes) -> {
+                        revertedToRed = true
+                        break
+                    }
+                    code == "pending" -> {
+                        updatePhase(
+                            RunnerPhase.CONFIRMING_IG_ACTION,
+                            "TikTok · Capteur 1/3 : validation en cours...",
+                        )
+                        delay(pollMs)
+                    }
+                    else -> delay(pollMs)
+                }
+            }
+
+            if (stage1Confirmed) {
+                log("INFO", stateScript, "TikTok", "Capteur 1/3 OK : suivi validé — lancement capteur 2/3 (6-8s).")
+
+                // Capteur 2/3 : Attendre 6 à 8 secondes sur TikTok pour vérifier que le bouton ne revient pas rouge
+                val stage2WaitMs = Random.nextLong(TT_FOLLOW_STAGE2_WAIT_MIN_MS, TT_FOLLOW_STAGE2_WAIT_MAX_MS + 1L)
+                val stage2DeadlineMs = SystemClock.elapsedRealtime() + stage2WaitMs
+                val stage2TotalSec = ((stage2WaitMs + 999L) / 1000L).toInt()
+                var stage2Stable = true
+
+                while (SystemClock.elapsedRealtime() < stage2DeadlineMs) {
+                    awaitIfPaused()
+                    if (!currentCoroutineContext().isActive || !_state.value.isRunning) {
+                        return TaskExecutionOutcome.SKIPPED
+                    }
+                    keepWebViewsAwake(prView, null, awake = true, ttView = ttView)
+                    val leftMs = (stage2DeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                    val leftSec = ((leftMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                    updatePhase(
+                        RunnerPhase.CONFIRMING_IG_ACTION,
+                        "TikTok · Capteur 2/3 : vérif. bouton rouge (${leftSec}s/${stage2TotalSec}s)...",
+                    )
+                    delay(leftMs.coerceAtMost(TT_FOLLOW_STAGE3_POLL_MS))
+
+                    val checkRes = evalScriptJson(ttView, stateScript)
+                    if (isTikTokFollowReverted(checkRes)) {
+                        stage2Stable = false
+                        revertedToRed = true
+                        break
+                    }
+                }
+
+                if (stage2Stable) {
+                    val finalCheck = evalScriptJson(ttView, stateScript)
+                    if (isTikTokFollowReverted(finalCheck)) {
+                        stage2Stable = false
+                        revertedToRed = true
+                    }
+                }
+
+                if (stage2Stable) {
+                    // Stage 3 runs its own exact 5s watch on PR.SOCIAL before validating
+                    lastIgFreshActionAtMs = 0L
+                    log(
+                        "INFO",
+                        stateScript,
+                        "TikTok",
+                        "Capteur 2/3 OK : bouton stable ${stage2TotalSec}s (non revenu rouge · $msLabel) — retour PR.SOCIAL pour capteur 3/3 (5s).",
+                    )
+                    return TaskExecutionOutcome.SUCCESS
+                }
+            }
+
+            if (attempt < TT_FOLLOW_MAX_ATTEMPTS) {
+                val msg = if (revertedToRed) {
+                    "Bouton TikTok redevenu rouge — nouvel appui (${attempt + 1}/$TT_FOLLOW_MAX_ATTEMPTS)..."
+                } else {
+                    "Suivi TikTok pas encore validé — nouvel appui (${attempt + 1}/$TT_FOLLOW_MAX_ATTEMPTS)..."
+                }
+                log("WARN", actionScript, "TikTok", msg)
+                updatePhase(RunnerPhase.EXECUTING_IG_ACTION, "Re-clic Suivre TikTok (${attempt + 1}/$TT_FOLLOW_MAX_ATTEMPTS)...")
+                delay(1_200L)
+                val retryRes = evalScriptJson(ttView, actionScript)
+                val retryCode = retryRes?.optString("r", "none") ?: "none"
+                if (retryCode == "login") {
+                    ttPausedUntilMs = System.currentTimeMillis() + 5 * 60_000L
+                    acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                    return TaskExecutionOutcome.NEEDS_LOGIN
+                }
+            }
+        }
+
+        log(
+            "WARN",
+            stateScript,
+            "TikTok",
+            "Suivi TikTok non stabilisé après $TT_FOLLOW_MAX_ATTEMPTS tentatives ($msLabel) — tâche conservée sans annulation.",
+        )
+        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+        delay(300)
+        return TaskExecutionOutcome.SKIPPED
     }
 
     /**
@@ -2659,33 +2841,89 @@ class AutoTaskEngine(
         igView: WebView?,
         targetUrl: String?,
         taskKind: String,
+        ttView: WebView? = null,
+        platform: String = "instagram",
     ): Boolean {
+        val isTikTokFollow = platform == "tiktok" && taskKind != "like"
         updatePhase(RunnerPhase.VERIFYING_PR, "Validation sur PR.SOCIAL...")
         acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
         delay(80)
 
-        // PR.SOCIAL returns "Un peu trop vite" if we click "Vérifier" too early after following/liking.
-        // Delay is computed dynamically from measured network latency (ms) and selected speed mode.
-        val actionTs = lastIgFreshActionAtMs
-        if (actionTs > 0L) {
+        var resolvedUrl = targetUrl
+        var targetRetryUsed = false
+
+        // Capteur 3/3 pour TikTok : 5 secondes sur PR.SOCIAL avant validation.
+        // Pendant ces 5s, l'autre script vérifie en arrière-plan sur TikTok si le bouton redevient rouge.
+        if (isTikTokFollow && ttView != null) {
             lastIgFreshActionAtMs = 0L
-            val minDelayMs = currentAdaptiveTimings().prVerifyWaitMs
-            val elapsed = SystemClock.elapsedRealtime() - actionTs
-            val remainingMs = (minDelayMs - elapsed).coerceAtLeast(0L)
-            if (remainingMs > 250L) {
-                var leftMs = remainingMs
-                while (leftMs > 0L) {
-                    val secs = ((leftMs + 999L) / 1000L).toInt().coerceAtLeast(1)
-                    updatePhase(RunnerPhase.VERIFYING_PR, "Attente vérificateur (${secs}s)...")
-                    val step = leftMs.coerceAtMost(500L)
-                    delay(step)
-                    leftMs -= step
+            var watchAttempts = 0
+            while (watchAttempts < 2) {
+                watchAttempts++
+                val deadlineMs = SystemClock.elapsedRealtime() + TT_FOLLOW_STAGE3_PR_WATCH_MS
+                var turnedRedDuringWatch = false
+                while (SystemClock.elapsedRealtime() < deadlineMs) {
+                    awaitIfPaused()
+                    if (!currentCoroutineContext().isActive || !_state.value.isRunning) return false
+                    keepWebViewsAwake(prView, null, awake = true, ttView = ttView)
+                    val leftMs = (deadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                    val leftSec = ((leftMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                    updatePhase(
+                        RunnerPhase.VERIFYING_PR,
+                        "PR.SOCIAL · Capteur 3/3 : vérif. TikTok (${leftSec}s)...",
+                    )
+                    delay(leftMs.coerceAtMost(TT_FOLLOW_STAGE3_POLL_MS))
+
+                    val ttCheck = evalScriptJson(ttView, "tt_state.js")
+                    if (isTikTokFollowReverted(ttCheck)) {
+                        turnedRedDuringWatch = true
+                        break
+                    }
+                }
+                if (!turnedRedDuringWatch) {
+                    log("INFO", "tt_state.js", "TikTok", "Capteur 3/3 OK : toujours suivi après 5s — validation directe sur PR.SOCIAL.")
+                    break
+                }
+                if (targetRetryUsed || resolvedUrl.isNullOrBlank()) {
+                    log("WARN", "tt_state.js", "TikTok", "Capteur 3/3 : bouton TikTok redevenu rouge — validation annulée pour protéger le compte.")
+                    return false
+                }
+                targetRetryUsed = true
+                log("WARN", "tt_state.js", "TikTok", "Capteur 3/3 : bouton TikTok redevenu rouge pendant les 5s — reprise sur TikTok...")
+                val retryOutcome = performTikTokTaskAction(
+                    acc = acc,
+                    prView = prView,
+                    ttView = ttView,
+                    ttUrl = resolvedUrl,
+                    taskKind = taskKind,
+                    forceReload = false,
+                )
+                if (retryOutcome != TaskExecutionOutcome.SUCCESS) {
+                    return false
+                }
+                acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                delay(80)
+            }
+        } else {
+            // PR.SOCIAL returns "Un peu trop vite" if we click "Vérifier" too early after following/liking.
+            // Delay is computed dynamically from measured network latency (ms) and selected speed mode.
+            val actionTs = lastIgFreshActionAtMs
+            if (actionTs > 0L) {
+                lastIgFreshActionAtMs = 0L
+                val minDelayMs = currentAdaptiveTimings().prVerifyWaitMs
+                val elapsed = SystemClock.elapsedRealtime() - actionTs
+                val remainingMs = (minDelayMs - elapsed).coerceAtLeast(0L)
+                if (remainingMs > 250L) {
+                    var leftMs = remainingMs
+                    while (leftMs > 0L) {
+                        val secs = ((leftMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                        updatePhase(RunnerPhase.VERIFYING_PR, "Attente vérificateur (${secs}s)...")
+                        val step = leftMs.coerceAtMost(500L)
+                        delay(step)
+                        leftMs -= step
+                    }
                 }
             }
         }
-
-        var resolvedUrl = targetUrl
-        var targetRetryUsed = false
 
         for (attempt in 1..6) {
             evalRaw(prView, "window.__pbVerifyMode = 'click';")
@@ -2767,33 +3005,55 @@ class AutoTaskEngine(
                             }
                         }
                         "not_done" -> {
-                            if (resolvedUrl == null) {
-                                resolvedUrl = evalScriptJson(prView, "auto_link.js")
-                                    ?.takeIf { it.optString("r") == "link" }
-                                    ?.optString("u")
-                                    ?.takeIf { it.isNotBlank() && !isBlockedTargetInstagramUrl(it) }
-                            }
-                            if (resolvedUrl != null && !targetRetryUsed && igView != null) {
-                                targetRetryUsed = true
-                                log("INFO", "auto_verify", "Instagram", "Vérification pas encore prise en compte — contrôle rapide sur Instagram...")
-                                val retryRes = performInstagramTaskAction(
-                                    acc = acc,
-                                    prView = prView,
-                                    igView = igView,
-                                    igUrl = resolvedUrl,
-                                    taskKind = taskKind,
-                                    forceReload = false,
-                                )
-                                if (retryRes == TaskExecutionOutcome.SKIPPED ||
-                                    retryRes == TaskExecutionOutcome.NEEDS_LOGIN ||
-                                    retryRes == TaskExecutionOutcome.RATE_LIMITED
-                                ) {
-                                    return false
+                            if (platform == "tiktok") {
+                                if (resolvedUrl != null && !targetRetryUsed && ttView != null) {
+                                    targetRetryUsed = true
+                                    log("INFO", "auto_verify", "TikTok", "Vérification pas encore prise en compte — contrôle rapide sur TikTok...")
+                                    val retryRes = performTikTokTaskAction(
+                                        acc = acc,
+                                        prView = prView,
+                                        ttView = ttView,
+                                        ttUrl = resolvedUrl,
+                                        taskKind = taskKind,
+                                        forceReload = false,
+                                    )
+                                    if (retryRes != TaskExecutionOutcome.SUCCESS) {
+                                        return false
+                                    }
+                                    acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                                    delay(5_000L)
+                                } else {
+                                    delay(3_000L)
                                 }
-                                acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-                                delay(3_500L)
                             } else {
-                                delay(2_500L)
+                                if (resolvedUrl == null) {
+                                    resolvedUrl = evalScriptJson(prView, "auto_link.js")
+                                        ?.takeIf { it.optString("r") == "link" }
+                                        ?.optString("u")
+                                        ?.takeIf { it.isNotBlank() && !isBlockedTargetInstagramUrl(it) }
+                                }
+                                if (resolvedUrl != null && !targetRetryUsed && igView != null) {
+                                    targetRetryUsed = true
+                                    log("INFO", "auto_verify", "Instagram", "Vérification pas encore prise en compte — contrôle rapide sur Instagram...")
+                                    val retryRes = performInstagramTaskAction(
+                                        acc = acc,
+                                        prView = prView,
+                                        igView = igView,
+                                        igUrl = resolvedUrl,
+                                        taskKind = taskKind,
+                                        forceReload = false,
+                                    )
+                                    if (retryRes == TaskExecutionOutcome.SKIPPED ||
+                                        retryRes == TaskExecutionOutcome.NEEDS_LOGIN ||
+                                        retryRes == TaskExecutionOutcome.RATE_LIMITED
+                                    ) {
+                                        return false
+                                    }
+                                    acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
+                                    delay(3_500L)
+                                } else {
+                                    delay(2_500L)
+                                }
                             }
                         }
                         "already_in_progress" -> {
@@ -3451,11 +3711,30 @@ class AutoTaskEngine(
         const val PRIMARY_RELOAD_WAIT_MS = 7_500
         const val FALLBACK_RELOAD_WAIT_MS = 5_000
         const val TT_SYNC_AFTER_TASKS = 3
+        const val TT_FOLLOW_STAGE2_WAIT_MIN_MS = 6_000L
+        const val TT_FOLLOW_STAGE2_WAIT_MAX_MS = 8_000L
+        const val TT_FOLLOW_STAGE3_PR_WATCH_MS = 5_000L
+        const val TT_FOLLOW_STAGE3_POLL_MS = 1_000L
+        const val TT_FOLLOW_MAX_ATTEMPTS = 3
         private const val INTERNAL_TT_SYNC_URL = "https://www.tiktok.com/@stand_btl"
         val NO_CACHE_HEADERS: Map<String, String> = mapOf(
             "Cache-Control" to "no-cache, no-store, must-revalidate",
             "Pragma" to "no-cache",
         )
+
+        internal fun isTikTokFollowReverted(stateJson: JSONObject?): Boolean {
+            if (stateJson == null) return false
+            val code = stateJson.optString("r", "none")
+            val isRed = stateJson.optBoolean("isRed", false)
+            return code == "follow" || isRed
+        }
+
+        internal fun isTikTokFollowConfirmed(stateJson: JSONObject?): Boolean {
+            if (stateJson == null) return false
+            val code = stateJson.optString("r", "none")
+            val isRed = stateJson.optBoolean("isRed", false)
+            return !isRed && (code == "following" || code == "requested")
+        }
 
         internal fun isInternalSilentUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false
