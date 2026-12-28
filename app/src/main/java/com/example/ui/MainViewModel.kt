@@ -128,6 +128,9 @@ data class MainUiState(
     val autoUpdatePaused: Boolean = false,
     val showCookieManager: Boolean = false,
     val showMultiAccountLockedDialog: Boolean = false,
+    val tiktokDesktopMode: Boolean = false,
+    val showTikTokCookieDialog: Boolean = false,
+    val tiktokCookieError: String? = null,
     val cookieManagerSite: SiteTarget = SiteTarget.INSTAGRAM,
     val savedCookieProfileCount: Int = 0,
     val activeBrowserSlot: BrowserSlot = BrowserSlot.PRINCIPAL,
@@ -1391,6 +1394,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 bubbleEnabled = sessionPrefs.bubbleEnabled,
                 bubbleForceClassic = sessionPrefs.bubbleForceClassic,
                 webViewSoftwareMode = sessionPrefs.webViewSoftwareMode,
+                tiktokDesktopMode = sessionPrefs.tiktokDesktopMode,
                 dataSaverEnabled = sessionPrefs.dataSaverEnabled,
                 dataSaverBlockedCount = DataSaverPolicy.blockedRequestsCount.get(),
                 nightModeEnabled = sessionPrefs.nightModeEnabled,
@@ -1723,6 +1727,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(showMultiAccountLockedDialog = false) }
     }
 
+    fun setTikTokDesktopMode(enabled: Boolean) {
+        sessionPrefs.tiktokDesktopMode = enabled
+        _uiState.update { it.copy(tiktokDesktopMode = enabled) }
+        showToast(if (enabled) "Mode PC TikTok activé (Code QR)" else "Mode mobile TikTok activé")
+    }
+
+    fun openTikTokCookieDialog() {
+        _uiState.update { it.copy(showTikTokCookieDialog = true, tiktokCookieError = null) }
+    }
+
+    fun dismissTikTokCookieDialog() {
+        _uiState.update { it.copy(showTikTokCookieDialog = false, tiktokCookieError = null) }
+    }
+
+    fun applyTikTokPrincipalCookie(rawInput: String) {
+        cookieStore.applyPrincipalSiteCookies(
+            site = SiteTarget.TIKTOK,
+            rawCookieInput = rawInput,
+            requireAuthCookie = true,
+        ).onSuccess { result ->
+            sessionPrefs.tiktokConfirmed = true
+            sessionPrefs.ttSyncStepDone = false
+            autoTaskEngine.onCookieAccountSwitched(SiteTarget.TIKTOK)
+            _uiState.update { state ->
+                state.copy(
+                    isTiktokConnected = true,
+                    showTikTokCookieDialog = false,
+                    tiktokCookieError = null,
+                    activeLoginSheet = null,
+                    slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
+                    statusToast = "TikTok connecté par cookie (${result.cookieCount} cookies)",
+                )
+            }
+            publishOverlaySnapshot()
+            accessorRef?.loadUrl(SiteTarget.TIKTOK, SiteTarget.TIKTOK.homeUrl)
+            viewModelScope.launch {
+                delay(1800)
+                autoTaskEngine.refreshTtUsername()
+            }
+            logEvent(
+                level = "INFO",
+                source = "Cookies",
+                site = SiteTarget.TIKTOK.displayName,
+                message = "Session TikTok importée par cookie (${result.cookieCount} cookie(s)).",
+            )
+        }.onFailure { err ->
+            _uiState.update {
+                it.copy(
+                    tiktokCookieError = err.message ?: "Cookie TikTok invalide (sessionid requis).",
+                )
+            }
+        }
+    }
+
     fun reportSiteHttpAlert(site: SiteTarget, statusCode: Int, retryAfterHeader: String?) {
         autoTaskEngine.reportSiteHttpAlert(site, statusCode, retryAfterHeader)
     }
@@ -1851,6 +1909,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkAutoSessionOnLoginPage(site: SiteTarget, currentUrl: String) {
+        if (!DomainWhitelist.isSiteUrl(currentUrl, site)) return
         val state = _uiState.value
         val activeSlot = state.activeBrowserSlot
         val cm = cookieStore.resolveCookieManager(activeSlot) ?: return

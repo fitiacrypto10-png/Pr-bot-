@@ -78,6 +78,7 @@ import com.example.ui.components.CookieManagerSheet
 import com.example.ui.components.FloatingAssistantBubbleOverlay
 import com.example.ui.components.CreatorSupportDialog
 import com.example.ui.components.MultiAccountLockedDonationDialog
+import com.example.ui.components.TikTokCookieDialog
 import com.example.ui.components.UpdateAnnouncementDialog
 import com.example.ui.screens.AccountLoginModal
 import com.example.ui.screens.BlockedDomainsSheet
@@ -655,6 +656,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         SiteTarget.TIKTOK -> uiState.isTiktokConnected
                     },
                     useSoftwareRendering = uiState.webViewSoftwareMode,
+                    desktopMode = targetSite == SiteTarget.TIKTOK && uiState.tiktokDesktopMode,
                     lastBlockedHost = uiState.lastBlockedBannerHost,
                     onUrlLoaded = viewModel::checkAutoSessionOnLoginPage,
                     onBlocked = viewModel::onBlockedNavigation,
@@ -662,7 +664,9 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         viewModel.logEvent(level, source, site.displayName, message)
                     },
                     onToggleSoftwareMode = viewModel::setWebViewSoftwareMode,
+                    onToggleDesktopMode = viewModel::setTikTokDesktopMode,
                     onOpenCookieManager = viewModel::openCookieManager,
+                    onOpenTikTokCookie = viewModel::openTikTokCookieDialog,
                     onConfirmSession = { site ->
                         viewModel.confirmAccountConnected(site, autoDetected = false)
                     },
@@ -746,6 +750,15 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             MultiAccountLockedDonationDialog(
                 onDismiss = viewModel::dismissMultiAccountLockedDialog,
                 onAddressCopied = viewModel::showToast,
+            )
+        }
+
+        // TikTok-only direct cookie login dialog (Multi-compte remains locked for PR/IG)
+        if (uiState.showTikTokCookieDialog) {
+            TikTokCookieDialog(
+                errorMessage = uiState.tiktokCookieError,
+                onApplyCookie = viewModel::applyTikTokPrincipalCookie,
+                onDismiss = viewModel::dismissTikTokCookieDialog,
             )
         }
 

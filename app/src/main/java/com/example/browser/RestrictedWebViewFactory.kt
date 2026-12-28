@@ -49,6 +49,10 @@ internal enum class NavigationDecision {
 @SuppressLint("SetJavaScriptEnabled")
 object RestrictedWebViewFactory {
 
+    const val DESKTOP_CHROME_USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    const val TIKTOK_QR_LOGIN_URL = "https://www.tiktok.com/login/qrcode"
+
     /**
      * Removes only Android WebView tokens ("; wv" and "Version/x.x ") from the device's real
      * Chromium User-Agent while preserving the exact Android and Chrome versions.
@@ -257,6 +261,7 @@ object RestrictedWebViewFactory {
         attachScriptBridge: Boolean,
         useSoftwareRendering: Boolean = false,
         disableDataSaver: Boolean = false,
+        desktopMode: Boolean = false,
         profileName: String? = null,
         allowTikTokOAuthProvider: () -> Boolean = { false },
         callbacks: WebViewCallbacks,
@@ -344,9 +349,14 @@ object RestrictedWebViewFactory {
                     offscreenPreRaster = true
                 }
 
-                val cleanedUa = sanitizeWebViewUserAgent(userAgentString)
-                if (cleanedUa.isNotEmpty()) {
-                    userAgentString = cleanedUa
+                if (desktopMode) {
+                    userAgentString = DESKTOP_CHROME_USER_AGENT
+                    textZoom = 100
+                } else {
+                    val cleanedUa = sanitizeWebViewUserAgent(userAgentString)
+                    if (cleanedUa.isNotEmpty()) {
+                        userAgentString = cleanedUa
+                    }
                 }
 
                 // Disable WebView's X-Requested-With package header so requests match Chrome

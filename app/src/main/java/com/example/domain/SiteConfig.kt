@@ -250,9 +250,7 @@ object DomainWhitelist {
             SiteTarget.TIKTOK -> {
                 pairs.containsKey("sessionid") ||
                     pairs.containsKey("sessionid_ss") ||
-                    pairs.containsKey("sid_tt") ||
-                    pairs.containsKey("uid_tt") ||
-                    pairs.containsKey("uid_tt_ss")
+                    pairs.containsKey("sid_tt")
             }
             SiteTarget.PR_SOCIAL -> {
                 pairs.keys.any { key ->

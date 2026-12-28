@@ -78,6 +78,45 @@ class DomainWhitelistTest {
     }
 
     @Test
+    fun detectsTikTokOnlyWithRealAuthCookiesAndExposesQrDesktopMode() {
+        assertTrue(
+            DomainWhitelist.detectSessionFromCookies(
+                SiteTarget.TIKTOK,
+                "ttwid=abc; sessionid=real_session_123"
+            )
+        )
+        assertTrue(
+            DomainWhitelist.detectSessionFromCookies(
+                SiteTarget.TIKTOK,
+                "sessionid_ss=real_ss_456"
+            )
+        )
+        assertTrue(
+            DomainWhitelist.detectSessionFromCookies(
+                SiteTarget.TIKTOK,
+                "sid_tt=real_sid_789"
+            )
+        )
+        // Guest tracking cookies must NOT falsely mark TikTok as connected
+        assertFalse(
+            DomainWhitelist.detectSessionFromCookies(
+                SiteTarget.TIKTOK,
+                "uid_tt=guest123; uid_tt_ss=guest456; ttwid=abc"
+            )
+        )
+        // OAuth pages must never be treated as the target site itself for auto-session detection
+        assertFalse(DomainWhitelist.isSiteUrl("https://accounts.google.com/o/oauth2/v2/auth", SiteTarget.TIKTOK))
+        assertTrue(DomainWhitelist.isSiteUrl("https://www.tiktok.com/login/qrcode", SiteTarget.TIKTOK))
+        assertTrue(
+            com.example.browser.RestrictedWebViewFactory.DESKTOP_CHROME_USER_AGENT.contains("Windows NT 10.0")
+        )
+        assertEquals(
+            "https://www.tiktok.com/login/qrcode",
+            com.example.browser.RestrictedWebViewFactory.TIKTOK_QR_LOGIN_URL,
+        )
+    }
+
+    @Test
     fun allowsOnlyAuthFacebookAndGoogleUrlsForTikTokLogin() {
         val allowedGoogle = listOf(
             "https://account.google.com/",

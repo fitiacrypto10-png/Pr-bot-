@@ -672,6 +672,48 @@ class CookieAccountStore(context: Context) {
         return DomainWhitelist.detectSessionFromCookies(site, header)
     }
 
+    /**
+     * Injects cookies strictly into the Principal WebView CookieManager for a single site.
+     * Used exclusively for TikTok direct cookie login while keeping Multi-compte locked.
+     */
+    fun applyPrincipalSiteCookies(
+        site: SiteTarget,
+        rawCookieInput: String,
+        requireAuthCookie: Boolean = true,
+    ): Result<CookieApplyResult> {
+        val pairs = CookieCodec.parseCookieInput(rawCookieInput)
+        if (pairs.isEmpty()) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "Aucun cookie valide détecté. Collez l'en-tête Cookie (ex: sessionid=...; sid_tt=...) ou un export JSON."
+                )
+            )
+        }
+        val normalizedHeader = CookieCodec.buildCookieHeader(pairs)
+        val hasAuth = DomainWhitelist.detectSessionFromCookies(site, normalizedHeader)
+        if (requireAuthCookie && !hasAuth) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "Cookie de session ${site.displayName} introuvable (sessionid, sessionid_ss ou sid_tt requis)."
+                )
+            )
+        }
+        val cm = resolveCookieManager(BrowserSlot.PRINCIPAL)
+            ?: return Result.failure(IllegalStateException("CookieManager indisponible."))
+        return try {
+            injectCookiesIntoManager(cm, site, pairs)
+            Result.success(
+                CookieApplyResult(
+                    cookieCount = pairs.size,
+                    hasAuthCookie = hasAuth,
+                    normalizedHeader = normalizedHeader,
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     private fun ensureSlotCookiesPresent(cm: CookieManager, site: SiteTarget, rawHeader: String) {
         if (rawHeader.isBlank()) return
         val existing = exportLiveHeaderOrNull(cm, site)

@@ -28,6 +28,10 @@ class SessionPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_TT_SYNC_STEP_DONE, false)
         set(value) = prefs.edit().putBoolean(KEY_TT_SYNC_STEP_DONE, value).apply()
 
+    var tiktokDesktopMode: Boolean
+        get() = prefs.getBoolean(KEY_TT_DESKTOP_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_TT_DESKTOP_MODE, value).apply()
+
     var savedSocialAccountId: Long?
         get() = prefs.getLong(KEY_PR_SOCIAL_ACCOUNT_ID, -1L).takeIf { it > 0L }
         set(value) {
@@ -252,6 +256,7 @@ class SessionPreferences(context: Context) {
         val keepAutoUpdatePaused = autoUpdatePaused
         val keepVerifySpeed = verifySpeedModeId
         val keepLastLatency = lastMeasuredLatencyMs
+        val keepTtDesktopMode = tiktokDesktopMode
         prefs.edit().clear().apply()
         bubbleEnabled = keepBubble
         bubbleForceClassic = keepClassic
@@ -268,6 +273,7 @@ class SessionPreferences(context: Context) {
         autoUpdatePaused = keepAutoUpdatePaused
         verifySpeedModeId = keepVerifySpeed
         lastMeasuredLatencyMs = keepLastLatency
+        tiktokDesktopMode = keepTtDesktopMode
     }
 
     companion object {
@@ -276,6 +282,7 @@ class SessionPreferences(context: Context) {
         private const val KEY_IG_CONFIRMED = "instagram_confirmed"
         private const val KEY_TT_CONFIRMED = "tiktok_confirmed"
         private const val KEY_TT_SYNC_STEP_DONE = "tt_sync_step_done"
+        private const val KEY_TT_DESKTOP_MODE = "tiktok_desktop_mode"
         private const val KEY_PR_SOCIAL_ACCOUNT_ID = "pr_social_account_id"
         private const val KEY_PR_MAIN_IG_USERNAME = "pr_main_ig_username"
         private const val KEY_BUBBLE_ENABLED = "bubble_enabled"

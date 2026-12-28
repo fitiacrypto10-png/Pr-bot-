@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
@@ -1202,18 +1203,28 @@ fun AccountLoginModal(
     site: SiteTarget,
     isConnected: Boolean,
     useSoftwareRendering: Boolean = false,
+    desktopMode: Boolean = false,
     lastBlockedHost: String?,
     onUrlLoaded: (SiteTarget, String) -> Unit,
     onBlocked: (SiteTarget, String, String) -> Unit,
     onConsoleLog: (String, String, SiteTarget, String) -> Unit = { _, _, _, _ -> },
     onToggleSoftwareMode: (Boolean) -> Unit = {},
+    onToggleDesktopMode: (Boolean) -> Unit = {},
     onOpenCookieManager: (SiteTarget) -> Unit = {},
+    onOpenTikTokCookie: () -> Unit = {},
     onConfirmSession: (SiteTarget) -> Unit,
     onClose: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
 
-    var currentUrl by remember(site) { mutableStateOf(site.loginUrl) }
+    val isTikTokDesktop = site == SiteTarget.TIKTOK && desktopMode
+    val effectiveLoginUrl = if (isTikTokDesktop) {
+        RestrictedWebViewFactory.TIKTOK_QR_LOGIN_URL
+    } else {
+        site.loginUrl
+    }
+
+    var currentUrl by remember(site) { mutableStateOf(effectiveLoginUrl) }
     var progress by remember(site) { mutableIntStateOf(0) }
     var pageCommitted by remember(site) { mutableStateOf(false) }
     var errorMessage by remember(site) { mutableStateOf<String?>(null) }
@@ -1222,9 +1233,10 @@ fun AccountLoginModal(
     var webViewGeneration by remember(site) { mutableIntStateOf(0) }
     var rendererDead by remember(site) { mutableStateOf(false) }
     var rendererCrashCount by remember(site) { mutableIntStateOf(0) }
-    var pendingStartUrl by remember(site) { mutableStateOf(site.loginUrl) }
+    var pendingStartUrl by remember(site) { mutableStateOf(effectiveLoginUrl) }
     var webViewRef by remember(site) { mutableStateOf<WebView?>(null) }
     var lastSoftwareMode by remember(site) { mutableStateOf(useSoftwareRendering) }
+    var lastDesktopMode by remember(site) { mutableStateOf(isTikTokDesktop) }
 
     val accent = when (site) {
         SiteTarget.PR_SOCIAL -> PrSocialBlue
@@ -1237,6 +1249,20 @@ fun AccountLoginModal(
         if (lastSoftwareMode != useSoftwareRendering) {
             lastSoftwareMode = useSoftwareRendering
             pendingStartUrl = RestrictedWebViewFactory.cleanRecoveryUrl(site, currentUrl)
+            pageCommitted = false
+            showSlowHint = false
+            errorMessage = null
+            loadAttemptToken++
+            webViewGeneration++
+        }
+    }
+
+    // Cleanly recreate WebView when switching TikTok between Mobile & PC (QR code) mode
+    LaunchedEffect(isTikTokDesktop) {
+        if (site == SiteTarget.TIKTOK && lastDesktopMode != isTikTokDesktop) {
+            lastDesktopMode = isTikTokDesktop
+            pendingStartUrl = effectiveLoginUrl
+            currentUrl = effectiveLoginUrl
             pageCommitted = false
             showSlowHint = false
             errorMessage = null
@@ -1314,13 +1340,33 @@ fun AccountLoginModal(
                     }
 
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = site.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = site.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (isTikTokDesktop) {
+                                Surface(
+                                    color = TikTokCyan.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(1.dp, TikTokCyan.copy(alpha = 0.45f)),
+                                ) {
+                                    Text(
+                                        text = "PC · QR",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TikTokCyan,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Filled.Lock,
@@ -1340,6 +1386,19 @@ fun AccountLoginModal(
                         }
                     }
 
+                    if (site == SiteTarget.TIKTOK) {
+                        IconButton(
+                            onClick = { onToggleDesktopMode(!desktopMode) },
+                            modifier = Modifier.testTag("login_desktop_mode_toggle"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DesktopWindows,
+                                contentDescription = "Mode PC (Code QR)",
+                                tint = if (desktopMode) TikTokCyan else TextSecondary,
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = { onToggleSoftwareMode(!useSoftwareRendering) },
                         modifier = Modifier.testTag("login_compat_toggle"),
@@ -1355,7 +1414,7 @@ fun AccountLoginModal(
                         onClick = {
                             val clean = RestrictedWebViewFactory.cleanRecoveryUrl(
                                 site,
-                                currentUrl.ifBlank { site.loginUrl },
+                                currentUrl.ifBlank { effectiveLoginUrl },
                             )
                             reloadUrl(clean)
                         },
@@ -1470,6 +1529,7 @@ fun AccountLoginModal(
                             attachScriptBridge = false,
                             useSoftwareRendering = useSoftwareRendering,
                             disableDataSaver = true,
+                            desktopMode = isTikTokDesktop,
                             allowTikTokOAuthProvider = { site == SiteTarget.TIKTOK },
                             callbacks = callbacks,
                         ).also {
@@ -1592,7 +1652,7 @@ fun AccountLoginModal(
                                 }
                                 Button(
                                     onClick = {
-                                        reloadUrl(RestrictedWebViewFactory.cleanRecoveryUrl(site, site.loginUrl))
+                                        reloadUrl(RestrictedWebViewFactory.cleanRecoveryUrl(site, effectiveLoginUrl))
                                     },
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
@@ -1687,7 +1747,7 @@ fun AccountLoginModal(
                                     )
                                 }
                                 Button(
-                                    onClick = { reloadUrl(site.loginUrl) },
+                                    onClick = { reloadUrl(effectiveLoginUrl) },
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = accent,
@@ -1746,10 +1806,17 @@ fun AccountLoginModal(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
-                        onClick = { onOpenCookieManager(site) },
+                        onClick = {
+                            if (site == SiteTarget.TIKTOK) onOpenTikTokCookie()
+                            else onOpenCookieManager(site)
+                        },
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.55f)),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (site == SiteTarget.TIKTOK) TikTokCyan.copy(alpha = 0.65f)
+                            else RoyaleGold.copy(alpha = 0.55f),
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
                         modifier = Modifier
                             .height(50.dp)
                             .testTag("login_import_cookie_button"),
@@ -1757,18 +1824,22 @@ fun AccountLoginModal(
                         Icon(
                             imageVector = Icons.Filled.Key,
                             contentDescription = "Importer cookie",
-                            tint = RoyaleGoldBright,
+                            tint = if (site == SiteTarget.TIKTOK) TikTokCyan else RoyaleGoldBright,
                             modifier = Modifier.size(18.dp),
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(
                             text = "Avec Cookie",
                             style = MaterialTheme.typography.labelLarge,
                             color = TextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Button(
                         onClick = { onConfirmSession(site) },
+                        contentPadding = PaddingValues(horizontal = 10.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(50.dp)
@@ -1784,10 +1855,13 @@ fun AccountLoginModal(
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.action_verify_session),
                             style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
