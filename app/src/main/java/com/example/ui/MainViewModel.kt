@@ -144,6 +144,7 @@ data class MainUiState(
     val runningSlots: Set<BrowserSlot> = emptySet(),
     val slotRunnerStates: Map<BrowserSlot, AutoRunnerState> = emptyMap(),
     val multiAccountDiagnostic: MultiAccountDiagnosticReport? = null,
+    val showMultiProcessSheet: Boolean = false,
 ) {
     val connectedSocialCount: Int
         get() = if (isInstagramConnected || (MainViewModel.TIKTOK_LOGIN_ENABLED && isTiktokConnected)) 1 else 0
@@ -229,6 +230,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val pythonApiClient = PythonApiClient()
     private val multiIgRunner: MultiSlotIgWebViewRunner
     private val multiCoordinator: MultiSlotTaskCoordinator
+    private val multiProcessController = com.example.multiprocess.MultiProcessBotController(application)
+    val isolatedSlots: StateFlow<Map<Int, com.example.multiprocess.IsolatedSlotSnapshot>> = multiProcessController.slots
+    val isolatedOverlayMode: StateFlow<com.example.multiprocess.IsolatedOverlayMode> = multiProcessController.overlayMode
     private var accessorRef: WebViewAccessor? = null
     private var pendingAutoStart: Boolean = false
     private var pendingAutoStartJob: kotlinx.coroutines.Job? = null
@@ -610,9 +614,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // Lifecycle ON_RESUME / ON_PAUSE handles showing the external overlay only when backgrounded
+        multiProcessController.register()
     }
 
     override fun onCleared() {
+        multiProcessController.unregister()
         multiIgRunner.releaseAll()
         AutoRunnerForegroundService.stop(getApplication())
         super.onCleared()
@@ -2604,9 +2610,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(statusToast = message) }
     }
 
+    fun openMultiProcessSheet() {
+        multiProcessController.pingAll()
+        _uiState.update { it.copy(showMultiProcessSheet = true) }
+    }
+
+    fun closeMultiProcessSheet() {
+        _uiState.update { it.copy(showMultiProcessSheet = false) }
+    }
+
+    fun openIsolatedSlotBrowser(slotIndex: Int, site: SiteTarget = SiteTarget.PR_SOCIAL) {
+        multiProcessController.openBrowserForSlot(getApplication(), slotIndex, site)
+    }
+
+    fun startIsolatedSlot(slotIndex: Int) {
+        multiProcessController.startSlot(slotIndex, dataSaver = true)
+    }
+
+    fun pauseIsolatedSlot(slotIndex: Int) {
+        multiProcessController.pauseSlot(slotIndex)
+    }
+
+    fun resumeIsolatedSlot(slotIndex: Int) {
+        multiProcessController.resumeSlot(slotIndex)
+    }
+
+    fun stopIsolatedSlot(slotIndex: Int) {
+        multiProcessController.stopSlot(slotIndex)
+    }
+
+    fun clearIsolatedSlot(slotIndex: Int) {
+        multiProcessController.clearSlot(slotIndex)
+        showToast("Données du compte isolé #$slotIndex effacées")
+    }
+
+    fun startAllIsolatedSlots() {
+        multiProcessController.startAllSlots(dataSaver = true)
+    }
+
+    fun stopAllIsolatedSlots() {
+        multiProcessController.stopAllSlots()
+    }
+
+    fun pingAllIsolatedSlots() {
+        multiProcessController.pingAll()
+    }
+
+    fun setIsolatedOverlayMode(mode: com.example.multiprocess.IsolatedOverlayMode) {
+        multiProcessController.setOverlayMode(mode)
+    }
+
     companion object {
-        /** Multi-compte is permanently disabled; only single-account cookie login is exposed. */
-        const val MULTI_ACCOUNT_LOCKED = true
+        /** Multi-compte is enabled via OS-level isolated Linux processes (:wb1–:wb4). */
+        const val MULTI_ACCOUNT_LOCKED = false
 
         /** TikTok login/connection is disabled across the app. */
         const val TIKTOK_LOGIN_ENABLED = false

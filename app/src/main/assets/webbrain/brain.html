@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <title>PR SRY Brain</title>
+</head>
+<body>
+<script>
+  (function () {
+    var slot = 1;
+    var manual = false;
+    var memYield = false;
+    var tickCount = 0;
+
+    function sendHeartbeat() {
+      tickCount++;
+      try {
+        if (window.PrSryBrain && typeof window.PrSryBrain.onHeartbeat === 'function') {
+          window.PrSryBrain.onHeartbeat(slot, tickCount, manual, memYield);
+        }
+      } catch (e) {}
+    }
+
+    window.Brain = {
+      init: function (s) {
+        slot = Number(s) || 1;
+        sendHeartbeat();
+        return 'ok';
+      },
+      setManual: function (flag) {
+        manual = !!flag;
+        try {
+          if (window.PrSryBrain && typeof window.PrSryBrain.onManualChanged === 'function') {
+            window.PrSryBrain.onManualChanged(manual);
+          }
+        } catch (e) {}
+        return manual;
+      },
+      setMem: function (flag) {
+        memYield = !!flag;
+        try {
+          if (window.PrSryBrain && typeof window.PrSryBrain.onMemChanged === 'function') {
+            window.PrSryBrain.onMemChanged(memYield);
+          }
+        } catch (e) {}
+        return memYield;
+      },
+      nudge: function () {
+        sendHeartbeat();
+        return 'nudged:' + tickCount;
+      },
+      status: function () {
+        return JSON.stringify({
+          slot: slot,
+          manual: manual,
+          memYield: memYield,
+          ticks: tickCount
+        });
+      }
+    };
+
+    setInterval(sendHeartbeat, 5000);
+    setTimeout(sendHeartbeat, 250);
+  })();
+</script>
+</body>
+</html>

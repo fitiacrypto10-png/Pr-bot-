@@ -77,6 +77,7 @@ import com.example.ui.components.BubbleCapabilities
 import com.example.ui.components.CookieManagerSheet
 import com.example.ui.components.FloatingAssistantBubbleOverlay
 import com.example.ui.components.CreatorSupportDialog
+import com.example.ui.components.MultiProcessAccountsSheet
 import com.example.ui.components.UpdateAnnouncementDialog
 import com.example.ui.screens.AccountLoginModal
 import com.example.ui.screens.BlockedDomainsSheet
@@ -124,6 +125,8 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     val autoRunnerState by viewModel.autoRunnerState.collectAsStateWithLifecycle()
     val scripts by viewModel.scripts.collectAsStateWithLifecycle()
     val savedCookieProfiles by viewModel.savedCookieProfiles.collectAsStateWithLifecycle()
+    val isolatedSlots by viewModel.isolatedSlots.collectAsStateWithLifecycle()
+    val isolatedOverlayMode by viewModel.isolatedOverlayMode.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val webViewHolder = remember { DualWebViewHolder() }
     val context = LocalContext.current
@@ -503,6 +506,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                             onOpenScriptsTab = { viewModel.selectMainTab(MainTab.SCRIPTS) },
                             onOpenConsoleTab = { viewModel.selectMainTab(MainTab.CONSOLE) },
                             onOpenCookieManager = viewModel::openCookieManager,
+                            onOpenMultiProcessSheet = viewModel::openMultiProcessSheet,
                             onSiteApiAlert = viewModel::reportSiteHttpAlert,
                             onDismissBlockedBanner = viewModel::dismissBlockedBanner,
                             onOpenBlockedSheet = viewModel::openBlockedSheet,
@@ -521,9 +525,11 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                         backdropEffectsEnabled = uiState.activeLoginSheet == null &&
                             !uiState.showCookieManager &&
+                            !uiState.showMultiProcessSheet &&
                             !uiState.showMultiAccountLockedDialog,
                         onConnectClick = viewModel::openLoginSheet,
                         onOpenCookieManager = viewModel::openCookieManager,
+                        onOpenMultiProcessSheet = viewModel::openMultiProcessSheet,
                         onToggleBubbleEnabled = { enabled ->
                             viewModel.setBubbleEnabled(enabled)
                             if (enabled && !safeCanDrawOverlays(context)) {
@@ -570,6 +576,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         onClearLogs = viewModel::clearLogs,
                         onReconnectSite = viewModel::openLoginSheet,
                         onOpenCookieManager = viewModel::openCookieManager,
+                        onOpenMultiProcessSheet = viewModel::openMultiProcessSheet,
                         onToggleBubbleEnabled = { enabled ->
                             if (enabled && !safeCanDrawOverlays(context)) {
                                 requestOverlayPermission()
@@ -732,6 +739,31 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                 },
                 onDeleteProfile = viewModel::deleteSavedCookieProfile,
                 onDismiss = viewModel::closeCookieManager,
+            )
+        }
+
+        // Multi-Process Isolated Browsers Sheet (:wb1–:wb4, including Principal)
+        if (uiState.showMultiProcessSheet) {
+            MultiProcessAccountsSheet(
+                slots = isolatedSlots,
+                overlayMode = isolatedOverlayMode,
+                canDrawOverlays = canDrawOverlays,
+                isIgnoringBatteryOpt = isIgnoringBatteryOptimizations,
+                onOpenSlotBrowser = { slotIdx, site ->
+                    viewModel.openIsolatedSlotBrowser(slotIdx, site)
+                },
+                onStartSlot = viewModel::startIsolatedSlot,
+                onPauseSlot = viewModel::pauseIsolatedSlot,
+                onResumeSlot = viewModel::resumeIsolatedSlot,
+                onStopSlot = viewModel::stopIsolatedSlot,
+                onClearSlot = viewModel::clearIsolatedSlot,
+                onStartAll = viewModel::startAllIsolatedSlots,
+                onStopAll = viewModel::stopAllIsolatedSlots,
+                onPingAll = viewModel::pingAllIsolatedSlots,
+                onOverlayModeChanged = viewModel::setIsolatedOverlayMode,
+                onRequestOverlayPermission = requestOverlayPermission,
+                onOpenBatterySettings = openBatterySettings,
+                onDismiss = viewModel::closeMultiProcessSheet,
             )
         }
 

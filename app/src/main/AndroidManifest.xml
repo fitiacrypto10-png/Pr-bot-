@@ -7,12 +7,14 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
+        android:name=".PrSryApplication"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -43,6 +45,81 @@
             android:name=".service.AutoRunnerForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Isolated Multi-Process Browsers (:wb1 = Principal isolé, :wb2-:wb4 = Comptes isolés) -->
+        <service
+            android:name=".service.WebBot1"
+            android:process=":wb1"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Isolated browser automation session for account 1" />
+        </service>
+        <service
+            android:name=".service.WebBot2"
+            android:process=":wb2"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Isolated browser automation session for account 2" />
+        </service>
+        <service
+            android:name=".service.WebBot3"
+            android:process=":wb3"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Isolated browser automation session for account 3" />
+        </service>
+        <service
+            android:name=".service.WebBot4"
+            android:process=":wb4"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Isolated browser automation session for account 4" />
+        </service>
+
+        <activity
+            android:name=".multiprocess.WebBrowser1"
+            android:process=":wb1"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=".wb1"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MyApplication" />
+        <activity
+            android:name=".multiprocess.WebBrowser2"
+            android:process=":wb2"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=".wb2"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MyApplication" />
+        <activity
+            android:name=".multiprocess.WebBrowser3"
+            android:process=":wb3"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=".wb3"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MyApplication" />
+        <activity
+            android:name=".multiprocess.WebBrowser4"
+            android:process=":wb4"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=".wb4"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.MyApplication" />
     </application>
 
 </manifest>

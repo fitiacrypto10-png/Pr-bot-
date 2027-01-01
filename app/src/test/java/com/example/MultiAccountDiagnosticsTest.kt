@@ -73,7 +73,7 @@ class MultiAccountDiagnosticsTest {
 
     @Test
     fun multiAccountIsLockedAndStrictlyIsolated() {
-        assertTrue("Multi-compte must be disabled", MainViewModel.MULTI_ACCOUNT_LOCKED)
+        assertFalse("Multi-compte is enabled via isolated :wb1-:wb4 processes", MainViewModel.MULTI_ACCOUNT_LOCKED)
 
         fun readFile(relPath: String): String {
             val f = File(relPath)

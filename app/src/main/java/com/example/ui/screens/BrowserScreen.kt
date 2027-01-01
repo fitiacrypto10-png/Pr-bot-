@@ -222,6 +222,7 @@ fun BrowserWorkspace(
     onOpenScriptsTab: () -> Unit,
     onOpenConsoleTab: () -> Unit,
     onOpenCookieManager: (SiteTarget) -> Unit = {},
+    onOpenMultiProcessSheet: () -> Unit = {},
     onSiteApiAlert: (SiteTarget, Int, String?) -> Unit = { _, _, _ -> },
     onDismissBlockedBanner: () -> Unit,
     onOpenBlockedSheet: () -> Unit,
@@ -1990,6 +1991,35 @@ fun BrowserWorkspace(
                     Text(
                         text = "Connexion avec cookies",
                         color = TextPrimary,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                // Multi-Process Isolated Browsers (:wb1–:wb4, including Principal)
+                OutlinedButton(
+                    onClick = {
+                        showMenuSheet = false
+                        onOpenMultiProcessSheet()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("menu_multiprocess_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = EmeraldPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Multi-Comptes isolés (:wb1–:wb4)",
+                        color = EmeraldText,
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

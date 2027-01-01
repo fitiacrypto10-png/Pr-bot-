@@ -93,6 +93,7 @@ fun ConsoleAndAccountsScreen(
     onClearLogs: () -> Unit,
     onReconnectSite: (SiteTarget) -> Unit,
     onOpenCookieManager: (SiteTarget) -> Unit = {},
+    onOpenMultiProcessSheet: () -> Unit = {},
     onToggleBubbleEnabled: (Boolean) -> Unit,
     onToggleBubbleForceClassic: (Boolean) -> Unit,
     onOpenBatterySettings: () -> Unit = {},
@@ -263,6 +264,33 @@ fun ConsoleAndAccountsScreen(
                                 text = "Connexion avec cookies",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        OutlinedButton(
+                            onClick = onOpenMultiProcessSheet,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("console_multiprocess_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = EmeraldPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Multi-Comptes isolés (:wb1–:wb4)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = EmeraldText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
