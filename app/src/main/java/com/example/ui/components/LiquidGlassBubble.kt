@@ -914,6 +914,40 @@ private fun ClassicBubbleVisual(
     }
 }
 
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+@Composable
+private fun AgslLiquidGlassPanelBackground(
+    accentColor: Color,
+    cornerPx: Float,
+    modifier: Modifier = Modifier,
+) {
+    val panelShader = remember { RuntimeShader(LIQUID_GLASS_PANEL_AGSL) }
+    val panelBrush = remember(panelShader) { ShaderBrush(panelShader) }
+    val inf = rememberInfiniteTransition(label = "panel_glass")
+    val t by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 12f,
+        animationSpec = infiniteRepeatable(tween(9000), RepeatMode.Reverse),
+        label = "panel_time",
+    )
+    Canvas(modifier = modifier) {
+        panelShader.setFloatUniform("uResolution", size.width, size.height)
+        panelShader.setFloatUniform("uCornerRadius", cornerPx)
+        panelShader.setFloatUniform("uTime", t)
+        panelShader.setFloatUniform(
+            "uAccentColor",
+            accentColor.red,
+            accentColor.green,
+            accentColor.blue,
+            accentColor.alpha,
+        )
+        drawRoundRect(
+            brush = panelBrush,
+            cornerRadius = CornerRadius(cornerPx, cornerPx),
+        )
+    }
+}
+
 @Composable
 private fun BubbleQuickControlPanel(
     runner: AutoRunnerState,
@@ -977,32 +1011,12 @@ private fun BubbleQuickControlPanel(
 
     Box(modifier = panelModifier) {
         if (backdrop == null && useLiquidGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val panelShader = remember { RuntimeShader(LIQUID_GLASS_PANEL_AGSL) }
-            val panelBrush = remember(panelShader) { ShaderBrush(panelShader) }
             val cornerPx = with(density) { cornerRadius.toPx() }
-            val inf = rememberInfiniteTransition(label = "panel_glass")
-            val t by inf.animateFloat(
-                initialValue = 0f,
-                targetValue = 12f,
-                animationSpec = infiniteRepeatable(tween(9000), RepeatMode.Reverse),
-                label = "panel_time",
+            AgslLiquidGlassPanelBackground(
+                accentColor = accentColor,
+                cornerPx = cornerPx,
+                modifier = Modifier.matchParentSize(),
             )
-            Canvas(modifier = Modifier.matchParentSize()) {
-                panelShader.setFloatUniform("uResolution", size.width, size.height)
-                panelShader.setFloatUniform("uCornerRadius", cornerPx)
-                panelShader.setFloatUniform("uTime", t)
-                panelShader.setFloatUniform(
-                    "uAccentColor",
-                    accentColor.red,
-                    accentColor.green,
-                    accentColor.blue,
-                    accentColor.alpha,
-                )
-                drawRoundRect(
-                    brush = panelBrush,
-                    cornerRadius = CornerRadius(cornerPx, cornerPx),
-                )
-            }
         } else if (backdrop == null && useLiquidGlass) {
             val cornerPx = with(density) { cornerRadius.toPx() }
             val inf = rememberInfiniteTransition(label = "panel_gl_shimmer")
@@ -1313,13 +1327,6 @@ private fun BubbleQuickControlPanel(
                     accent = InstagramMagenta,
                     selected = activeSite == SiteTarget.INSTAGRAM,
                     onClick = { onSwitchSite(SiteTarget.INSTAGRAM) },
-                    modifier = Modifier.weight(1f),
-                )
-                QuickSitePill(
-                    label = "TikTok",
-                    accent = TikTokCyan,
-                    selected = activeSite == SiteTarget.TIKTOK,
-                    onClick = { onSwitchSite(SiteTarget.TIKTOK) },
                     modifier = Modifier.weight(1f),
                 )
             }

@@ -1,7 +1,8 @@
 package com.example.browser
 
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 enum class NightModeStatus {
     DISABLED,
@@ -38,19 +39,26 @@ object NightModeScheduler {
     const val ACTIVATION_CUTOFF_HOUR = 1 // 01h00
     const val END_HOUR = 6               // 06h00
 
-    private val dateFormatter = DateTimeFormatter.ISO_LOCAL_DATE
+    private fun formatDateKey(cal: Calendar): String {
+        val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        formatter.timeZone = cal.timeZone
+        return formatter.format(cal.time)
+    }
 
-    fun computeNightKey(now: LocalDateTime = LocalDateTime.now()): String? {
-        val hour = now.hour
+    fun computeNightKey(now: Calendar = Calendar.getInstance()): String? {
+        val hour = now.get(Calendar.HOUR_OF_DAY)
         return when {
-            hour >= PRE_WINDOW_START_HOUR -> now.toLocalDate().format(dateFormatter)
-            hour < END_HOUR -> now.toLocalDate().minusDays(1).format(dateFormatter)
+            hour >= PRE_WINDOW_START_HOUR -> formatDateKey(now)
+            hour < END_HOUR -> {
+                val prev = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, -1) }
+                formatDateKey(prev)
+            }
             else -> null
         }
     }
 
     fun evaluate(
-        now: LocalDateTime = LocalDateTime.now(),
+        now: Calendar = Calendar.getInstance(),
         featureEnabled: Boolean,
         isOnline: Boolean,
         canRunAccounts: Boolean,
@@ -60,7 +68,7 @@ object NightModeScheduler {
         manuallyStoppedNightKey: String,
     ): NightModeDecision {
         val nightKey = computeNightKey(now)
-        val hour = now.hour
+        val hour = now.get(Calendar.HOUR_OF_DAY)
 
         if (!featureEnabled) {
             return NightModeDecision(

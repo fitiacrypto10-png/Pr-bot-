@@ -332,9 +332,9 @@ fun ScriptsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (domScriptsPaused) {
-                                    "Scripts DOM en pause (isolés)"
+                                    "Scripts DOM en pause"
                                 } else {
-                                    "Scripts DOM actifs (Principal + Multi IG)"
+                                    "Scripts DOM actifs"
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
@@ -343,7 +343,7 @@ fun ScriptsScreen(
                                 text = if (domScriptsPaused) {
                                     "Les scripts DOM sont suspendus."
                                 } else {
-                                    "Principal : scripts complets · Multi 1 & 2 : Python (lien/vérif) + scripts IG isolés."
+                                    "Exécution automatique des scripts intégrés."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,

@@ -146,13 +146,13 @@ data class MainUiState(
     val multiAccountDiagnostic: MultiAccountDiagnosticReport? = null,
 ) {
     val connectedSocialCount: Int
-        get() = if (isInstagramConnected || isTiktokConnected) 1 else 0
+        get() = if (isInstagramConnected || (MainViewModel.TIKTOK_LOGIN_ENABLED && isTiktokConnected)) 1 else 0
 
     val connectedCount: Int
         get() = (if (isPrSocialConnected) 1 else 0) + connectedSocialCount
 
     val isPrincipalReady: Boolean
-        get() = isPrSocialConnected && (isInstagramConnected || isTiktokConnected)
+        get() = isPrSocialConnected && (isInstagramConnected || (MainViewModel.TIKTOK_LOGIN_ENABLED && isTiktokConnected))
 
     val activeSlotStatus: BrowserSlotStatus?
         get() = slotStatuses[activeBrowserSlot]
@@ -650,7 +650,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isAppInForeground = inForeground
         publishOverlaySnapshot()
         val app = getApplication<Application>()
-        if (!inForeground && _uiState.value.bubbleEnabled && android.provider.Settings.canDrawOverlays(app)) {
+        if (!inForeground && _uiState.value.bubbleEnabled && safeCanDrawOverlays(app)) {
             AutoRunnerForegroundService.showOverlay(app)
         }
         if (inForeground) {
@@ -767,7 +767,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (MULTI_ACCOUNT_LOCKED && slot.isTemporary) {
-            _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
             return
         }
         if (multiCoordinator.runningSlots.value.contains(slot)) {
@@ -873,9 +872,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             true
         }
+    }
+
+    private fun safeCanDrawOverlays(app: Application): Boolean = try {
+        android.provider.Settings.canDrawOverlays(app)
+    } catch (_: Throwable) {
+        false
     }
 
     private fun evaluateNightModeSchedule() {
@@ -1139,7 +1144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncExternalOverlay() {
         val app = getApplication<Application>()
-        if (_uiState.value.bubbleEnabled && android.provider.Settings.canDrawOverlays(app)) {
+        if (_uiState.value.bubbleEnabled && safeCanDrawOverlays(app)) {
             AutoRunnerForegroundService.showOverlay(app)
         }
     }
@@ -1359,15 +1364,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val checkLivePrincipal = cookieStore.isMultiProfileSupported() || activeSlot == BrowserSlot.PRINCIPAL
         val cm = if (checkLivePrincipal) cookieStore.resolveCookieManager(BrowserSlot.PRINCIPAL) else null
-        val prCookies = try { cm?.getCookie(SiteTarget.PR_SOCIAL.homeUrl) } catch (_: Exception) { null }
-        val igCookies = try { cm?.getCookie(SiteTarget.INSTAGRAM.homeUrl) } catch (_: Exception) { null }
-        val ttCookies = try { cm?.getCookie(SiteTarget.TIKTOK.homeUrl) } catch (_: Exception) { null }
+        val prCookies = try { cm?.getCookie(SiteTarget.PR_SOCIAL.homeUrl) } catch (_: Throwable) { null }
+        val igCookies = try { cm?.getCookie(SiteTarget.INSTAGRAM.homeUrl) } catch (_: Throwable) { null }
+        val ttCookies = if (TIKTOK_LOGIN_ENABLED) {
+            try { cm?.getCookie(SiteTarget.TIKTOK.homeUrl) } catch (_: Throwable) { null }
+        } else {
+            null
+        }
         val prConnected = sessionPrefs.prSocialConfirmed ||
             DomainWhitelist.detectSessionFromCookies(SiteTarget.PR_SOCIAL, prCookies)
         val igConnected = sessionPrefs.instagramConfirmed ||
             DomainWhitelist.detectSessionFromCookies(SiteTarget.INSTAGRAM, igCookies)
-        val ttConnected = sessionPrefs.tiktokConfirmed ||
-            DomainWhitelist.detectSessionFromCookies(SiteTarget.TIKTOK, ttCookies)
+        val ttConnected = if (TIKTOK_LOGIN_ENABLED) {
+            sessionPrefs.tiktokConfirmed ||
+                DomainWhitelist.detectSessionFromCookies(SiteTarget.TIKTOK, ttCookies)
+        } else {
+            false
+        }
         sessionPrefs.prSocialConfirmed = prConnected
         sessionPrefs.instagramConfirmed = igConnected
         sessionPrefs.tiktokConfirmed = ttConnected
@@ -1412,7 +1425,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         initialIgUrl: String = SiteTarget.INSTAGRAM.homeUrl,
     ) {
         if (MULTI_ACCOUNT_LOCKED && slot.isTemporary) {
-            _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
             return
         }
         val targetPrUrl = initialPrUrl.takeIf {
@@ -1460,7 +1472,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (MULTI_ACCOUNT_LOCKED) {
-            _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
             return
         }
         if (!cookieStore.isMultiProfileSupported()) {
@@ -1516,7 +1527,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (MULTI_ACCOUNT_LOCKED) {
-            _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
             return
         }
         if (!cookieStore.isMultiProfileSupported()) {
@@ -1643,7 +1653,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startSlotFromCookieManager(slot: BrowserSlot) {
         if (MULTI_ACCOUNT_LOCKED && slot.isTemporary) {
-            _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
             return
         }
         val status = cookieStore.buildSlotStatus(slot, sessionPrefs)
@@ -1679,6 +1688,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openLoginSheet(site: SiteTarget) {
+        if (!TIKTOK_LOGIN_ENABLED && site == SiteTarget.TIKTOK) {
+            showToast("Connexion TikTok désactivée")
+            return
+        }
         _uiState.update { it.copy(activeLoginSheet = site) }
     }
 
@@ -1697,17 +1710,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openCookieManager(site: SiteTarget = SiteTarget.INSTAGRAM) {
-        if (MULTI_ACCOUNT_LOCKED) {
-            _uiState.update { it.copy(showMultiAccountLockedDialog = true) }
-            return
+        val targetSite = if (!TIKTOK_LOGIN_ENABLED && site == SiteTarget.TIKTOK) {
+            SiteTarget.INSTAGRAM
+        } else {
+            site
         }
-        val report = refreshMultiAccountDiagnostic()
         _uiState.update {
             it.copy(
                 showCookieManager = true,
-                cookieManagerSite = site,
+                cookieManagerSite = targetSite,
+                showMultiAccountLockedDialog = false,
                 slotStatuses = cookieStore.buildAllSlotStatuses(sessionPrefs),
-                multiAccountDiagnostic = report,
             )
         }
     }
@@ -1727,6 +1740,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openTikTokCookieDialog() {
+        if (!TIKTOK_LOGIN_ENABLED) {
+            showToast("Connexion TikTok désactivée")
+            return
+        }
         _uiState.update { it.copy(showTikTokCookieDialog = true, tiktokCookieError = null) }
     }
 
@@ -1735,6 +1752,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applyTikTokPrincipalCookie(rawInput: String) {
+        if (!TIKTOK_LOGIN_ENABLED) {
+            showToast("Connexion TikTok désactivée")
+            return
+        }
         cookieStore.applyPrincipalSiteCookies(
             site = SiteTarget.TIKTOK,
             rawCookieInput = rawInput,
@@ -1806,6 +1827,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         saveProfile: Boolean,
         onReloadSite: (SiteTarget, String) -> Unit = { _, _ -> },
     ) {
+        if (!TIKTOK_LOGIN_ENABLED && site == SiteTarget.TIKTOK) {
+            showToast("Connexion TikTok désactivée")
+            return
+        }
         val activeSlot = _uiState.value.activeBrowserSlot
         if (activeSlot.isTemporary) {
             setMultiSlotCookie(activeSlot, site, rawCookieInput)
@@ -1836,6 +1861,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         profile: SavedCookieProfile,
         onReloadSite: (SiteTarget, String) -> Unit = { _, _ -> },
     ) {
+        if (!TIKTOK_LOGIN_ENABLED && profile.site == SiteTarget.TIKTOK) {
+            showToast("Connexion TikTok désactivée")
+            return
+        }
         val applied = cookieStore.applyCookiesToWebView(profile.site, profile.cookieHeader, BrowserSlot.PRINCIPAL).getOrElse { err ->
             showToast(err.message ?: "Impossible d'appliquer ce profil cookie")
             return
@@ -1886,7 +1915,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 delay(1800)
                 autoTaskEngine.refreshIgUsername()
             }
-        } else if (site == SiteTarget.TIKTOK) {
+        } else if (TIKTOK_LOGIN_ENABLED && site == SiteTarget.TIKTOK) {
             viewModelScope.launch {
                 delay(1800)
                 autoTaskEngine.refreshTtUsername()
@@ -1935,7 +1964,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 SiteTarget.INSTAGRAM -> if (!state.isInstagramConnected) {
                     confirmAccountConnected(site, autoDetected = true)
                 }
-                SiteTarget.TIKTOK -> if (!state.isTiktokConnected) {
+                SiteTarget.TIKTOK -> if (TIKTOK_LOGIN_ENABLED && !state.isTiktokConnected) {
                     confirmAccountConnected(site, autoDetected = true)
                 }
             }
@@ -1943,6 +1972,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun confirmAccountConnected(site: SiteTarget, autoDetected: Boolean = false) {
+        if (!TIKTOK_LOGIN_ENABLED && site == SiteTarget.TIKTOK) return
         when (site) {
             SiteTarget.PR_SOCIAL -> sessionPrefs.prSocialConfirmed = true
             SiteTarget.INSTAGRAM -> sessionPrefs.instagramConfirmed = true
@@ -2112,6 +2142,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectBrowserSite(site: SiteTarget) {
+        if (!TIKTOK_LOGIN_ENABLED && site == SiteTarget.TIKTOK) return
         _uiState.update { it.copy(activeBrowserSite = site, activeMainTab = MainTab.BROWSER) }
         publishOverlaySnapshot()
     }
@@ -2574,8 +2605,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
-        /** Locks Multi-compte access and displays the creator support donation dialog. */
+        /** Multi-compte is permanently disabled; only single-account cookie login is exposed. */
         const val MULTI_ACCOUNT_LOCKED = true
+
+        /** TikTok login/connection is disabled across the app. */
+        const val TIKTOK_LOGIN_ENABLED = false
 
         /**
          * Validates a PR.SOCIAL email verification link pasted from Gmail.

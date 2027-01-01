@@ -9,14 +9,20 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.LocalDateTime
+import java.util.Calendar
 
 class NightModeSchedulerTest {
+
+    private fun cal(year: Int, month: Int, day: Int, hour: Int, minute: Int): Calendar =
+        Calendar.getInstance().apply {
+            clear()
+            set(year, month - 1, day, hour, minute, 0)
+        }
 
     @Test
     fun staysDisabledWhenToggleIsOff() {
         val decision = NightModeScheduler.evaluate(
-            now = LocalDateTime.of(2026, 12, 25, 23, 0),
+            now = cal(2026, 12, 25, 23, 0),
             featureEnabled = false,
             isOnline = true,
             canRunAccounts = true,
@@ -33,7 +39,7 @@ class NightModeSchedulerTest {
     @Test
     fun preWindowAt22hWaitsUntil23hExactStart() {
         val decision = NightModeScheduler.evaluate(
-            now = LocalDateTime.of(2026, 12, 25, 22, 15),
+            now = cal(2026, 12, 25, 22, 15),
             featureEnabled = true,
             isOnline = true,
             canRunAccounts = true,
@@ -52,7 +58,7 @@ class NightModeSchedulerTest {
     @Test
     fun activatesPromptlyAt23h00WhenOnline() {
         val decision = NightModeScheduler.evaluate(
-            now = LocalDateTime.of(2026, 12, 25, 23, 0),
+            now = cal(2026, 12, 25, 23, 0),
             featureEnabled = true,
             isOnline = true,
             canRunAccounts = true,
@@ -71,7 +77,7 @@ class NightModeSchedulerTest {
     @Test
     fun activatesIfOnlineBefore01h00Cutoff() {
         val decision = NightModeScheduler.evaluate(
-            now = LocalDateTime.of(2026, 12, 26, 0, 45),
+            now = cal(2026, 12, 26, 0, 45),
             featureEnabled = true,
             isOnline = true,
             canRunAccounts = true,
@@ -90,7 +96,7 @@ class NightModeSchedulerTest {
     @Test
     fun staysOffAt04h00WhenPhoneWasOfflineDuring23hTo01hWindow() {
         val decision = NightModeScheduler.evaluate(
-            now = LocalDateTime.of(2026, 12, 26, 4, 0),
+            now = cal(2026, 12, 26, 4, 0),
             featureEnabled = true,
             isOnline = true,
             canRunAccounts = true,
@@ -109,7 +115,7 @@ class NightModeSchedulerTest {
     @Test
     fun staysActiveAt04h00IfActivatedBefore01h00() {
         val decision = NightModeScheduler.evaluate(
-            now = LocalDateTime.of(2026, 12, 26, 4, 0),
+            now = cal(2026, 12, 26, 4, 0),
             featureEnabled = true,
             isOnline = true,
             canRunAccounts = true,
@@ -127,7 +133,7 @@ class NightModeSchedulerTest {
     @Test
     fun stopsCleanlyAt06h00WhenPreviouslyActive() {
         val decision = NightModeScheduler.evaluate(
-            now = LocalDateTime.of(2026, 12, 26, 6, 0),
+            now = cal(2026, 12, 26, 6, 0),
             featureEnabled = true,
             isOnline = true,
             canRunAccounts = true,
@@ -145,7 +151,7 @@ class NightModeSchedulerTest {
     @Test
     fun respectsManualStopForRemainderOfNightAndFormats20TaskBadge() {
         val decision = NightModeScheduler.evaluate(
-            now = LocalDateTime.of(2026, 12, 26, 1, 30),
+            now = cal(2026, 12, 26, 1, 30),
             featureEnabled = true,
             isOnline = true,
             canRunAccounts = true,

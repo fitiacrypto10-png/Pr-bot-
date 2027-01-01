@@ -77,8 +77,6 @@ import com.example.ui.components.BubbleCapabilities
 import com.example.ui.components.CookieManagerSheet
 import com.example.ui.components.FloatingAssistantBubbleOverlay
 import com.example.ui.components.CreatorSupportDialog
-import com.example.ui.components.MultiAccountLockedDonationDialog
-import com.example.ui.components.TikTokCookieDialog
 import com.example.ui.components.UpdateAnnouncementDialog
 import com.example.ui.screens.AccountLoginModal
 import com.example.ui.screens.BlockedDomainsSheet
@@ -104,10 +102,14 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.parseColor("#090B10")),
-            navigationBarStyle = SystemBarStyle.dark(Color.parseColor("#10141D")),
-        )
+        try {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(Color.parseColor("#090B10")),
+                navigationBarStyle = SystemBarStyle.dark(Color.parseColor("#10141D")),
+            )
+        } catch (_: Throwable) {
+            // Safe fallback on OEM ROMs where edge-to-edge system bar styling throws
+        }
         setContent {
             PRScriptBrowserTheme {
                 PRScriptBrowserApp()
@@ -129,7 +131,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     var pendingLaunchFromGate by remember { mutableStateOf(false) }
     var pendingLaunchSlot by remember { mutableStateOf<BrowserSlot?>(null) }
     var pendingLaunchAllSlots by remember { mutableStateOf(false) }
-    var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var canDrawOverlays by remember { mutableStateOf(safeCanDrawOverlays(context)) }
     var isIgnoringBatteryOptimizations by remember {
         mutableStateOf(checkIgnoringBatteryOptimizations(context))
     }
@@ -158,7 +160,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
     val overlayPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { _ ->
-        canDrawOverlays = Settings.canDrawOverlays(context)
+        canDrawOverlays = safeCanDrawOverlays(context)
         if (canDrawOverlays) {
             viewModel.setBubbleEnabled(true)
             viewModel.syncExternalOverlay()
@@ -320,7 +322,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    canDrawOverlays = Settings.canDrawOverlays(context)
+                    canDrawOverlays = safeCanDrawOverlays(context)
                     isIgnoringBatteryOptimizations = checkIgnoringBatteryOptimizations(context)
                     viewModel.setAppInForeground(true)
                     viewModel.syncExternalOverlay()
@@ -481,7 +483,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                             onScriptDispatchResult = viewModel::onScriptDispatchResult,
                             onRunScript = viewModel::runScript,
                             onToggleBubbleEnabled = { enabled ->
-                                if (enabled && !Settings.canDrawOverlays(context)) {
+                                if (enabled && !safeCanDrawOverlays(context)) {
                                     requestOverlayPermission()
                                 } else {
                                     viewModel.setBubbleEnabled(enabled)
@@ -524,7 +526,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         onOpenCookieManager = viewModel::openCookieManager,
                         onToggleBubbleEnabled = { enabled ->
                             viewModel.setBubbleEnabled(enabled)
-                            if (enabled && !Settings.canDrawOverlays(context)) {
+                            if (enabled && !safeCanDrawOverlays(context)) {
                                 requestOverlayPermission()
                             }
                         },
@@ -569,7 +571,7 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                         onReconnectSite = viewModel::openLoginSheet,
                         onOpenCookieManager = viewModel::openCookieManager,
                         onToggleBubbleEnabled = { enabled ->
-                            if (enabled && !Settings.canDrawOverlays(context)) {
+                            if (enabled && !safeCanDrawOverlays(context)) {
                                 requestOverlayPermission()
                             } else {
                                 viewModel.setBubbleEnabled(enabled)
@@ -699,30 +701,18 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
             )
         }
 
-        // Cookie Import / Export & 2 Separated Cookie Browsers Sheet
+        // Direct single-account Cookie Login / Import / Export Sheet
         if (uiState.showCookieManager) {
             CookieManagerSheet(
                 initialSite = uiState.cookieManagerSite,
-                activeBrowserSlot = uiState.activeBrowserSlot,
-                slotStatuses = uiState.slotStatuses,
-                runningSlots = uiState.runningSlots,
-                slotRunnerStates = uiState.slotRunnerStates,
-                diagnostic = uiState.multiAccountDiagnostic,
-                onRefreshDiagnostic = viewModel::refreshMultiAccountDiagnostic,
+                isPrConnected = uiState.isPrSocialConnected,
+                isIgConnected = uiState.isInstagramConnected,
+                isTtConnected = uiState.isTiktokConnected,
                 profiles = savedCookieProfiles,
-                onSelectSlot = viewModel::selectBrowserSlot,
-                onSetMultiSlotCookie = viewModel::setMultiSlotCookie,
-                onOpenMultiSlotLogin = viewModel::openMultiSlotLogin,
-                onOpenMultiSlotVerificationUrl = viewModel::openMultiSlotVerificationUrl,
-                onClearMultiSlot = viewModel::clearMultiSlot,
-                onStartSlot = startSlotWithNotificationCheck,
-                onStartAllReadySlots = startAllSlotsWithNotificationCheck,
-                onStopAllSlots = viewModel::stopAllMultiSlots,
-                onToggleSlotRunner = viewModel::toggleSlotRunner,
                 onExportSiteCookies = { site, onCopied ->
                     viewModel.exportLiveCookiesForSite(
                         site = site,
-                        slot = uiState.activeBrowserSlot,
+                        slot = BrowserSlot.PRINCIPAL,
                         onCopied = onCopied,
                     )
                 },
@@ -742,23 +732,6 @@ fun PRScriptBrowserApp(viewModel: MainViewModel = viewModel()) {
                 },
                 onDeleteProfile = viewModel::deleteSavedCookieProfile,
                 onDismiss = viewModel::closeCookieManager,
-            )
-        }
-
-        // Locked Multi-compte notice + optional BNB Chain USDT creator donation dialog
-        if (uiState.showMultiAccountLockedDialog) {
-            MultiAccountLockedDonationDialog(
-                onDismiss = viewModel::dismissMultiAccountLockedDialog,
-                onAddressCopied = viewModel::showToast,
-            )
-        }
-
-        // TikTok-only direct cookie login dialog (Multi-compte remains locked for PR/IG)
-        if (uiState.showTikTokCookieDialog) {
-            TikTokCookieDialog(
-                errorMessage = uiState.tiktokCookieError,
-                onApplyCookie = viewModel::applyTikTokPrincipalCookie,
-                onDismiss = viewModel::dismissTikTokCookieDialog,
             )
         }
 
@@ -811,8 +784,18 @@ private fun navBarItemColors() = NavigationBarItemDefaults.colors(
     unselectedTextColor = TextTertiary,
 )
 
+private fun safeCanDrawOverlays(context: Context): Boolean = try {
+    Settings.canDrawOverlays(context)
+} catch (_: Throwable) {
+    false
+}
+
 private fun checkIgnoringBatteryOptimizations(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
-    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
-    return pm.isIgnoringBatteryOptimizations(context.packageName)
+    return try {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        pm.isIgnoringBatteryOptimizations(context.packageName)
+    } catch (_: Throwable) {
+        true
+    }
 }

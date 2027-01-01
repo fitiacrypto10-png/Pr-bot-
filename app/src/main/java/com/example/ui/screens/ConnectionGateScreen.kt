@@ -299,12 +299,6 @@ fun ConnectionGateScreen(
                             accent = InstagramMagenta,
                             connected = uiState.isInstagramConnected,
                         )
-                        DomainChip(
-                            backdrop = screenBackdrop,
-                            label = "tiktok.com",
-                            accent = TikTokCyan,
-                            connected = uiState.isTiktokConnected,
-                        )
                     }
                 }
 
@@ -421,76 +415,30 @@ fun ConnectionGateScreen(
                     onClick = { onConnectClick(SiteTarget.INSTAGRAM) },
                 )
 
-                Spacer(Modifier.height(12.dp))
-
-                // TikTok Card (03 - optional failover when Instagram is paused or empty)
-                AccountGateCard(
-                    backdrop = screenBackdrop,
-                    enablePressPhysics = !isNormalMode,
-                    stepNumber = stringResource(R.string.gate_step_tt),
-                    title = stringResource(R.string.gate_tt_name),
-                    domain = stringResource(R.string.gate_tt_domain),
-                    description = stringResource(R.string.gate_tt_desc),
-                    accentColor = TikTokCyan,
-                    accentContainer = TikTokContainer,
-                    isConnected = uiState.isTiktokConnected,
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Outlined.PlayArrow,
-                            contentDescription = null,
-                            tint = TikTokCyan,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    },
-                    testTag = "connect_tiktok_button",
-                    modifier = Modifier.staggeredEntrance(index = 6, animateMotion = animateMotion),
-                    onClick = { onConnectClick(SiteTarget.TIKTOK) },
-                )
-
                 Spacer(Modifier.height(10.dp))
 
+                // Direct Cookie Login button for users who cannot sign in normally
                 OutlinedButton(
                     onClick = { onOpenCookieManager(SiteTarget.PR_SOCIAL) },
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (uiState.readyMultiCount > 0 || uiState.activeBrowserSlot.isTemporary) {
-                            RoyaleGold.copy(alpha = 0.78f)
-                        } else {
-                            RoyaleGold.copy(alpha = 0.55f)
-                        },
-                    ),
+                    border = BorderStroke(1.dp, RoyaleGold.copy(alpha = 0.55f)),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (uiState.readyMultiCount > 0 || uiState.activeBrowserSlot.isTemporary) {
-                            RoyaleGoldContainer.copy(alpha = 0.32f)
-                        } else {
-                            Color.Transparent
-                        },
+                        containerColor = Color.Transparent,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
                         .testTag("gate_cookie_manager_button"),
                 ) {
-                    val multiLocked = com.example.ui.MainViewModel.MULTI_ACCOUNT_LOCKED
                     Icon(
-                        imageVector = if (multiLocked) Icons.Filled.Lock else Icons.Filled.Key,
+                        imageVector = Icons.Filled.Key,
                         contentDescription = null,
                         tint = RoyaleGoldBright,
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = when {
-                            multiLocked -> "Multi-compte · Bientôt"
-                            uiState.activeBrowserSlot.isTemporary ->
-                                "Multi-compte avec cookies · ${uiState.activeBrowserSlot.shortLabel}"
-                            uiState.readyMultiCount > 0 ->
-                                "Multi-compte avec cookies (${uiState.readyMultiCount}/2 prêts)"
-                            uiState.configuredMultiCount > 0 ->
-                                "Multi-compte avec cookies (${uiState.configuredMultiCount}/2)"
-                            else -> "Multi-compte avec cookies"
-                        },
+                        text = "Connexion avec cookies",
                         style = MaterialTheme.typography.labelLarge,
                         color = TextPrimary,
                         maxLines = 1,

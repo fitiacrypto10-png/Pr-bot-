@@ -6,7 +6,6 @@
 package com.example.browser
 
 import java.security.MessageDigest
-import java.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
@@ -25,8 +24,8 @@ object AdminSecurity {
     fun verifyPassword(candidate: String): Boolean {
         if (candidate.isEmpty()) return false
         return try {
-            val salt = Base64.getDecoder().decode(SALT_B64)
-            val expected = Base64.getDecoder().decode(EXPECTED_HASH_B64)
+            val salt = Base64Compat.decode(SALT_B64)
+            val expected = Base64Compat.decode(EXPECTED_HASH_B64)
             val spec = PBEKeySpec(candidate.toCharArray(), salt, ITERATIONS, KEY_BITS)
             val derived = try {
                 val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")

@@ -73,7 +73,7 @@ class MultiAccountDiagnosticsTest {
 
     @Test
     fun multiAccountIsLockedAndStrictlyIsolated() {
-        assertTrue("Multi-compte must be locked", MainViewModel.MULTI_ACCOUNT_LOCKED)
+        assertTrue("Multi-compte must be disabled", MainViewModel.MULTI_ACCOUNT_LOCKED)
 
         fun readFile(relPath: String): String {
             val f = File(relPath)
@@ -97,7 +97,7 @@ class MultiAccountDiagnosticsTest {
     }
 
     @Test
-    fun validatesPrVerificationUrlAndScopesInputToMultiAccountOnly() {
+    fun validatesPrVerificationUrlAndHidesMultiAccountInCookieSheet() {
         val validRoot = MainViewModel.validatePrVerificationUrl("https://pr.social/verify-email?token=abc123")
         assertTrue(validRoot.isSuccess)
         assertEquals("https://pr.social/verify-email?token=abc123", validRoot.getOrNull())
@@ -117,18 +117,14 @@ class MultiAccountDiagnosticsTest {
         val resolved = if (f.exists()) f else File("app/src/main/java/com/example/ui/components/CookieManagerDialog.kt")
         assertTrue("CookieManagerDialog.kt must exist", resolved.exists())
         val dialogSrc = resolved.readText()
-        val tempStart = dialogSrc.indexOf("if (inspectedSlot.isTemporary)")
-        val elseStart = dialogSrc.indexOf("} else {\n                // Compte Principal", tempStart)
-        val fieldIdx = dialogSrc.indexOf("Vérification email PR.SOCIAL (Gmail)")
-        assertTrue("Verification URL field must exist", fieldIdx > 0)
-        assertTrue(
-            "Verification URL field must appear strictly inside if (inspectedSlot.isTemporary) and never in Principal",
-            tempStart in 0 until fieldIdx && fieldIdx < elseStart,
-        )
+        assertTrue("Cookie sheet must be titled Connexion avec cookies", dialogSrc.contains("Connexion avec cookies"))
+        assertFalse("Cookie sheet must not show multi-account UI", dialogSrc.contains("Multi-compte"))
+        assertFalse("Cookie sheet must not show parallel runner UI", dialogSrc.contains("Exécution simultanée"))
+        assertFalse("Cookie sheet must not show Navigateur 1/2 slots", dialogSrc.contains("MULTI_1") || dialogSrc.contains("MULTI_2"))
     }
 
     @Test
-    fun supportsNormalLoginWithoutCookiesInMultiAccount() {
+    fun supportsDirectCookieLoginWithoutMultiAccountUi() {
         fun readFile(relPath: String): String {
             val f = File(relPath)
             val resolved = if (f.exists()) f else File("app/$relPath")
@@ -136,33 +132,57 @@ class MultiAccountDiagnosticsTest {
             return resolved.readText()
         }
 
-        val store = readFile("src/main/java/com/example/data/CookieAccountStore.kt")
-        assertTrue(
-            "CookieAccountStore must detect live session cookies from isolated multi-slot profiles",
-            store.contains("fun syncLiveSlotSessionIfDetected("),
-        )
-        assertTrue(
-            "buildSlotStatus must check live isolated CookieManager for manual logins",
-            store.contains("val isPr = prPairs.isNotEmpty() || prLiveAuth") &&
-                store.contains("val isIg = igPairs.isNotEmpty() || igLiveAuth"),
-        )
-
         val vm = readFile("src/main/java/com/example/ui/MainViewModel.kt")
-        assertTrue("MainViewModel must expose openMultiSlotLogin", vm.contains("fun openMultiSlotLogin(slot: BrowserSlot, site: SiteTarget)"))
-        assertTrue(
-            "onPageFinishedInBrowser must only flag expiration when a saved session existed",
-            vm.contains("if (hasSavedSession && !alreadyFlagged)"),
-        )
-        assertTrue(
-            "onPageFinishedInBrowser must sync live session cookies after manual login",
-            vm.contains("cookieStore.syncLiveSlotSessionIfDetected(currentSlot, site, sessionPrefs)"),
-        )
+        assertTrue("openCookieManager must always open single-account cookie sheet", vm.contains("showCookieManager = true"))
+        assertFalse("openCookieManager must not be gated behind donation dialog", vm.contains("fun openCookieManager(site: SiteTarget = SiteTarget.INSTAGRAM) {\n        if (MULTI_ACCOUNT_LOCKED)"))
 
-        val dialog = readFile("src/main/java/com/example/ui/components/CookieManagerDialog.kt")
-        assertTrue(
-            "Multi-compte must provide normal login buttons for both PR.SOCIAL and Instagram",
-            dialog.contains("onOpenMultiSlotLogin(slot, SiteTarget.PR_SOCIAL)") &&
-                dialog.contains("onOpenMultiSlotLogin(slot, SiteTarget.INSTAGRAM)"),
+        val gate = readFile("src/main/java/com/example/ui/screens/ConnectionGateScreen.kt")
+        assertTrue("Gate screen must expose Connexion avec cookies", gate.contains("Connexion avec cookies"))
+        assertFalse("Gate screen must not show Multi-compte option", gate.contains("Multi-compte"))
+
+        val browser = readFile("src/main/java/com/example/ui/screens/BrowserScreen.kt")
+        assertTrue("Browser menu must expose Connexion avec cookies", browser.contains("Connexion avec cookies"))
+        assertFalse("Browser menu must not show Multi-compte option", browser.contains("Multi-compte"))
+        assertFalse("Browser menu must not show Tout lancer en parallèle", browser.contains("Tout lancer en parallèle"))
+    }
+
+    @Test
+    fun tiktokLoginIsDisabledAcrossViewModelAndUi() {
+        assertFalse("TikTok login must be disabled", MainViewModel.TIKTOK_LOGIN_ENABLED)
+        val ttOnlyState = com.example.ui.MainUiState(
+            isPrSocialConnected = true,
+            isInstagramConnected = false,
+            isTiktokConnected = true,
         )
+        assertFalse("TikTok alone must not unlock PR.SOCIAL browser when disabled", ttOnlyState.isPrincipalReady)
+        assertEquals(1, ttOnlyState.connectedCount)
+        assertEquals(0, ttOnlyState.connectedSocialCount)
+
+        fun readFile(relPath: String): String {
+            val f = File(relPath)
+            val resolved = if (f.exists()) f else File("app/$relPath")
+            assertTrue("$relPath must exist", resolved.exists())
+            return resolved.readText()
+        }
+
+        val gate = readFile("src/main/java/com/example/ui/screens/ConnectionGateScreen.kt")
+        assertFalse("Gate must not expose TikTok connect button", gate.contains("connect_tiktok_button"))
+
+        val accounts = readFile("src/main/java/com/example/ui/screens/ConsoleAndAccountsScreen.kt")
+        assertFalse("Accounts screen must not expose TikTok row", accounts.contains("domain = \"tiktok.com\""))
+
+        val cookieSheet = readFile("src/main/java/com/example/ui/components/CookieManagerDialog.kt")
+        assertFalse("Cookie sheet must not mention TikTok in subtitle", cookieSheet.contains("Instagram ou TikTok"))
+        assertTrue("Cookie sheet must filter out TikTok saved profiles", cookieSheet.contains("it.site != SiteTarget.TIKTOK"))
+
+        val browser = readFile("src/main/java/com/example/ui/screens/BrowserScreen.kt")
+        assertFalse("Browser menu must not expose TikTok tab", browser.contains("menu_tab_tiktok"))
+
+        val bubble = readFile("src/main/java/com/example/ui/components/LiquidGlassBubble.kt")
+        assertFalse("Floating bubble must not expose TikTok pill", bubble.contains("label = \"TikTok\""))
+
+        val mainActivity = readFile("src/main/java/com/example/MainActivity.kt")
+        assertFalse("MainActivity must not render TikTokCookieDialog", mainActivity.contains("TikTokCookieDialog("))
     }
 }
+

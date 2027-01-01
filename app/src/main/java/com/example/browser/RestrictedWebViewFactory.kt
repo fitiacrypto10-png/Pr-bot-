@@ -245,6 +245,9 @@ object RestrictedWebViewFactory {
         @Volatile
         var isDesktopModeEnabled: Boolean = false
 
+        @Volatile
+        var normalBrowserForSignupOrCaptcha: Boolean = false
+
         override fun onWindowVisibilityChanged(visibility: Int) {
             if (keepAwakeInBackground && visibility != View.VISIBLE) {
                 super.onWindowVisibilityChanged(View.VISIBLE)
@@ -301,7 +304,11 @@ object RestrictedWebViewFactory {
         callbacks: WebViewCallbacks,
     ): KeepAliveWebView {
         return KeepAliveWebView(context).apply {
-            var cookieManager = CookieManager.getInstance()
+            var cookieManager: CookieManager? = try {
+                CookieManager.getInstance()
+            } catch (_: Throwable) {
+                null
+            }
             if (!profileName.isNullOrBlank()) {
                 try {
                     if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
@@ -315,8 +322,8 @@ object RestrictedWebViewFactory {
             }
             val activeCookieManager = cookieManager
             try {
-                activeCookieManager.setAcceptCookie(true)
-            } catch (_: Exception) {
+                activeCookieManager?.setAcceptCookie(true)
+            } catch (_: Throwable) {
                 // Safe fallback if system WebView restricts cookie toggles
             }
 
@@ -349,8 +356,8 @@ object RestrictedWebViewFactory {
             isFocusableInTouchMode = true
 
             try {
-                activeCookieManager.setAcceptThirdPartyCookies(this, true)
-            } catch (_: Exception) {
+                activeCookieManager?.setAcceptThirdPartyCookies(this, true)
+            } catch (_: Throwable) {
                 // Safe fallback
             }
 
@@ -507,17 +514,36 @@ object RestrictedWebViewFactory {
                     url: String?,
                 ): Boolean = handleUrlOverride(view, url, isMainFrame = true, hasGesture = true)
 
+                private fun updateSignupCaptchaBypass(view: WebView?, url: String?) {
+                    if (site != SiteTarget.INSTAGRAM || url.isNullOrBlank()) return
+                    val kv = view as? KeepAliveWebView ?: return
+                    if (DataSaverPolicy.isLoginOrChallengeUrl(url)) {
+                        kv.normalBrowserForSignupOrCaptcha = true
+                        try {
+                            kv.settings.loadsImagesAutomatically = true
+                            kv.settings.blockNetworkImage = false
+                        } catch (_: Throwable) {
+                        }
+                    } else if (kv.normalBrowserForSignupOrCaptcha &&
+                        DataSaverPolicy.isNormalInstagramTaskPage(url)
+                    ) {
+                        kv.normalBrowserForSignupOrCaptcha = false
+                    }
+                }
+
                 override fun shouldInterceptRequest(
                     view: WebView?,
                     request: WebResourceRequest?,
                 ): WebResourceResponse? {
-                    if (request == null || disableDataSaver || !DataSaverPolicy.enabled) {
+                    val kv = view as? KeepAliveWebView
+                    val bypassForSignup = kv?.normalBrowserForSignupOrCaptcha == true
+                    if (request == null || disableDataSaver || bypassForSignup || !DataSaverPolicy.enabled) {
                         return super.shouldInterceptRequest(view, request)
                     }
                     val reqUrl = request.url?.toString()
                     val acceptHeader = request.requestHeaders?.get("Accept")
                         ?: request.requestHeaders?.get("accept")
-                    val currentPageUrl = (view as? KeepAliveWebView)?.lastPageUrl
+                    val currentPageUrl = kv?.lastPageUrl
                     return DataSaverPolicy.intercept(
                         url = reqUrl,
                         isMainFrame = request.isForMainFrame,
@@ -552,6 +578,7 @@ object RestrictedWebViewFactory {
                             return
                         }
                         (view as? KeepAliveWebView)?.lastPageUrl = url
+                        updateSignupCaptchaBypass(view, url)
                         callbacks.onUrlChanged(site, url)
                         callbacks.onPageStarted(site, url)
                     }
@@ -564,14 +591,18 @@ object RestrictedWebViewFactory {
                     super.onPageCommitVisible(view, url)
                     if (!url.isNullOrBlank() && !url.startsWith("about:")) {
                         (view as? KeepAliveWebView)?.lastPageUrl = url
+                        updateSignupCaptchaBypass(view, url)
+                        val bypassForSignup = (view as? KeepAliveWebView)?.normalBrowserForSignupOrCaptcha == true
                         when (site) {
-                            SiteTarget.INSTAGRAM -> view?.evaluateJavascript(WebViewApiHooks.IG_SHIELD_HOOK_JS, null)
+                            SiteTarget.INSTAGRAM -> if (!disableDataSaver && !bypassForSignup) {
+                                view?.evaluateJavascript(WebViewApiHooks.IG_SHIELD_HOOK_JS, null)
+                            }
                             SiteTarget.PR_SOCIAL -> view?.evaluateJavascript(WebViewApiHooks.PR_API_HOOK_JS, null)
                             SiteTarget.TIKTOK -> Unit
                         }
                         val isOAuthPage = DomainWhitelist.isAllowedGoogleOAuthUrl(url) ||
                             (site == SiteTarget.TIKTOK && DomainWhitelist.isAllowedTikTokOAuthUrl(url))
-                        if (!disableDataSaver && !isOAuthPage && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
+                        if (!disableDataSaver && !bypassForSignup && !isOAuthPage && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
                             view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)
                         }
                         callbacks.onPageCommitVisible(site, url)
@@ -580,17 +611,21 @@ object RestrictedWebViewFactory {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    flushCookiesAsync(activeCookieManager)
+                    activeCookieManager?.let { flushCookiesAsync(it) }
                     if (!url.isNullOrBlank() && !url.startsWith("about:")) {
                         (view as? KeepAliveWebView)?.lastPageUrl = url
+                        updateSignupCaptchaBypass(view, url)
+                        val bypassForSignup = (view as? KeepAliveWebView)?.normalBrowserForSignupOrCaptcha == true
                         when (site) {
-                            SiteTarget.INSTAGRAM -> view?.evaluateJavascript(WebViewApiHooks.IG_SHIELD_HOOK_JS, null)
+                            SiteTarget.INSTAGRAM -> if (!disableDataSaver && !bypassForSignup) {
+                                view?.evaluateJavascript(WebViewApiHooks.IG_SHIELD_HOOK_JS, null)
+                            }
                             SiteTarget.PR_SOCIAL -> view?.evaluateJavascript(WebViewApiHooks.PR_API_HOOK_JS, null)
                             SiteTarget.TIKTOK -> Unit
                         }
                         val isOAuthPage = DomainWhitelist.isAllowedGoogleOAuthUrl(url) ||
                             (site == SiteTarget.TIKTOK && DomainWhitelist.isAllowedTikTokOAuthUrl(url))
-                        if (!disableDataSaver && !isOAuthPage && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
+                        if (!disableDataSaver && !bypassForSignup && !isOAuthPage && DataSaverPolicy.enabled && !DataSaverPolicy.isLoginOrChallengeUrl(url)) {
                             view?.evaluateJavascript(DataSaverPolicy.MEDIA_BLOCK_JS, null)
                         }
                         callbacks.onUrlChanged(site, url)

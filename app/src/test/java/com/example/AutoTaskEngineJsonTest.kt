@@ -916,4 +916,48 @@ class AutoTaskEngineJsonTest {
             engineSrc.contains("Capteur 3/3 : captcha / vérification robot TikTok détecté — annulation de la tâche sur PR.SOCIAL."),
         )
     }
+
+    @Test
+    fun multiPlatformPauseCardIsolatesInstagramRowFromYoutube() {
+        val scriptFile = java.io.File("src/main/assets/scripts/auto_select.js")
+        val resolved = if (scriptFile.exists()) scriptFile else java.io.File("app/src/main/assets/scripts/auto_select.js")
+        assertTrue("auto_select.js must exist", resolved.exists())
+        val selectJs = resolved.readText()
+
+        assertTrue(
+            "detectPrPauseBanner must recognize daily limit wording ('Limite quotidienne atteinte')",
+            selectJs.contains("quotidienne"),
+        )
+        assertTrue(
+            "detectPrPauseBanner must stop climbing before crossing into another platform row",
+            selectJs.contains("if (baseCount >= 1 && parCount > baseCount) break;"),
+        )
+        assertTrue(
+            "detectPrPauseBanner must isolate the matching single-platform row inside a shared pause card",
+            selectJs.contains("function extractPlatformRowFromMultiCard(") &&
+                selectJs.contains("if (totalPlatforms > 1 && wantedPlatform)"),
+        )
+        assertTrue(
+            "detectPrPauseBanner must prefer the smallest matching row that carries a duration",
+            selectJs.contains("bestWithDuration"),
+        )
+
+        // Isolated Instagram row text (without YouTube) MUST be accepted by Kotlin guard
+        assertFalse(
+            AutoTaskEngine.isPauseForOtherPlatform(
+                hint = "Abonnements · Instagram Limite horaire atteinte: 50. 14 min",
+                platform = "instagram",
+                targetPlatform = "instagram",
+            ),
+        )
+        // Mixed hint (if YouTube leaked in) MUST still be rejected safely
+        assertTrue(
+            AutoTaskEngine.isPauseForOtherPlatform(
+                hint = "Abonnements · Instagram 14 min Abonnements aux chaînes · YouTube 7 h 50 min",
+                platform = "instagram",
+                targetPlatform = "instagram",
+            ),
+        )
+    }
 }
+

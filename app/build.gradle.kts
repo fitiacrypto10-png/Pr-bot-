@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.prscriptbrowser.vqktnm"
     minSdk = 24
     targetSdk = 37
-    versionCode = 16
-    versionName = "2.14"
+    versionCode = 20
+    versionName = "2.18"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

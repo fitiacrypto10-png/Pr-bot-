@@ -691,80 +691,40 @@
     }
 
     function detectPrPauseBanner(wantedPlatform) {
-      var headlineRe = /Une pause pour prot[ée]ger vos comptes|Limite horaire atteinte|Limite journali[èe]re atteinte|sont en pause jusqu['’]|est en pause jusqu['’]|t[âa]ches? .* en pause|ne pouvez pas (?:encore )?faire de t[âa]ches? avant|pause to protect your accounts|hourly limit reached|daily limit reached|tasks? (?:are |is )?paused until|cannot do tasks? (?:yet )?before/i;
+      var headlineRe = /Une pause pour prot[ée]ger vos comptes|Limite (?:horaire|journali[èe]re|quotidienne) atteinte|sont en pause jusqu['’]|est en pause jusqu['’]|t[âa]ches? .* en pause|ne pouvez pas (?:encore )?faire de t[âa]ches? avant|pause to protect your accounts|hourly limit reached|daily limit reached|tasks? (?:are |is )?paused until|cannot do tasks? (?:yet )?before/i;
+      var rowLimitHintRe = /limite|limit|pause|quota|atteint|reached|horaire|quotidien|journali[èe]r|daily|hourly/i;
       var stopExpandRe = /\$\s*\d+[.,]\d+|(?:Commentaire|Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+(?:Instagram|X|Twitter|TikTok|YouTube|Facebook|Snapchat|Telegram)|il y a\s+\d+\s*(?:min|h|heure|jour|sec)|\bago\b/i;
       var multiNetworkHeaderRe = /Tous les r[ée]seaux|All networks/i;
 
-      var nodes = document.querySelectorAll('div, section, article, aside, p, span, h2, h3, h4');
-      var candidates = [];
-      for (var p = 0; p < nodes.length; p++) {
-        var el = nodes[p];
-        if (!vis(el)) continue;
-        if (isInsidePlatformTabStrip(el)) continue;
+      function platformFlagsForElement(el) {
         var txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
-        if (txt.length < 18 || txt.length > 520) continue;
-        if (headlineRe.test(txt)) {
-          candidates.push({ el: el, len: txt.length });
-        }
+        var markers = collectElementMarkers(el);
+        return {
+          text: txt,
+          markers: markers,
+          ig: isInstagramText(txt) || instagramIconRe.test(markers) || hasInstagramGradientIcon(el),
+          tt: isTikTokText(txt) || tiktokIconRe.test(markers),
+          other: isOtherPlatformText(txt) || nonIgNonTtIconRe.test(markers) || nonIgNonTtIconRe.test(txt)
+        };
       }
-      if (candidates.length === 0) return null;
-      candidates.sort(function (a, b) { return a.len - b.len; });
 
-      var seenCards = [];
+      function countDistinctPlatforms(flags) {
+        return (flags.ig ? 1 : 0) + (flags.tt ? 1 : 0) + (flags.other ? 1 : 0);
+      }
 
-      for (var ci = 0; ci < candidates.length; ci++) {
-        var card = candidates[ci].el;
-        for (var d = 0; d < 5 && card && card.parentElement; d++) {
-          var par = card.parentElement;
-          if (!par || par === document.body || par === document.documentElement) break;
-          var pt = (par.innerText || '').replace(/\s+/g, ' ').trim();
-          if (pt.length > 520 || stopExpandRe.test(pt) || multiNetworkHeaderRe.test(pt)) break;
-          card = par;
-        }
-        if (seenCards.indexOf(card) >= 0) continue;
-        seenCards.push(card);
+      function matchesOnlyPlatform(flags, platform) {
+        if (platform === 'instagram') return flags.ig && !flags.tt && !flags.other;
+        if (platform === 'tiktok') return flags.tt && !flags.ig && !flags.other;
+        return false;
+      }
 
-        var cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
-        var cardMarkers = collectElementMarkers(card);
-        var hasIg = isInstagramText(cardText) || instagramIconRe.test(cardMarkers) || hasInstagramGradientIcon(card);
-        var hasTt = isTikTokText(cardText) || tiktokIconRe.test(cardMarkers);
-        var hasOther = isOtherPlatformText(cardText) || nonIgNonTtIconRe.test(cardMarkers) || nonIgNonTtIconRe.test(cardText);
-
-        // HARD FILTER 1: Any mention/icon of X/Twitter/YouTube/VK/etc. disqualifies this pause card.
-        if (hasOther) continue;
-
-        // Inspect short ancestor wrappers if icon/label sits just outside the inner alert box
-        var anc = card.parentElement;
-        var blockedByAncestor = false;
-        for (var ad = 0; ad < 3 && anc && anc !== document.body && anc !== document.documentElement; ad++) {
-          var ancTxt = (anc.innerText || '').replace(/\s+/g, ' ').trim();
-          if (ancTxt.length > 620 || multiNetworkHeaderRe.test(ancTxt) || stopExpandRe.test(ancTxt)) break;
-          var ancMarkers = collectElementMarkers(anc);
-          var ancOther = isOtherPlatformText(ancTxt) || nonIgNonTtIconRe.test(ancMarkers) || nonIgNonTtIconRe.test(ancTxt);
-          var ancIg = isInstagramText(ancTxt) || instagramIconRe.test(ancMarkers) || hasInstagramGradientIcon(anc);
-          var ancTt = isTikTokText(ancTxt) || tiktokIconRe.test(ancMarkers);
-          if (ancOther && !hasIg && !hasTt) {
-            blockedByAncestor = true;
-            break;
-          }
-          if (!hasIg && !hasTt && !ancOther) {
-            if (ancIg) hasIg = true;
-            if (ancTt) hasTt = true;
-          }
-          anc = anc.parentElement;
-        }
-        if (blockedByAncestor) continue;
-
-        var bannerPlatform = (hasIg && !hasTt) ? 'instagram' : (hasTt && !hasIg) ? 'tiktok' : '';
-        if (!bannerPlatform) continue;
-        if (wantedPlatform && bannerPlatform !== wantedPlatform) continue;
-
+      function extractDurationFromCard(targetCard, targetText) {
         var secs = 0;
         var durationSource = 'fallback';
         var durationText = '';
 
         // 0. Priorite absolue aux dates longues ("jusqu'au 4 janv., 08:25", "avant le 13")
-        var futureDate = parseFutureDatePause(cardText);
+        var futureDate = parseFutureDatePause(targetText);
         if (futureDate && futureDate.secs > 0) {
           secs = futureDate.secs;
           durationSource = 'date';
@@ -772,8 +732,8 @@
         }
 
         // 1. Badge horloge autonome (ex: "2 min", "15 min", "1 h 10 min").
-        if (secs <= 0) {
-          var inner = card.querySelectorAll('span, small, strong, b, div, time');
+        if (secs <= 0 && targetCard && targetCard.querySelectorAll) {
+          var inner = targetCard.querySelectorAll('span, small, strong, b, div, time');
           for (var bi = 0; bi < inner.length; bi++) {
             var bEl = inner[bi];
             if (!vis(bEl)) continue;
@@ -795,7 +755,7 @@
 
         // 2. Fallback cible : phrases explicites de duree.
         if (secs <= 0) {
-          var cleaned = cardText
+          var cleaned = targetText
             .replace(/(?:atteinte|reached|limit(?:e)?)\s*[:·\-]?\s*\d+/gi, ' ')
             .replace(/\d+\s*(?:t[âa]ches?|tasks?)/gi, ' ')
             .replace(/il y a\s*\d+\s*(?:h(?:eures?)?|min(?:utes?)?|s(?:ec(?:ondes?)?)?|j(?:ours?)?)/gi, ' ')
@@ -831,6 +791,130 @@
             }
           }
         }
+
+        return { secs: secs, durationSource: durationSource, durationText: durationText };
+      }
+
+      // Extract a single-platform row inside a shared multi-platform pause card
+      // (e.g., Instagram "14 min" + YouTube "7 h 50 min" inside "Une pause pour protéger vos comptes").
+      function extractPlatformRowFromMultiCard(container, containerText, platform) {
+        if (!container || !container.querySelectorAll || !platform) return null;
+        var rows = container.querySelectorAll('div, li, section, article');
+        var bestWithDuration = null;
+        var bestWithLimit = null;
+        for (var ri = 0; ri < rows.length; ri++) {
+          var rowEl = rows[ri];
+          if (!vis(rowEl) || isInsidePlatformTabStrip(rowEl)) continue;
+          var rFlags = platformFlagsForElement(rowEl);
+          var rLen = rFlags.text.length;
+          if (rLen < 12 || rLen >= containerText.length || rLen > 260) continue;
+          if (!matchesOnlyPlatform(rFlags, platform)) continue;
+
+          var durInfo = extractDurationFromCard(rowEl, rFlags.text);
+          var hasLimitText = headlineRe.test(rFlags.text) || rowLimitHintRe.test(rFlags.text);
+          if (durInfo.secs > 0) {
+            if (!bestWithDuration || rLen < bestWithDuration.len) {
+              bestWithDuration = { el: rowEl, len: rLen, flags: rFlags, dur: durInfo };
+            }
+          } else if (hasLimitText) {
+            if (!bestWithLimit || rLen < bestWithLimit.len) {
+              bestWithLimit = { el: rowEl, len: rLen, flags: rFlags, dur: durInfo };
+            }
+          }
+        }
+        return bestWithDuration || bestWithLimit;
+      }
+
+      var nodes = document.querySelectorAll('div, section, article, aside, p, span, h2, h3, h4');
+      var candidates = [];
+      for (var p = 0; p < nodes.length; p++) {
+        var el = nodes[p];
+        if (!vis(el)) continue;
+        if (isInsidePlatformTabStrip(el)) continue;
+        var txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
+        if (txt.length < 18 || txt.length > 780) continue;
+        if (headlineRe.test(txt)) {
+          candidates.push({ el: el, len: txt.length });
+        }
+      }
+      if (candidates.length === 0) return null;
+      candidates.sort(function (a, b) { return a.len - b.len; });
+
+      var seenCards = [];
+
+      for (var ci = 0; ci < candidates.length; ci++) {
+        var card = candidates[ci].el;
+        var baseFlags = platformFlagsForElement(card);
+        for (var d = 0; d < 5 && card && card.parentElement; d++) {
+          var par = card.parentElement;
+          if (!par || par === document.body || par === document.documentElement) break;
+          var parFlags = platformFlagsForElement(par);
+          var pt = parFlags.text;
+          if (pt.length > 780 || stopExpandRe.test(pt) || multiNetworkHeaderRe.test(pt)) break;
+          // Stop climbing before crossing from a single-platform row into a shared multi-platform pause card
+          var baseCount = countDistinctPlatforms(baseFlags);
+          var parCount = countDistinctPlatforms(parFlags);
+          if (baseCount >= 1 && parCount > baseCount) break;
+          card = par;
+          baseFlags = parFlags;
+        }
+        if (seenCards.indexOf(card) >= 0) continue;
+        seenCards.push(card);
+
+        var cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
+        var cardMarkers = collectElementMarkers(card);
+        var hasIg = isInstagramText(cardText) || instagramIconRe.test(cardMarkers) || hasInstagramGradientIcon(card);
+        var hasTt = isTikTokText(cardText) || tiktokIconRe.test(cardMarkers);
+        var hasOther = isOtherPlatformText(cardText) || nonIgNonTtIconRe.test(cardMarkers) || nonIgNonTtIconRe.test(cardText);
+
+        // If this card bundles multiple platforms (e.g. Instagram + YouTube),
+        // isolate strictly the row belonging to wantedPlatform instead of discarding the whole card.
+        var totalPlatforms = (hasIg ? 1 : 0) + (hasTt ? 1 : 0) + (hasOther ? 1 : 0);
+        if (totalPlatforms > 1 && wantedPlatform) {
+          var isolated = extractPlatformRowFromMultiCard(card, cardText, wantedPlatform);
+          if (isolated) {
+            card = isolated.el;
+            cardText = isolated.flags.text;
+            cardMarkers = isolated.flags.markers;
+            hasIg = isolated.flags.ig;
+            hasTt = isolated.flags.tt;
+            hasOther = isolated.flags.other;
+          }
+        }
+
+        // HARD FILTER 1: Any mention/icon of X/Twitter/YouTube/VK/etc. disqualifies this pause card.
+        if (hasOther) continue;
+
+        // Inspect short ancestor wrappers if icon/label sits just outside the inner alert box
+        var anc = card.parentElement;
+        var blockedByAncestor = false;
+        for (var ad = 0; ad < 3 && anc && anc !== document.body && anc !== document.documentElement; ad++) {
+          var ancTxt = (anc.innerText || '').replace(/\s+/g, ' ').trim();
+          if (ancTxt.length > 780 || multiNetworkHeaderRe.test(ancTxt) || stopExpandRe.test(ancTxt)) break;
+          var ancMarkers = collectElementMarkers(anc);
+          var ancOther = isOtherPlatformText(ancTxt) || nonIgNonTtIconRe.test(ancMarkers) || nonIgNonTtIconRe.test(ancTxt);
+          var ancIg = isInstagramText(ancTxt) || instagramIconRe.test(ancMarkers) || hasInstagramGradientIcon(anc);
+          var ancTt = isTikTokText(ancTxt) || tiktokIconRe.test(ancMarkers);
+          if (ancOther && !hasIg && !hasTt) {
+            blockedByAncestor = true;
+            break;
+          }
+          if (!hasIg && !hasTt && !ancOther) {
+            if (ancIg) hasIg = true;
+            if (ancTt) hasTt = true;
+          }
+          anc = anc.parentElement;
+        }
+        if (blockedByAncestor) continue;
+
+        var bannerPlatform = (hasIg && !hasTt) ? 'instagram' : (hasTt && !hasIg) ? 'tiktok' : '';
+        if (!bannerPlatform) continue;
+        if (wantedPlatform && bannerPlatform !== wantedPlatform) continue;
+
+        var parsedDur = extractDurationFromCard(card, cardText);
+        var secs = parsedDur.secs;
+        var durationSource = parsedDur.durationSource;
+        var durationText = parsedDur.durationText;
 
         if (secs <= 0) {
           secs = 120;

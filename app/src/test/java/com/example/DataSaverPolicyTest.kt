@@ -163,4 +163,59 @@ class DataSaverPolicyTest {
         assertEquals('N'.code.toByte(), bytes[2])
         assertEquals('G'.code.toByte(), bytes[3])
     }
+
+    @Test
+    fun bypassesDataSaverDuringInstagramSignupAndCaptchaButResumesOnTasks() {
+        val signupPages = listOf(
+            "https://www.instagram.com/accounts/emailsignup/",
+            "https://www.instagram.com/accounts/emailsignup/?next=%2F",
+            "https://www.instagram.com/accounts/registered/",
+            "https://www.instagram.com/consent/?flow=ig_new_user",
+            "https://www.instagram.com/challenge/?next=/",
+            "https://www.fbsbx.com/captcha/recaptcha/iframe/",
+            "https://www.google.com/recaptcha/api2/anchor?ar=1",
+            "https://www.gstatic.com/recaptcha/releases/abc/styles.css",
+            "https://newassets.hcaptcha.com/captcha/v1/demo/image.png",
+            "https://client-api.arkoselabs.com/fc/gc/",
+        )
+        for (page in signupPages) {
+            assertTrue("Expected signup/captcha bypass for $page", DataSaverPolicy.isLoginOrChallengeUrl(page))
+            assertEquals(
+                "Expected ALLOW for media on $page",
+                DataSaverAction.ALLOW,
+                DataSaverPolicy.evaluate(
+                    url = "https://scontent.cdninstagram.com/v/t51.2885-15/asset.jpg",
+                    isMainFrame = false,
+                    pageUrl = page,
+                    acceptHeader = "image/webp,*/*",
+                    policyEnabled = true,
+                ),
+            )
+            assertEquals(
+                "Expected isNormalInstagramTaskPage == false for $page",
+                false,
+                DataSaverPolicy.isNormalInstagramTaskPage(page),
+            )
+        }
+
+        val taskPages = listOf(
+            "https://www.instagram.com/someuser/",
+            "https://www.instagram.com/p/C8abc123/",
+            "https://www.instagram.com/reel/D1xyz456/",
+        )
+        for (page in taskPages) {
+            assertTrue("Expected isNormalInstagramTaskPage == true for $page", DataSaverPolicy.isNormalInstagramTaskPage(page))
+            assertEquals(
+                "Expected Data Saver active on $page",
+                DataSaverAction.BLOCK_IMAGE_PLACEHOLDER,
+                DataSaverPolicy.evaluate(
+                    url = "https://scontent.cdninstagram.com/v/t51.2885-15/photo.jpg",
+                    isMainFrame = false,
+                    pageUrl = page,
+                    acceptHeader = "image/webp,*/*",
+                    policyEnabled = true,
+                ),
+            )
+        }
+    }
 }

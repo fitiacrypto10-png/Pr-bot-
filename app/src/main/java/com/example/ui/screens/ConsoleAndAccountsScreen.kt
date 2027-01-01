@@ -217,14 +217,6 @@ fun ConsoleAndAccountsScreen(
                             connected = uiState.isInstagramConnected,
                             onReconnect = { onReconnectSite(SiteTarget.INSTAGRAM) },
                         )
-                        Spacer(Modifier.height(8.dp))
-                        AccountStatusRow(
-                            label = "TikTok",
-                            domain = "tiktok.com",
-                            accent = TikTokCyan,
-                            connected = uiState.isTiktokConnected,
-                            onReconnect = { onReconnectSite(SiteTarget.TIKTOK) },
-                        )
 
                         Spacer(Modifier.height(12.dp))
 
@@ -268,7 +260,7 @@ fun ConsoleAndAccountsScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Multi-compte avec cookies · ${uiState.activeBrowserSlot.shortLabel}",
+                                text = "Connexion avec cookies",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = TextPrimary,
                                 maxLines = 1,

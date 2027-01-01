@@ -1202,14 +1202,34 @@ class PythonApiClient(
                         if (n <= 0L) return null
                         return if (n < 1_000_000_000_000L) n * 1000L else n
                     }
-                    return try {
-                        java.time.Instant.parse(trimmed).toEpochMilli()
-                    } catch (_: Exception) {
-                        null
-                    }
+                    return parseIso8601Ms(trimmed)
                 }
                 else -> return null
             }
+        }
+
+        private fun parseIso8601Ms(value: String): Long? {
+            val normalized = value
+                .replace(Regex("""(\.\d{3})\d+"""), "$1")
+                .replace(Regex("""([+-]\d{2}):(\d{2})$"""), "$1$2")
+            val patterns = arrayOf(
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+                "yyyy-MM-dd'T'HH:mm:ssZ",
+            )
+            for (pattern in patterns) {
+                try {
+                    val sdf = java.text.SimpleDateFormat(pattern, java.util.Locale.US)
+                    sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    sdf.isLenient = false
+                    val date = sdf.parse(normalized)
+                    if (date != null) return date.time
+                } catch (_: Exception) {
+                    // Try next pattern
+                }
+            }
+            return null
         }
 
         fun mergeSetCookies(existingHeader: String, setCookieHeaders: List<String>): String {

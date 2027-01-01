@@ -682,7 +682,7 @@ fun BrowserWorkspace(
         SiteTarget.TIKTOK -> TikTokCyan
     }
     val availableSites = remember {
-        listOf(SiteTarget.PR_SOCIAL, SiteTarget.INSTAGRAM, SiteTarget.TIKTOK)
+        listOf(SiteTarget.PR_SOCIAL, SiteTarget.INSTAGRAM)
     }
     val matchingQuickScripts = remember(scripts, activeSite) {
         scripts.filter { it.isEnabled && ScriptTarget.fromKey(it.targetSite).matches(activeSite) }
@@ -1420,16 +1420,6 @@ fun BrowserWorkspace(
                             showMenuSheet = false
                         },
                     )
-                    SiteSwitchPill(
-                        label = "TikTok",
-                        accent = TikTokCyan,
-                        selected = activeSite == SiteTarget.TIKTOK,
-                        modifier = Modifier.weight(1f).testTag("menu_tab_tiktok"),
-                        onClick = {
-                            onSelectSite(SiteTarget.TIKTOK)
-                            showMenuSheet = false
-                        },
-                    )
                 }
 
                 // Compact PR SRY Control Card
@@ -1582,7 +1572,7 @@ fun BrowserWorkspace(
                     }
                 }
 
-                // Multi-browser simultaneous card + Rapid Engine / DOM-pause toggle
+                // Rapid Engine switch
                 Surface(
                     color = ObsidianSurfaceElevated,
                     shape = RoundedCornerShape(14.dp),
@@ -1592,141 +1582,40 @@ fun BrowserWorkspace(
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Bolt,
-                                contentDescription = null,
-                                tint = if (uiState.useRapidJsonEngine) EmeraldPrimary else TextSecondary,
-                                modifier = Modifier.size(20.dp),
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = if (uiState.useRapidJsonEngine) EmeraldPrimary else TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Moteur rapide (JSON)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
                             )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Principal : Scripts · Multi : Python + Scripts",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = TextPrimary,
-                                )
-                                Text(
-                                    text = "Les navigateurs 1 & 2 utilisent Python (lien & vérif) + tes scripts IG isolés.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = EmeraldText,
-                                )
-                            }
-                            Switch(
-                                checked = uiState.useRapidJsonEngine,
-                                onCheckedChange = onToggleRapidJsonEngine,
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = EmeraldOnPrimary,
-                                    checkedTrackColor = EmeraldPrimary,
-                                ),
-                                modifier = Modifier.testTag("menu_rapid_engine_switch"),
+                            Text(
+                                text = "Recherche et validation rapides avec vos scripts.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = EmeraldText,
                             )
                         }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                                BrowserSlot.entries.forEach { slot ->
-                                    val isLockedSlot = com.example.ui.MainViewModel.MULTI_ACCOUNT_LOCKED && slot.isTemporary
-                                    val isRunningSlot = !isLockedSlot && uiState.runningSlots.contains(slot)
-                                    val isReadySlot = !isLockedSlot && uiState.readySlots.contains(slot)
-                                    val count = uiState.slotRunnerStates[slot]?.completedInSession ?: 0
-                                    Surface(
-                                        color = when {
-                                            isRunningSlot -> EmeraldContainer
-                                            isLockedSlot -> RoyaleGoldContainer.copy(alpha = 0.22f)
-                                            else -> ObsidianBg
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            when {
-                                                isRunningSlot -> EmeraldPrimary
-                                                isLockedSlot -> RoyaleGold.copy(alpha = 0.48f)
-                                                else -> ObsidianBorder
-                                            },
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable(enabled = isLockedSlot || isReadySlot || isRunningSlot) {
-                                                onToggleSlotRunner(slot)
-                                            }
-                                            .testTag("menu_slot_toggle_${slot.id.lowercase()}"),
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.fillMaxSize(),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center,
-                                        ) {
-                                            Text(
-                                                text = slot.shortLabel.replace("Navigateur ", "Nav "),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = when {
-                                                    isRunningSlot -> EmeraldText
-                                                    isLockedSlot -> RoyaleGoldBright
-                                                    else -> TextPrimary
-                                                },
-                                                maxLines = 1,
-                                            )
-                                            Text(
-                                                text = when {
-                                                    isLockedSlot -> "Bientôt"
-                                                    isRunningSlot -> "Actif · $count"
-                                                    isReadySlot -> "Lancer"
-                                                    else -> "Vide"
-                                                },
-                                                fontFamily = JetBrainsMonoFontFamily,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = when {
-                                                    isRunningSlot -> EmeraldPrimary
-                                                    isLockedSlot -> RoyaleGold
-                                                    else -> TextTertiary
-                                                },
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            if (!com.example.ui.MainViewModel.MULTI_ACCOUNT_LOCKED && uiState.readySlots.size > 1) {
-                                OutlinedButton(
-                                    onClick = {
-                                        showMenuSheet = false
-                                        onStartAllSlots()
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.65f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("menu_start_all_slots_button"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.PlayArrow,
-                                        contentDescription = null,
-                                        tint = EmeraldPrimary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = "Tout lancer en parallèle (${uiState.readySlots.size}/3)",
-                                        color = EmeraldText,
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                }
-                            }
+                        Switch(
+                            checked = uiState.useRapidJsonEngine,
+                            onCheckedChange = onToggleRapidJsonEngine,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = EmeraldOnPrimary,
+                                checkedTrackColor = EmeraldPrimary,
+                            ),
+                            modifier = Modifier.testTag("menu_rapid_engine_switch"),
+                        )
                     }
                 }
 
@@ -2078,7 +1967,7 @@ fun BrowserWorkspace(
                     }
                 }
 
-                // Cookie multi-account import/export & 1-tap switcher
+                // Direct cookie login / import / export
                 OutlinedButton(
                     onClick = {
                         showMenuSheet = false
@@ -2091,20 +1980,15 @@ fun BrowserWorkspace(
                         .height(48.dp)
                         .testTag("menu_cookie_manager_button"),
                 ) {
-                    val multiLocked = com.example.ui.MainViewModel.MULTI_ACCOUNT_LOCKED
                     Icon(
-                        imageVector = if (multiLocked) Icons.Filled.Lock else Icons.Filled.Key,
+                        imageVector = Icons.Filled.Key,
                         contentDescription = null,
                         tint = RoyaleGoldBright,
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (multiLocked) {
-                            "Multi-compte · Bientôt"
-                        } else {
-                            "Multi-compte avec cookies · ${uiState.activeBrowserSlot.shortLabel}"
-                        },
+                        text = "Connexion avec cookies",
                         color = TextPrimary,
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,

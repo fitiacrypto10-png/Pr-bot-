@@ -3,7 +3,6 @@ package com.example.browser
 import android.net.Uri
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
-import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
@@ -29,7 +28,7 @@ object DataSaverPolicy {
 
     // Minimal valid 1x1 transparent PNG (67 bytes) so blocked <img> tags never trigger JS onerror retry loops.
     internal val TRANSPARENT_PNG_BYTES: ByteArray by lazy {
-        Base64.getDecoder().decode(
+        Base64Compat.decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
         )
     }
@@ -47,8 +46,19 @@ object DataSaverPolicy {
     )
 
     private val LOGIN_OR_CHALLENGE_RE = Regex(
-        """/(?:accounts/login|accounts/signup|accounts/password|challenge|checkpoint|two_factor|security|captcha|recaptcha|hcaptcha|arkose)|login\b|captcha|recaptcha|hcaptcha|arkose|challenges\.cloudflare|secsdk|verifycenter|puzzle""",
+        """/(?:accounts/(?:login|signup|emailsignup|registered|password|suspended|disabled|confirm|verify|onetap|birthday|username)|consent|privacy/checks|terms|legal|challenge|checkpoint|two_factor|security|captcha|recaptcha|hcaptcha|arkose|funcaptcha|turnstile|human_verification|verifycenter)(?:/|$|[?#])|(?:^|[./?&=-])(?:emailsignup|captcha|recaptcha|hcaptcha|arkose|funcaptcha|turnstile|secsdk|verifycenter|puzzle|integrity|attestation)(?:[./?&=-]|$)|(?:^|[./])(?:challenges\.cloudflare\.com|hcaptcha\.com|arkoselabs\.com|funcaptcha\.com|fbsbx\.com)(?:/|$|:)|(?:google\.com|recaptcha\.net|gstatic\.com)/recaptcha""",
         RegexOption.IGNORE_CASE,
+    )
+
+    private val IG_SIGNUP_OR_AUTH_PATH_RE = Regex(
+        """^/(?:accounts|consent|privacy|terms|legal|web/fxcal|challenge|checkpoint|two_factor|suspended|disabled|captcha|security|verifycenter)(?:/|$|[?#])""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val IG_RESERVED_ROOT_PATHS = setOf(
+        "accounts", "consent", "privacy", "terms", "legal", "challenge", "checkpoint",
+        "two_factor", "suspended", "disabled", "captcha", "security", "verifycenter",
+        "about", "help", "support", "emails", "download", "api", "graphql", "ajax",
     )
 
     private val TRACKING_RE = Regex(
@@ -130,6 +140,29 @@ object DataSaverPolicy {
     fun isLoginOrChallengeUrl(rawUrl: String?): Boolean {
         if (rawUrl.isNullOrBlank()) return false
         return LOGIN_OR_CHALLENGE_RE.containsMatchIn(rawUrl)
+    }
+
+    /**
+     * Returns true only when [rawUrl] is a normal Instagram task/browsing page (profile, post,
+     * reel, story, explore) and NOT an auth, signup, consent, challenge, or captcha flow.
+     */
+    fun isNormalInstagramTaskPage(rawUrl: String?): Boolean {
+        if (rawUrl.isNullOrBlank()) return false
+        val lower = rawUrl.lowercase(Locale.US)
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return false
+        val host = extractHost(lower)
+        if (host != "instagram.com" && host != "www.instagram.com" && host != "m.instagram.com") {
+            return false
+        }
+        if (isLoginOrChallengeUrl(lower)) return false
+        val path = lower.substringAfter("://", "").substringAfter('/', "").let { "/$it" }
+            .substringBefore('?')
+            .substringBefore('#')
+        if (path == "/" || path.isBlank()) return false
+        if (IG_SIGNUP_OR_AUTH_PATH_RE.containsMatchIn(path)) return false
+        val firstSegment = path.trim('/').substringBefore('/')
+        if (firstSegment.isEmpty() || firstSegment in IG_RESERVED_ROOT_PATHS) return false
+        return true
     }
 
     /**
