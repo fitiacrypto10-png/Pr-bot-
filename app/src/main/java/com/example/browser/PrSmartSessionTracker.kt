@@ -72,6 +72,12 @@ class PrSmartSessionTracker {
     fun isIgShieldActive(nowMs: Long = System.currentTimeMillis()): Boolean =
         igShieldRemainingSeconds(nowMs) > 0
 
+    fun clearIgShield() {
+        igShieldUntilMs = 0L
+        igShieldReason = ""
+        pendingIgAlerts.set(null)
+    }
+
     fun pauseFollowsForReview(
         nowMs: Long = System.currentTimeMillis(),
         durationSeconds: Int = FOLLOW_REVIEW_PAUSE_SECONDS,
@@ -196,14 +202,46 @@ object WebViewApiHooks {
   if (window.__pbIgHookInstalled) return;
   window.__pbIgHookInstalled = 1;
   var sigRe = /(feedback_required|checkpoint_required|challenge_required|sentry_block_restriction|action_blocked)/i;
+  var manualReviewRe = /(examiner manuellement|manuellement (?:leurs|ses) abonn[ée]s|doit (?:valider|approuver|examiner|accepter)|doivent (?:valider|approuver|examiner|accepter)|valider votre demande|approuver votre demande|accepter votre demande|demande (?:d['’]abonnement|de suivi) (?:envoy[ée]e|en attente)|en attente d['’](?:approbation|validation)|certains comptes pr[ée]f[èe]rent|ce compte pr[ée]f[èe]re|dites-nous si vous pensez|dites-le-nous|manually review followers|some accounts prefer to|certain accounts prefer to|follow request sent|request to follow|pending approval|must approve your|needs to approve your|review this account before following|examiner ce compte avant de vous abonner|flag(?:ged)? for review|marqu[ée] pour examen)/i;
+  var hardBlockRe = /(checkpoint_required|challenge_required|sentry_block_restriction)/i;
+  var actionUrlRe = /\/(?:friendships|likes|web\/friendships|web\/likes|challenge|checkpoint)(?:\/|$)/i;
+  var noiseUrlRe = /(?:logging|\/ajax\/bz|falco|metrics|rsrc\.php|cdninstagram|fbcdn)/i;
   function flagBlock(kind, status){
     window.__pbIgBlockFlag = { kind: String(kind || 'rate'), status: Number(status || 0), ts: Date.now() };
   }
-  function inspectText(txt, status){
-    if (Number(status) === 429) { flagBlock('http_429', 429); return; }
-    if (!txt || typeof txt !== 'string') return;
+  function isRealBlockPayload(txt, status){
+    if (!txt || typeof txt !== 'string') return '';
+    // Instagram's per-profile manual follower review popup sometimes rides inside a feedback_required JSON wrapper
+    if (manualReviewRe.test(txt) && !hardBlockRe.test(txt)) return '';
     var m = txt.match(sigRe);
-    if (m && m[1]) flagBlock(m[1].toLowerCase(), status);
+    if (!m || !m[1]) return '';
+    // HTTP 4xx/5xx with explicit block signature is always real
+    if (Number(status) >= 400) return m[1].toLowerCase();
+    // On HTTP 200 OK, ignore schema/enum/config payloads — require explicit Instagram failure fields!
+    var trimmed = txt.trim();
+    if (trimmed.charAt(0) === '{') {
+      try {
+        var obj = JSON.parse(trimmed);
+        var failed = obj && (obj.status === 'fail' || obj.spam === true || !!obj.checkpoint_url || !!obj.feedback_title);
+        if (failed) return m[1].toLowerCase();
+        var errField = obj && (obj.error_type || obj.message || obj.feedback_message || '');
+        if (typeof errField === 'string' && sigRe.test(errField)) return errField.match(sigRe)[1].toLowerCase();
+        return '';
+      } catch(e) {}
+    }
+    if (/"status"\s*:\s*"fail"|"feedback_title"\s*:|"checkpoint_url"\s*:|"error_type"\s*:\s*"(?:feedback_required|checkpoint_required|challenge_required|sentry_block_restriction|action_blocked)"/i.test(txt)) {
+      return m[1].toLowerCase();
+    }
+    return '';
+  }
+  function inspectText(txt, status, url){
+    if (noiseUrlRe.test(String(url || ''))) return;
+    if (Number(status) === 429) {
+      if (actionUrlRe.test(String(url || ''))) flagBlock('http_429', 429);
+      return;
+    }
+    var realKind = isRealBlockPayload(txt, status);
+    if (realKind) flagBlock(realKind, status);
   }
   if (typeof window.fetch === 'function') {
     var origFetch = window.fetch;
@@ -211,10 +249,11 @@ object WebViewApiHooks {
       return origFetch.apply(this, arguments).then(function(res){
         try {
           var url = (res && res.url) ? String(res.url) : '';
-          if (res && (res.status === 429 || /\/api\/|\/graphql|accounts\//i.test(url))) {
-            if (res.status === 429) flagBlock('http_429', 429);
-            else if (res.clone) {
-              res.clone().text().then(function(t){ inspectText(t, res.status); }).catch(function(){});
+          if (res && !noiseUrlRe.test(url) && (res.status === 429 || /\/api\/|\/graphql|accounts\//i.test(url))) {
+            if (res.status === 429) {
+              if (actionUrlRe.test(url)) flagBlock('http_429', 429);
+            } else if (res.clone) {
+              res.clone().text().then(function(t){ inspectText(t, res.status, url); }).catch(function(){});
             }
           }
         } catch(e){}
@@ -233,9 +272,12 @@ object WebViewApiHooks {
       this.addEventListener('load', function(){
         try {
           var u = this.__pbUrl || '';
-          if (this.status === 429 || /\/api\/|\/graphql|accounts\//i.test(u)) {
-            if (this.status === 429) flagBlock('http_429', 429);
-            else inspectText(typeof this.responseText === 'string' ? this.responseText.slice(0, 1500) : '', this.status);
+          if (!noiseUrlRe.test(u) && (this.status === 429 || /\/api\/|\/graphql|accounts\//i.test(u))) {
+            if (this.status === 429) {
+              if (actionUrlRe.test(u)) flagBlock('http_429', 429);
+            } else {
+              inspectText(typeof this.responseText === 'string' ? this.responseText.slice(0, 2000) : '', this.status, u);
+            }
           }
         } catch(e){}
       });

@@ -48,9 +48,51 @@
     var body = document.body ? document.body.innerText : '';
     var apiFlag = (window.__pbIgBlockFlag && (Date.now() - (window.__pbIgBlockFlag.ts || 0)) < 180000) ? window.__pbIgBlockFlag : null;
     if (apiFlag) window.__pbIgBlockFlag = null;
-    var shieldMatch = body.match(/(feedback_required|checkpoint_required|challenge_required|sentry_block_restriction|comportement inhabituel|suspicious login|confirmer qu.?il s.?agit bien de vous|votre compte a [ée]t[ée] bloqu[ée])/i);
-    var blockKind = apiFlag ? String(apiFlag.kind || 'rate') : (shieldMatch ? shieldMatch[1].toLowerCase() : '');
-    var rate = !!apiFlag || !!shieldMatch || /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Please wait a few minutes/i.test(body);
+    var pathNow = (typeof location !== 'undefined' && location.pathname) ? location.pathname : '';
+    var onChallengeUrl = /\/(?:challenge|checkpoint|accounts\/suspended)(?:\/|$)/i.test(pathNow);
+    var manualReviewRe = /(examiner manuellement|manuellement (?:leurs|ses) abonn[ée]s|doit (?:valider|approuver|examiner|accepter)|doivent (?:valider|approuver|examiner|accepter)|valider votre demande|approuver votre demande|accepter votre demande|demande (?:d['’]abonnement|de suivi) (?:envoy[ée]e|en attente)|en attente d['’](?:approbation|validation)|certains comptes pr[ée]f[èe]rent|ce compte pr[ée]f[èe]re|dites-nous si vous pensez|dites-le-nous|manually review followers|some accounts prefer to|certain accounts prefer to|follow request sent|request to follow|pending approval|must approve your|needs to approve your|review this account before following|examiner ce compte avant de vous abonner|flag(?:ged)? for review|marqu[ée] pour examen)/i;
+    var reviewBtnRe = /^(OK|D['’]accord|Compris|Got it|Suivre quand m[êe]me|Follow anyway|Confirmer|Confirm|Continuer|Continue|Fermer|Close)$/i;
+    var alertText = '';
+    var reviewDialog = null;
+    var dialogs = document.querySelectorAll('[role="dialog"], [role="alert"], [aria-modal="true"]');
+    for (var di = 0; di < dialogs.length; di++) {
+      if (!vis(dialogs[di])) continue;
+      var dTxt = dialogs[di].innerText || '';
+      if (manualReviewRe.test(dTxt)) {
+        reviewDialog = dialogs[di];
+      } else {
+        alertText += ' ' + dTxt;
+      }
+    }
+    if (reviewDialog && apiFlag && !/(checkpoint|challenge|sentry)/i.test(String(apiFlag.kind || ''))) {
+      apiFlag = null;
+    }
+    if (reviewDialog && !onChallengeUrl) {
+      var rBtns = reviewDialog.querySelectorAll('button, [role="button"], a[role="button"]');
+      var clickedReview = false;
+      for (var rb = 0; rb < rBtns.length; rb++) {
+        if (!vis(rBtns[rb])) continue;
+        var rbt = (rBtns[rb].innerText || rBtns[rb].textContent || rBtns[rb].getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+        if (reviewBtnRe.test(rbt)) {
+          safeClick(rBtns[rb]);
+          clickedReview = true;
+          break;
+        }
+      }
+      if (clickedReview) {
+        window.__pbLastReviewDialogTs = Date.now();
+        return JSON.stringify({ r: 'review_dismissed', rate: false, blockKind: '' });
+      }
+      return JSON.stringify({ r: 'review_required', rate: false, blockKind: '' });
+    }
+    var shieldTextRe = /(feedback_required|checkpoint_required|challenge_required|sentry_block_restriction|comportement inhabituel|suspicious login|confirmer qu.?il s.?agit bien de vous|votre compte a [ée]t[ée] bloqu[ée])/i;
+    var blockPhraseRe = /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Please wait a few minutes/i;
+    var shieldMatch = (onChallengeUrl ? body : alertText).match(shieldTextRe);
+    var hasDialogBlock = alertText && blockPhraseRe.test(alertText);
+    var blockKind = apiFlag
+      ? String(apiFlag.kind || 'rate')
+      : (onChallengeUrl ? 'checkpoint_required' : (shieldMatch ? shieldMatch[1].toLowerCase() : (hasDialogBlock ? 'action_blocked' : '')));
+    var rate = !!apiFlag || onChallengeUrl || !!shieldMatch || !!hasDialogBlock;
     var ageRestricted = /profil\s+restreint|compte\s+restreint|contenu\s+restreint|restriction\s+d['’][âa]ge|limite\s+d['’][âa]ge|vous\s+devez\s+avoir\s+(?:au\s+moins|plus\s+de)\s+\d+\s*ans|vous\s+devez\s+[êe]tre\s+[âa]g[ée]e?\s+d['’]au\s+moins\s+\d+\s*ans|r[ée]serv[ée]\s+aux\s+personnes\s+de\s+\d+\s*ans|restricted\s+profile|restricted\s+account|age[\s-]?restricted|you\s+must\s+be\s+(?:at\s+least\s+|over\s+)?\d+(?:\s+years?\s+old|\+)?\s*(?:or\s+older\s+)?to\s+(?:see|view|access)\s+this\s+(?:profile|account|post|page|content)|content\s+unavailable\s+in\s+your/i.test(body);
     var pageUnavailable = /Cette page n['’]est malheureusement pas disponible|Sorry, this page isn['’]t available|The link you followed may be broken|Page introuvable|Lien cass[ée]|compte\s+(?:d[ée]sactiv[ée]|suspendu)|account\s+(?:suspended|disabled|deleted)/i.test(body);
 

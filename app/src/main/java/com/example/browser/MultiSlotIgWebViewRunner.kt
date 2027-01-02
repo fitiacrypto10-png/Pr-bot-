@@ -181,15 +181,15 @@ class MultiSlotIgWebViewRunner(
             )
         }
         if (rateLimited) {
-            val blockKind = actionRes?.optString("blockKind", "feedback_required")
-                .orEmpty()
-                .ifBlank { "feedback_required" }
-            return MultiSlotIgScriptResult(
-                outcome = AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED,
-                detail = "Limite Instagram ($blockKind) détectée dans ${slot.shortLabel}",
-                blockKind = blockKind,
-                updatedIgCookie = freshCookie,
-            )
+            val blockKind = actionRes?.optString("blockKind", "").orEmpty().trim()
+            if (blockKind.isNotBlank()) {
+                return MultiSlotIgScriptResult(
+                    outcome = AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED,
+                    detail = "Limite Instagram ($blockKind) détectée dans ${slot.shortLabel}",
+                    blockKind = blockKind,
+                    updatedIgCookie = freshCookie,
+                )
+            }
         }
 
         return when (actionCode) {
@@ -217,6 +217,23 @@ class MultiSlotIgWebViewRunner(
                     detail = if (reason == "restricted") "Profil IG restreint" else "Page IG introuvable/supprimée",
                     updatedIgCookie = freshCookie,
                 )
+            }
+            "review_dismissed", "review_required" -> {
+                delay(400L)
+                val afterReview = evalScriptJson(wv, stateScript)
+                if (afterReview?.optString("r") == "following") {
+                    MultiSlotIgScriptResult(
+                        outcome = AutoTaskEngine.HybridIgFallbackOutcome.SUCCESS,
+                        detail = "Popup de validation fermée (OK) — abonnement confirmé (${slot.shortLabel})",
+                        updatedIgCookie = readLiveCookie(slot),
+                    )
+                } else {
+                    MultiSlotIgScriptResult(
+                        outcome = AutoTaskEngine.HybridIgFallbackOutcome.UNAVAILABLE,
+                        detail = "Profil IG exigeant une validation manuelle (popup OK fermée)",
+                        updatedIgCookie = readLiveCookie(slot),
+                    )
+                }
             }
             "already" -> {
                 MultiSlotIgScriptResult(
@@ -247,14 +264,15 @@ class MultiSlotIgWebViewRunner(
                     delay(600L)
                     var confirmRes = evalScriptJson(wv, stateScript)
                     if (confirmRes?.optBoolean("rate", false) == true) {
-                        val blockKind = confirmRes.optString("blockKind", "feedback_required")
-                            .ifBlank { "feedback_required" }
-                        return MultiSlotIgScriptResult(
-                            outcome = AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED,
-                            detail = "Limite Instagram ($blockKind) après J'aime",
-                            blockKind = blockKind,
-                            updatedIgCookie = readLiveCookie(slot),
-                        )
+                        val blockKind = confirmRes.optString("blockKind", "").trim()
+                        if (blockKind.isNotBlank()) {
+                            return MultiSlotIgScriptResult(
+                                outcome = AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED,
+                                detail = "Limite Instagram ($blockKind) après J'aime",
+                                blockKind = blockKind,
+                                updatedIgCookie = readLiveCookie(slot),
+                            )
+                        }
                     }
                     var confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
                     if (confirmedState != expectedConfirmed) {
@@ -319,14 +337,15 @@ class MultiSlotIgWebViewRunner(
             for (poll in 1..timings.maxConfirmPolls) {
                 val stateRes = evalScriptJson(wv, stateScript)
                 if (stateRes?.optBoolean("rate", false) == true) {
-                    val blockKind = stateRes.optString("blockKind", "feedback_required")
-                        .ifBlank { "feedback_required" }
-                    return MultiSlotIgScriptResult(
-                        outcome = AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED,
-                        detail = "Limite Instagram ($blockKind) dans ${slot.shortLabel}",
-                        blockKind = blockKind,
-                        updatedIgCookie = readLiveCookie(slot),
-                    )
+                    val blockKind = stateRes.optString("blockKind", "").trim()
+                    if (blockKind.isNotBlank()) {
+                        return MultiSlotIgScriptResult(
+                            outcome = AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED,
+                            detail = "Limite Instagram ($blockKind) dans ${slot.shortLabel}",
+                            blockKind = blockKind,
+                            updatedIgCookie = readLiveCookie(slot),
+                        )
+                    }
                 }
                 when (stateRes?.optString("r", "unknown") ?: "unknown") {
                     "following" -> {
@@ -336,6 +355,19 @@ class MultiSlotIgWebViewRunner(
                     "follow" -> {
                         revertedToBlue = true
                         break
+                    }
+                    "review_dismissed", "review_required" -> {
+                        delay(400L)
+                        val afterReview = evalScriptJson(wv, stateScript)
+                        if (afterReview?.optString("r") == "following") {
+                            sawFollowing = true
+                            break
+                        }
+                        return MultiSlotIgScriptResult(
+                            outcome = AutoTaskEngine.HybridIgFallbackOutcome.UNAVAILABLE,
+                            detail = "Profil IG exigeant une validation manuelle (popup OK fermée)",
+                            updatedIgCookie = readLiveCookie(slot),
+                        )
                     }
                     else -> delay(timings.pollIntervalMs)
                 }
@@ -348,14 +380,15 @@ class MultiSlotIgWebViewRunner(
                 for (stabilityPoll in 1..3) {
                     val recheck = evalScriptJson(wv, stateScript)
                     if (recheck?.optBoolean("rate", false) == true) {
-                        val blockKind = recheck.optString("blockKind", "feedback_required")
-                            .ifBlank { "feedback_required" }
-                        return MultiSlotIgScriptResult(
-                            outcome = AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED,
-                            detail = "Limite Instagram ($blockKind) dans ${slot.shortLabel}",
-                            blockKind = blockKind,
-                            updatedIgCookie = readLiveCookie(slot),
-                        )
+                        val blockKind = recheck.optString("blockKind", "").trim()
+                        if (blockKind.isNotBlank()) {
+                            return MultiSlotIgScriptResult(
+                                outcome = AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED,
+                                detail = "Limite Instagram ($blockKind) dans ${slot.shortLabel}",
+                                blockKind = blockKind,
+                                updatedIgCookie = readLiveCookie(slot),
+                            )
+                        }
                     }
                     when (recheck?.optString("r", "unknown") ?: "unknown") {
                         "following" -> {
@@ -387,16 +420,33 @@ class MultiSlotIgWebViewRunner(
                 delay(timings.retryCooldownMs)
                 val retryRes = evalScriptJson(wv, actionScript)
                 if (retryRes?.optBoolean("rate", false) == true) {
-                    val blockKind = retryRes.optString("blockKind", "feedback_required")
-                        .ifBlank { "feedback_required" }
-                    return MultiSlotIgScriptResult(
-                        outcome = AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED,
-                        detail = "Limite Instagram ($blockKind) dans ${slot.shortLabel}",
-                        blockKind = blockKind,
-                        updatedIgCookie = readLiveCookie(slot),
-                    )
+                    val blockKind = retryRes.optString("blockKind", "").trim()
+                    if (blockKind.isNotBlank()) {
+                        return MultiSlotIgScriptResult(
+                            outcome = AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED,
+                            detail = "Limite Instagram ($blockKind) dans ${slot.shortLabel}",
+                            blockKind = blockKind,
+                            updatedIgCookie = readLiveCookie(slot),
+                        )
+                    }
                 }
                 when (retryRes?.optString("r", "notfound") ?: "notfound") {
+                    "review_dismissed", "review_required" -> {
+                        delay(400L)
+                        val afterReview = evalScriptJson(wv, stateScript)
+                        if (afterReview?.optString("r") == "following") {
+                            return MultiSlotIgScriptResult(
+                                outcome = AutoTaskEngine.HybridIgFallbackOutcome.SUCCESS,
+                                detail = "Popup de validation fermée (OK) — suivi confirmé (${slot.shortLabel})",
+                                updatedIgCookie = readLiveCookie(slot),
+                            )
+                        }
+                        return MultiSlotIgScriptResult(
+                            outcome = AutoTaskEngine.HybridIgFallbackOutcome.UNAVAILABLE,
+                            detail = "Profil IG exigeant une validation manuelle (popup OK fermée)",
+                            updatedIgCookie = readLiveCookie(slot),
+                        )
+                    }
                     "already" -> {
                         delay(timings.stabilityCheckDelayMs.coerceAtMost(1_500L))
                         val finalCheck = evalScriptJson(wv, stateScript)
@@ -427,8 +477,8 @@ class MultiSlotIgWebViewRunner(
             }
         }
         return MultiSlotIgScriptResult(
-            outcome = AutoTaskEngine.HybridIgFallbackOutcome.FAILED,
-            detail = "Suivi non confirmé après ${timings.maxFollowAttempts} tentatives (${slot.shortLabel})",
+            outcome = AutoTaskEngine.HybridIgFallbackOutcome.UNAVAILABLE,
+            detail = "Bouton Suivre refusé après ${timings.maxFollowAttempts} tentatives (${slot.shortLabel}) — tâche annulée",
             updatedIgCookie = readLiveCookie(slot),
         )
     }

@@ -447,37 +447,6 @@ fun ConnectionGateScreen(
                     )
                 }
 
-                Spacer(Modifier.height(8.dp))
-
-                // Multi-Process Isolated Browsers (:wb1–:wb4, including Principal)
-                OutlinedButton(
-                    onClick = onOpenMultiProcessSheet,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.55f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = EmeraldContainer.copy(alpha = 0.25f),
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("gate_multiprocess_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Layers,
-                        contentDescription = null,
-                        tint = EmeraldText,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Multi-Comptes isolés (:wb1–:wb4)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = EmeraldText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
                 Spacer(Modifier.height(12.dp))
 
                 // Visible Floating Bubble Activation Card right from first launch (never buried in 3-dot menu)

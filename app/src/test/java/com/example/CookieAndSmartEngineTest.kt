@@ -148,4 +148,59 @@ class CookieAndSmartEngineTest {
         assertFalse(afterClear[BrowserSlot.MULTI_1]?.hasAnyData == true)
         assertTrue(afterClear[BrowserSlot.MULTI_2]?.isPrConnected == true)
     }
+
+    @Test
+    fun ignoresFalsePositiveInstagramRateLimits() {
+        val tracker = PrSmartSessionTracker()
+        tracker.engageIgShield("http_429", nowMs = 1_000L)
+        assertTrue(tracker.isIgShieldActive(1_000L))
+        tracker.clearIgShield()
+        assertFalse(tracker.isIgShieldActive(1_000L))
+        assertEquals("", tracker.igShieldReason)
+
+        // Subresource / telemetry / CDN 429s must NOT trigger Instagram shield
+        assertFalse(com.example.browser.RestrictedWebViewFactory.isActionCriticalInstagram429(false, "https://www.instagram.com/logging_client_events"))
+        assertFalse(com.example.browser.RestrictedWebViewFactory.isActionCriticalInstagram429(false, "https://www.instagram.com/ajax/bz?foo=1"))
+        assertFalse(com.example.browser.RestrictedWebViewFactory.isActionCriticalInstagram429(false, "https://static.cdninstagram.com/rsrc.php/abc.js"))
+        assertFalse(com.example.browser.RestrictedWebViewFactory.isActionCriticalInstagram429(false, "https://www.instagram.com/graphql/query/?doc_id=123"))
+
+        // Real main-frame or write/action endpoint 429s MUST still trigger shield
+        assertTrue(com.example.browser.RestrictedWebViewFactory.isActionCriticalInstagram429(true, "https://www.instagram.com/someuser/"))
+        assertTrue(com.example.browser.RestrictedWebViewFactory.isActionCriticalInstagram429(false, "https://www.instagram.com/api/v1/friendships/create/123/"))
+        assertTrue(com.example.browser.RestrictedWebViewFactory.isActionCriticalInstagram429(false, "https://www.instagram.com/api/v1/web/likes/456/like/"))
+        assertTrue(com.example.browser.RestrictedWebViewFactory.isActionCriticalInstagram429(false, "https://www.instagram.com/challenge/action/"))
+
+        assertTrue(WebViewApiHooks.IG_SHIELD_HOOK_JS.contains("isRealBlockPayload"))
+        assertTrue(WebViewApiHooks.IG_SHIELD_HOOK_JS.contains("noiseUrlRe"))
+
+        val ctx = RuntimeEnvironment.getApplication()
+        for (name in listOf("auto_ig_follow.js", "ig_like.js", "auto_ig_state.js", "ig_like_state.js", "auto_ig_warmup.js")) {
+            val src = ctx.assets.open("scripts/$name").bufferedReader().use { it.readText() }
+            assertTrue("$name must scope block phrases to dialogs/challenge URLs", src.contains("onChallengeUrl") && src.contains("hasDialogBlock"))
+        }
+    }
+
+    @Test
+    fun handlesManualFollowReviewDialogWithoutTriggeringLimit() {
+        val frDialog = "La personne que vous suivez doit valider votre demande de suivre."
+        val enDialog = "Some accounts prefer to manually review followers even when they're public. Let us know if you think we made a mistake."
+        val realBlock = "Action Blocked. Try again later. We restrict certain activity to protect our community."
+
+        assertTrue(com.example.browser.PythonApiClient.MANUAL_FOLLOW_REVIEW_REGEX.containsMatchIn(frDialog))
+        assertTrue(com.example.browser.PythonApiClient.MANUAL_FOLLOW_REVIEW_REGEX.containsMatchIn(enDialog))
+        assertFalse(com.example.browser.PythonApiClient.MANUAL_FOLLOW_REVIEW_REGEX.containsMatchIn(realBlock))
+
+        assertTrue(WebViewApiHooks.IG_SHIELD_HOOK_JS.contains("manualReviewRe"))
+        assertTrue(WebViewApiHooks.IG_SHIELD_HOOK_JS.contains("hardBlockRe"))
+
+        val ctx = RuntimeEnvironment.getApplication()
+        for (name in listOf("auto_ig_follow.js", "auto_ig_state.js")) {
+            val src = ctx.assets.open("scripts/$name").bufferedReader().use { it.readText() }
+            assertTrue("$name must auto-dismiss manual review dialogs", src.contains("manualReviewRe") && src.contains("review_dismissed"))
+        }
+        for (name in listOf("ig_like.js", "ig_like_state.js", "auto_ig_warmup.js")) {
+            val src = ctx.assets.open("scripts/$name").bufferedReader().use { it.readText() }
+            assertTrue("$name must ignore manual review dialogs in alertText", src.contains("manualReviewRe"))
+        }
+    }
 }

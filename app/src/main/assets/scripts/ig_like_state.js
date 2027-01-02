@@ -38,9 +38,22 @@
     var body = document.body ? document.body.innerText : '';
     var apiFlag = (window.__pbIgBlockFlag && (Date.now() - (window.__pbIgBlockFlag.ts || 0)) < 180000) ? window.__pbIgBlockFlag : null;
     if (apiFlag) window.__pbIgBlockFlag = null;
-    var shieldMatch = body.match(/(feedback_required|checkpoint_required|challenge_required|sentry_block_restriction)/i);
-    var blockKind = apiFlag ? String(apiFlag.kind || 'rate') : (shieldMatch ? shieldMatch[1].toLowerCase() : '');
-    var rate = !!apiFlag || !!shieldMatch || /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Please wait a few minutes/i.test(body);
+    var pathNow = (typeof location !== 'undefined' && location.pathname) ? location.pathname : '';
+    var onChallengeUrl = /\/(?:challenge|checkpoint|accounts\/suspended)(?:\/|$)/i.test(pathNow);
+    var manualReviewRe = /(examiner manuellement|manuellement (?:leurs|ses) abonn[ée]s|doit (?:valider|approuver|examiner|accepter)|doivent (?:valider|approuver|examiner|accepter)|valider votre demande|approuver votre demande|accepter votre demande|demande (?:d['’]abonnement|de suivi) (?:envoy[ée]e|en attente)|en attente d['’](?:approbation|validation)|certains comptes pr[ée]f[èe]rent|ce compte pr[ée]f[èe]re|dites-nous si vous pensez|dites-le-nous|manually review followers|some accounts prefer to|certain accounts prefer to|follow request sent|request to follow|pending approval|must approve your|needs to approve your|review this account before following|examiner ce compte avant de vous abonner|flag(?:ged)? for review|marqu[ée] pour examen)/i;
+    var alertText = '';
+    var dialogs = document.querySelectorAll('[role="dialog"], [role="alert"], [aria-modal="true"]');
+    for (var di = 0; di < dialogs.length; di++) {
+      if (!vis(dialogs[di])) continue;
+      var dTxt = dialogs[di].innerText || '';
+      if (!manualReviewRe.test(dTxt)) alertText += ' ' + dTxt;
+    }
+    var shieldMatch = (onChallengeUrl ? body : alertText).match(/(feedback_required|checkpoint_required|challenge_required|sentry_block_restriction)/i);
+    var hasDialogBlock = alertText && /R[ée]essayer plus tard|limitons la fr[ée]quence|Action Blocked|Try Again Later|We restrict certain activity|Please wait a few minutes/i.test(alertText);
+    var blockKind = apiFlag
+      ? String(apiFlag.kind || 'rate')
+      : (onChallengeUrl ? 'checkpoint_required' : (shieldMatch ? shieldMatch[1].toLowerCase() : (hasDialogBlock ? 'action_blocked' : '')));
+    var rate = !!apiFlag || onChallengeUrl || !!shieldMatch || !!hasDialogBlock;
 
     var reUnlike = /^(Unlike|Je n['’]aime plus|Ne plus aimer|J['’]aime plus|Supprimer le j['’]aime|Remove like)$/i;
     var reLike = /^(Like|J['’]aime|Aimer|J['’]aime cette publication|Like this post)$/i;

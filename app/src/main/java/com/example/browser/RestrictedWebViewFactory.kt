@@ -82,6 +82,32 @@ object RestrictedWebViewFactory {
     }
 
     /**
+     * Returns true only when an Instagram HTTP 429 comes from a main page load or an
+     * actual follow/like/challenge endpoint — never background analytics, CDN, or logging calls.
+     */
+    internal fun isActionCriticalInstagram429(isMainFrame: Boolean, rawUrl: String?): Boolean {
+        if (isMainFrame) return true
+        val lower = rawUrl?.lowercase().orEmpty()
+        if (lower.isBlank()) return false
+        if (lower.contains("logging") ||
+            lower.contains("/ajax/bz") ||
+            lower.contains("falco") ||
+            lower.contains("metrics") ||
+            lower.contains("rsrc.php") ||
+            lower.contains("cdninstagram") ||
+            lower.contains("fbcdn")
+        ) {
+            return false
+        }
+        return lower.contains("/friendships/") ||
+            lower.contains("/likes/") ||
+            lower.contains("/web/likes/") ||
+            lower.contains("/web/friendships/") ||
+            lower.contains("/challenge") ||
+            lower.contains("/checkpoint")
+    }
+
+    /**
      * Resolves an in-app HTTPS URL (pr.social or instagram.com) from an intent:// or
      * instagram:// deep-link or l.instagram.com redirect wrapper, returning null if it points
      * anywhere external (such as Telegram or Play Store) so native apps are never launched.
@@ -668,7 +694,9 @@ object RestrictedWebViewFactory {
                 ) {
                     super.onReceivedHttpError(view, request, errorResponse)
                     val status = errorResponse?.statusCode ?: 0
-                    if (site == SiteTarget.INSTAGRAM && status == 429) {
+                    if (site == SiteTarget.INSTAGRAM && status == 429 &&
+                        isActionCriticalInstagram429(request?.isForMainFrame == true, request?.url?.toString())
+                    ) {
                         val retryHeader = errorResponse?.responseHeaders?.get("Retry-After")
                             ?: errorResponse?.responseHeaders?.get("retry-after")
                         callbacks.onSiteApiAlert(site, 429, retryHeader)

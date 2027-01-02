@@ -594,12 +594,9 @@ class PythonApiClient(
         val bodyLower = outcome.body.lowercase()
         val obj = parseJsonObjectSafe(outcome.body)
         val msg = obj?.optString("message", "")?.lowercase().orEmpty()
+        val feedbackMsg = obj?.optString("feedback_message", "")?.lowercase().orEmpty()
+        val feedbackTitle = obj?.optString("feedback_title", "")?.lowercase().orEmpty()
         val errType = obj?.optString("error_type", "")?.lowercase().orEmpty()
-        val feedback = obj?.optBoolean("feedback_required", false) == true ||
-            msg.contains("feedback_required") || bodyLower.contains("feedback_required")
-        if (feedback) {
-            return IgActionResult.ShieldTriggered("feedback_required", "Instagram feedback_required")
-        }
         val checkpoint = bodyLower.contains("checkpoint_required") ||
             bodyLower.contains("challenge_required") ||
             msg.contains("checkpoint") ||
@@ -608,10 +605,19 @@ class PythonApiClient(
         if (checkpoint) {
             return IgActionResult.ShieldTriggered("checkpoint_required", "Instagram checkpoint/challenge")
         }
+        val combinedText = "$msg $feedbackTitle $feedbackMsg $bodyLower"
+        if (MANUAL_FOLLOW_REVIEW_REGEX.containsMatchIn(combinedText)) {
+            return IgActionResult.Unavailable("Ce profil Instagram exige une validation manuelle des abonnés.")
+        }
+        val feedback = obj?.optBoolean("feedback_required", false) == true ||
+            msg.contains("feedback_required") || bodyLower.contains("feedback_required")
+        if (feedback) {
+            return IgActionResult.ShieldTriggered("feedback_required", "Instagram feedback_required")
+        }
         if (msg == "login_required" || errType == "login_required" || outcome.statusCode == 401 || outcome.statusCode == 403) {
             return IgActionResult.SessionExpired("Session Instagram expirée ($msg)")
         }
-        if (bodyLower.contains("spam") || msg.contains("try again later") || msg.contains("wait a few minutes")) {
+        if (obj?.optBoolean("spam", false) == true || msg.contains("try again later") || msg.contains("wait a few minutes")) {
             return IgActionResult.ShieldTriggered("feedback_required", "Instagram action temporairement limitée")
         }
         return null
@@ -909,6 +915,10 @@ class PythonApiClient(
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        internal val MANUAL_FOLLOW_REVIEW_REGEX = Regex(
+            """(examiner manuellement|manuellement (?:leurs|ses) abonn[ée]s|doit (?:valider|approuver|examiner|accepter)|doivent (?:valider|approuver|examiner|accepter)|valider votre demande|approuver votre demande|accepter votre demande|demande (?:d['’]abonnement|de suivi) (?:envoy[ée]e|en attente)|en attente d['’](?:approbation|validation)|certains comptes pr[ée]f[èe]rent|ce compte pr[ée]f[èe]re|dites-nous si vous pensez|dites-le-nous|manually review followers|some accounts prefer to|certain accounts prefer to|follow request sent|request to follow|pending approval|must approve your|needs to approve your|review this account before following|examiner ce compte avant de vous abonner|flag(?:ged)? for review|marqu[ée] pour examen)""",
+            RegexOption.IGNORE_CASE,
+        )
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

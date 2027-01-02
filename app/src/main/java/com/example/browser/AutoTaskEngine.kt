@@ -231,13 +231,19 @@ class AutoTaskEngine(
 
     fun reportSiteHttpAlert(site: SiteTarget, statusCode: Int, retryAfterHeader: String?) {
         if (site == SiteTarget.INSTAGRAM && statusCode == 429) {
+            if (!_state.value.isRunning) {
+                return
+            }
             val wasActive = smartTracker.isIgShieldActive()
             smartTracker.recordIgHttpAlert(statusCode, retryAfterHeader)
             val rem = smartTracker.engageIgShield("http_429")
+            val reason = smartTracker.igShieldReason.ifBlank { "HTTP 429 IG" }
             _state.update {
                 it.copy(
                     igShieldRemainingSeconds = rem,
-                    igShieldReason = smartTracker.igShieldReason,
+                    igShieldReason = reason,
+                    batchRestRemainingSeconds = rem,
+                    pauseReason = "Protection IG ($reason) · reprise dans ${formatCountdownMmSs(rem)}.",
                 )
             }
             if (!wasActive) {
@@ -828,6 +834,7 @@ class AutoTaskEngine(
             awake = false,
             ttView = accessor?.getWebView(SiteTarget.TIKTOK),
         )
+        smartTracker.clearIgShield()
         _state.update {
             it.copy(
                 isRunning = false,
@@ -835,6 +842,8 @@ class AutoTaskEngine(
                 phase = RunnerPhase.IDLE,
                 batchRestRemainingSeconds = 0,
                 pauseReason = "",
+                igShieldRemainingSeconds = 0,
+                igShieldReason = "",
                 lastDetail = reason,
                 currentTargetUrl = "",
             )
@@ -1557,8 +1566,16 @@ class AutoTaskEngine(
 
                 if (activeTaskPlatform == "instagram" && igShieldActive) {
                     val rem = smartTracker.igShieldRemainingSeconds()
-                    updatePhase(RunnerPhase.RATE_LIMITED, "🛡️ Bouclier IG actif (${formatCountdownMmSs(rem)})")
-                    delay(5000)
+                    val reasonLabel = smartTracker.igShieldReason.ifBlank { "Protection IG" }
+                    _state.update {
+                        it.copy(
+                            phase = RunnerPhase.RATE_LIMITED,
+                            batchRestRemainingSeconds = rem,
+                            pauseReason = "Bouclier IG actif ($reasonLabel) · reprise dans ${formatCountdownMmSs(rem)}. Arrêter réinitialise le bouclier.",
+                            lastDetail = "🛡️ Bouclier IG actif (${formatCountdownMmSs(rem)})",
+                        )
+                    }
+                    delay(1000)
                     continue
                 }
 
@@ -1573,8 +1590,15 @@ class AutoTaskEngine(
                         continue
                     }
                     val rem = smartTracker.followReviewRemainingSeconds()
-                    updatePhase(RunnerPhase.RATE_LIMITED, "⏳ Abonnements en vérif. (${formatCountdownMmSs(rem)})")
-                    delay(3000)
+                    _state.update {
+                        it.copy(
+                            phase = RunnerPhase.RATE_LIMITED,
+                            batchRestRemainingSeconds = rem,
+                            pauseReason = "Abonnements en cours de vérification sur PR.SOCIAL (${formatCountdownMmSs(rem)}).",
+                            lastDetail = "⏳ Abonnements en vérif. (${formatCountdownMmSs(rem)})",
+                        )
+                    }
+                    delay(1000)
                     continue
                 }
 
@@ -2362,11 +2386,13 @@ class AutoTaskEngine(
         }
 
         if (rateLimited) {
-            val blockKind = actionRes?.optString("blockKind", "feedback_required").orEmpty().ifBlank { "feedback_required" }
-            return handleIgShieldTriggered(
-                blockKind = blockKind,
-                sourceTag = actionScript,
-            )
+            val blockKind = actionRes?.optString("blockKind", "").orEmpty().trim()
+            if (blockKind.isNotBlank()) {
+                return handleIgShieldTriggered(
+                    blockKind = blockKind,
+                    sourceTag = actionScript,
+                )
+            }
         }
 
         when (actionCode) {
@@ -2383,6 +2409,17 @@ class AutoTaskEngine(
             "unavailable" -> {
                 val reason = actionRes?.optString("reason", "broken")?.lowercase().orEmpty()
                 return cancelUnavailableIgTask(acc, prView, actionScript, reason)
+            }
+            "review_dismissed", "review_required" -> {
+                delay(400)
+                val afterReview = evalScriptJson(igView, stateScript)
+                val afterCode = afterReview?.optString("r", "unknown") ?: "unknown"
+                if (afterCode == "following") {
+                    lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
+                    log("INFO", stateScript, "Instagram", "Popup de validation fermée (OK) — abonnement confirmé.")
+                    return TaskExecutionOutcome.SUCCESS
+                }
+                return cancelUnavailableIgTask(acc, prView, actionScript, "manual_review")
             }
             "clicked", "located" -> {
                 if (actionCode == "located" && actionRes != null) {
@@ -2410,11 +2447,13 @@ class AutoTaskEngine(
                 delay(500)
                 var confirmRes = evalScriptJson(igView, stateScript)
                 if (confirmRes?.optBoolean("rate", false) == true) {
-                    val blockKind = confirmRes.optString("blockKind", "feedback_required").ifBlank { "feedback_required" }
-                    return handleIgShieldTriggered(
-                        blockKind = blockKind,
-                        sourceTag = stateScript,
-                    )
+                    val blockKind = confirmRes.optString("blockKind", "").trim()
+                    if (blockKind.isNotBlank()) {
+                        return handleIgShieldTriggered(
+                            blockKind = blockKind,
+                            sourceTag = stateScript,
+                        )
+                    }
                 }
                 var confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
 
@@ -2439,11 +2478,13 @@ class AutoTaskEngine(
                             delay(500)
                             confirmRes = evalScriptJson(igView, stateScript)
                             if (confirmRes?.optBoolean("rate", false) == true) {
-                                val blockKind = confirmRes.optString("blockKind", "feedback_required").ifBlank { "feedback_required" }
-                                return handleIgShieldTriggered(
-                                    blockKind = blockKind,
-                                    sourceTag = stateScript,
-                                )
+                                val blockKind = confirmRes.optString("blockKind", "").trim()
+                                if (blockKind.isNotBlank()) {
+                                    return handleIgShieldTriggered(
+                                        blockKind = blockKind,
+                                        sourceTag = stateScript,
+                                    )
+                                }
                             }
                             confirmedState = confirmRes?.optString("r", "unknown") ?: "unknown"
                         }
@@ -3156,11 +3197,13 @@ class AutoTaskEngine(
             for (poll in 1..timings.maxConfirmPolls) {
                 val stateRes = evalScriptJson(igView, stateScript)
                 if (stateRes?.optBoolean("rate", false) == true) {
-                    val blockKind = stateRes.optString("blockKind", "feedback_required").ifBlank { "feedback_required" }
-                    return handleIgShieldTriggered(
-                        blockKind = blockKind,
-                        sourceTag = stateScript,
-                    )
+                    val blockKind = stateRes.optString("blockKind", "").trim()
+                    if (blockKind.isNotBlank()) {
+                        return handleIgShieldTriggered(
+                            blockKind = blockKind,
+                            sourceTag = stateScript,
+                        )
+                    }
                 }
                 val code = stateRes?.optString("r", "unknown") ?: "unknown"
                 when (code) {
@@ -3178,6 +3221,17 @@ class AutoTaskEngine(
                             "Suivi en cours de validation ($msLabel)...",
                         )
                         delay(timings.pollIntervalMs)
+                    }
+                    "review_dismissed", "review_required" -> {
+                        delay(400)
+                        val afterReview = evalScriptJson(igView, stateScript)
+                        val afterCode = afterReview?.optString("r", "unknown") ?: "unknown"
+                        if (afterCode == "following") {
+                            log("INFO", stateScript, "Instagram", "Popup de validation fermée (OK) — suivi confirmé.")
+                            sawFollowing = true
+                            break
+                        }
+                        return cancelUnavailableIgTask(acc, prView, stateScript, "manual_review")
                     }
                     else -> {
                         delay(timings.pollIntervalMs)
@@ -3198,11 +3252,13 @@ class AutoTaskEngine(
                 for (stabilityPoll in 1..3) {
                     val recheck = evalScriptJson(igView, stateScript)
                     if (recheck?.optBoolean("rate", false) == true) {
-                        val blockKind = recheck.optString("blockKind", "feedback_required").ifBlank { "feedback_required" }
-                        return handleIgShieldTriggered(
-                            blockKind = blockKind,
-                            sourceTag = stateScript,
-                        )
+                        val blockKind = recheck.optString("blockKind", "").trim()
+                        if (blockKind.isNotBlank()) {
+                            return handleIgShieldTriggered(
+                                blockKind = blockKind,
+                                sourceTag = stateScript,
+                            )
+                        }
                     }
                     when (recheck?.optString("r", "unknown") ?: "unknown") {
                         "following" -> {
@@ -3245,11 +3301,13 @@ class AutoTaskEngine(
 
                 val retryRes = evalScriptJson(igView, actionScript)
                 if (retryRes?.optBoolean("rate", false) == true) {
-                    val blockKind = retryRes.optString("blockKind", "feedback_required").ifBlank { "feedback_required" }
-                    return handleIgShieldTriggered(
-                        blockKind = blockKind,
-                        sourceTag = actionScript,
-                    )
+                    val blockKind = retryRes.optString("blockKind", "").trim()
+                    if (blockKind.isNotBlank()) {
+                        return handleIgShieldTriggered(
+                            blockKind = blockKind,
+                            sourceTag = actionScript,
+                        )
+                    }
                 }
                 val retryCode = retryRes?.optString("r", "notfound") ?: "notfound"
                 if (retryCode == "already") {
@@ -3261,6 +3319,15 @@ class AutoTaskEngine(
                         log("INFO", stateScript, "Instagram", "Suivi confirmé après reprise ($msLabel).")
                         return TaskExecutionOutcome.SUCCESS
                     }
+                } else if (retryCode == "review_dismissed" || retryCode == "review_required") {
+                    delay(400)
+                    val afterReview = evalScriptJson(igView, stateScript)
+                    if (afterReview?.optString("r") == "following") {
+                        lastIgFreshActionAtMs = SystemClock.elapsedRealtime()
+                        log("INFO", stateScript, "Instagram", "Popup de validation fermée (OK) — suivi confirmé.")
+                        return TaskExecutionOutcome.SUCCESS
+                    }
+                    return cancelUnavailableIgTask(acc, prView, actionScript, "manual_review")
                 } else if (retryCode == "unavailable") {
                     val reason = retryRes?.optString("reason", "broken")?.lowercase().orEmpty()
                     return cancelUnavailableIgTask(acc, prView, actionScript, reason)
@@ -3270,16 +3337,12 @@ class AutoTaskEngine(
             }
         }
 
-        log(
-            "WARN",
-            stateScript,
-            "Instagram",
-            "Suivi non confirmé après ${timings.maxFollowAttempts} tentatives ($msLabel) — tâche conservée sans annulation.",
+        return cancelUnavailableIgTask(
+            acc = acc,
+            prView = prView,
+            actionScript = stateScript,
+            reason = "follow_rejected",
         )
-        _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }
-        acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
-        delay(350)
-        return TaskExecutionOutcome.SKIPPED
     }
 
     private suspend fun cancelUnavailableIgTask(
@@ -3288,10 +3351,11 @@ class AutoTaskEngine(
         actionScript: String,
         reason: String,
     ): TaskExecutionOutcome {
-        val msg = if (reason == "restricted") {
-            "Profil Instagram restreint / limite d'âge — tâche annulée sur PR.SOCIAL."
-        } else {
-            "Page ou compte Instagram introuvable/supprimé — tâche annulée sur PR.SOCIAL."
+        val msg = when (reason) {
+            "restricted" -> "Profil Instagram restreint / limite d'âge — tâche annulée sur PR.SOCIAL."
+            "manual_review" -> "Ce profil exige une validation manuelle des abonnés (popup OK fermée) — tâche passée sans alerte limite."
+            "follow_rejected" -> "Le bouton Suivre n'a pas été accepté — retour sur PR.SOCIAL, tâche annulée et passage à la suivante."
+            else -> "Page ou compte Instagram introuvable/supprimé — tâche annulée sur PR.SOCIAL."
         }
         log("WARN", actionScript, "Instagram", msg)
         _state.update { it.copy(skippedInSession = it.skippedInSession + 1, currentTargetUrl = "") }

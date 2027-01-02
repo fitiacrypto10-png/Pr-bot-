@@ -546,7 +546,13 @@ class MultiSlotTaskCoordinator(
                                 return
                             }
                             AutoTaskEngine.HybridIgFallbackOutcome.RATE_LIMITED -> {
-                                val shieldSecs = tracker.engageIgShield(scriptRes.blockKind.ifBlank { "feedback_required" })
+                                val kind = scriptRes.blockKind.trim()
+                                if (kind.isBlank()) {
+                                    log("WARN", "HybrideMulti", slot.shortLabel, "⚠️ Alerte Instagram ignorée (aucun code de limite confirmé).")
+                                    delay(900L)
+                                    continue
+                                }
+                                val shieldSecs = tracker.engageIgShield(kind)
                                 log("ERROR", "HybrideMulti", slot.shortLabel, "🛡️ ${scriptRes.detail} — pause ${shieldSecs / 60} min.")
                                 waitSlotCooldown(
                                     slot = slot,
