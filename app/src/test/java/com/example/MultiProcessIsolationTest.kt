@@ -144,4 +144,12 @@ class MultiProcessIsolationTest {
         assertTrue(BackgroundGuide.forManufacturer("vivo").brandTitle.contains("Vivo"))
         assertTrue(BackgroundGuide.forManufacturer("Unknown").steps.isNotEmpty())
     }
+
+    @Test
+    fun doesNotEagerlyPingStoppedProcessesOnRegister() {
+        val controllerSrc = readFile("src/main/java/com/example/multiprocess/MultiProcessBotController.kt")
+        assertTrue("register() must call pingRunningSlotsOnly() instead of spawning all 4 processes", controllerSrc.contains("pingRunningSlotsOnly()"))
+        val webHostSrc = readFile("src/main/java/com/example/multiprocess/WebHost.kt")
+        assertTrue("attachToActivity must not force invisible overlay", webHostSrc.contains("ensureInitialized(attachOverlay = false)"))
+    }
 }

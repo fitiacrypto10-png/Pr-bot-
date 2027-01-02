@@ -959,5 +959,21 @@ class AutoTaskEngineJsonTest {
             ),
         )
     }
+
+    @Test
+    fun autoSelectPreventsLagCollisionsAndStuckPaginationLoop() {
+        val scriptFile = java.io.File("src/main/assets/scripts/auto_select.js")
+        val resolved = if (scriptFile.exists()) scriptFile else java.io.File("app/src/main/assets/scripts/auto_select.js")
+        assertTrue("auto_select.js must exist", resolved.exists())
+        val selectJs = resolved.readText()
+
+        assertTrue("auto_select must define fastText to avoid synchronous innerText thrashing", selectJs.contains("function fastText("))
+        assertTrue("auto_select must define isDisabledBtn to skip disabled Suivant buttons", selectJs.contains("function isDisabledBtn("))
+        assertTrue("auto_select must guard against unchanged page after clicking Suivant", selectJs.contains("window.__pbLastPageSig") && selectJs.contains("window.__pbNextClicks"))
+        assertTrue("auto_select must skip redundant TikTok pause scan when disconnected", selectJs.contains("shouldScanOtherPause"))
+        assertTrue("auto_select must avoid key collisions on PR.SOCIAL cards without handle/id/href", selectJs.contains("hasStrongId") && selectJs.contains("'slot' + i"))
+        assertTrue("findTaskCard must stop on plural Abonnements/Commenter and multiple prices", selectJs.contains("Commenter") && selectJs.contains("priceMatches.length > 1"))
+        assertEquals(4, AutoTaskEngine.MAX_CONSECUTIVE_NEXT_PAGE_TICKS)
+    }
 }
 

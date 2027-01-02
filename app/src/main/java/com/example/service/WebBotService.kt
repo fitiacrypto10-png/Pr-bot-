@@ -165,7 +165,9 @@ abstract class WebBotService : Service() {
                 return START_STICKY
             }
             IsolatedBotContract.ACTION_UPDATE -> {
-                host.ensureInitialized()
+                if (runState == IsolatedBotRunState.RUNNING) {
+                    host.ensureInitialized(attachOverlay = true)
+                }
                 host.refreshCookieFlags()
                 emitStateBroadcast()
                 return if (runState == IsolatedBotRunState.RUNNING) START_STICKY else START_NOT_STICKY

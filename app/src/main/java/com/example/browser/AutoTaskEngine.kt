@@ -1137,7 +1137,7 @@ class AutoTaskEngine(
                     )
                     if (!keepGoing) return SelectStepResult(proceed = false, shouldBreak = true)
                 } else {
-                    delay(160)
+                    delay(750)
                 }
                 return SelectStepResult(proceed = false)
             }
@@ -1595,6 +1595,7 @@ class AutoTaskEngine(
                     prView,
                     "window.__pbTargetPlatform = '$activeTaskPlatform'; " +
                         "window.__pbTargetNetwork = '$activeTaskPlatform'; " +
+                        "window.__pbTikTokConnected = ${if (ttConnected) 1 else 0}; " +
                         "window.__pbAllowFollow = ${if (effAllowFollow) 1 else 0}; " +
                         "window.__pbAllowLike = ${if (allowLike) 1 else 0}; " +
                         "window.__pbSkipContinue = ${if (ls.skipContinue) 1 else 0}; " +
@@ -2116,7 +2117,7 @@ class AutoTaskEngine(
         prView: WebView,
         attemptNumber: Int,
     ) {
-        val resetFlagsJs = "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbIgTabTried = 0;"
+        val resetFlagsJs = "window.__pbScroll = 0; window.__pbTried = {}; window.__pbSorted = 0; window.__pbSortAttempts = 0; window.__pbWaitInProgress = 0; window.__pbIgTabTried = 0; window.__pbLastPageSig = ''; window.__pbNextClicks = 0;"
         acc.switchVisibleSite(SiteTarget.PR_SOCIAL)
         evalRaw(prView, resetFlagsJs)
 
@@ -4269,7 +4270,7 @@ class AutoTaskEngine(
         const val MY_TASKS_SYNC_INTERVAL = 10
         const val CYCLE_TOTAL_TASKS = 45
         const val MAX_CONSECUTIVE_SCROLL_TICKS = 4
-        const val MAX_CONSECUTIVE_NEXT_PAGE_TICKS = 10
+        const val MAX_CONSECUTIVE_NEXT_PAGE_TICKS = 4
         const val FALLBACK_RELOAD_TRIGGER_MS = 3_500
         const val PRIMARY_RELOAD_WAIT_MS = 7_500
         const val FALLBACK_RELOAD_WAIT_MS = 5_000

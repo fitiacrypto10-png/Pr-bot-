@@ -104,9 +104,16 @@ class WebHost private constructor(
     var onSiteHttpAlert: ((SiteTarget, Int, String?) -> Unit)? = null
     var onLogLine: ((String) -> Unit)? = null
 
-    fun ensureInitialized() {
+    fun ensureInitialized(attachOverlay: Boolean = true) {
         runOnMainSyncOrPost {
-            ensureOverlayContainer()
+            if (attachOverlay) {
+                ensureOverlayContainer()
+            } else if (overlayRoot == null) {
+                overlayRoot = FrameLayout(appCtx).apply {
+                    alpha = 0.01f
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                }
+            }
             if (brainWebView == null) {
                 brainWebView = createBrainWebView()
                 attachToOverlay(brainWebView!!)
@@ -299,7 +306,9 @@ class WebHost private constructor(
         if (overlayMode == mode) return
         overlayMode = mode
         runOnMainSyncOrPost {
-            ensureOverlayContainer()
+            if (overlayAdded) {
+                ensureOverlayContainer()
+            }
             onStateDirty?.invoke()
         }
     }
@@ -329,7 +338,7 @@ class WebHost private constructor(
      */
     fun attachToActivity(activity: Activity, container: FrameLayout, site: SiteTarget) {
         runOnMainSyncOrPost {
-            ensureInitialized()
+            ensureInitialized(attachOverlay = false)
             attachedActivityContainer = container
             attachedSite = site
             manualActive = true

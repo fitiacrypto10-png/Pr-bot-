@@ -58,7 +58,7 @@ class MultiProcessBotController(context: Context) {
         } catch (_: Throwable) {
             receiverRegistered = false
         }
-        pingAll()
+        pingRunningSlotsOnly()
     }
 
     fun unregister() {
@@ -74,6 +74,20 @@ class MultiProcessBotController(context: Context) {
         _overlayMode.value = mode
         IsolatedBotContract.ALL_SLOTS.forEach { slot ->
             sendCommand(slot, IsolatedBotContract.ACTION_UPDATE, startForegroundIfNeeded = false)
+        }
+    }
+
+    fun pingRunningSlotsOnly() {
+        IsolatedBotContract.ALL_SLOTS.forEach { slot ->
+            val wasRunning = try {
+                appCtx.getSharedPreferences(IsolatedBotContract.buildSlotPrefsName(slot), Context.MODE_PRIVATE)
+                    .getBoolean("running", false)
+            } catch (_: Throwable) {
+                false
+            }
+            if (wasRunning) {
+                sendCommand(slot, IsolatedBotContract.ACTION_PING, startForegroundIfNeeded = false)
+            }
         }
     }
 

@@ -10,10 +10,39 @@
       return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
     }
 
+    function fastText(e) {
+      if (!e) return '';
+      return String(e.textContent || e.innerText || '').replace(/\s+/g, ' ').trim();
+    }
+
     function label(e) {
       if (!e) return '';
-      var t = (e.innerText || e.textContent || '') + ' ' + (e.getAttribute && e.getAttribute('aria-label') || '');
+      var t = (e.textContent || e.innerText || '') + ' ' + ((e.getAttribute && e.getAttribute('aria-label')) || '');
       return t.replace(/\s+/g, ' ').trim();
+    }
+
+    function isDisabledBtn(el) {
+      if (!el) return true;
+      if (el.disabled === true) return true;
+      if (el.getAttribute) {
+        if (el.getAttribute('disabled') !== null) return true;
+        if (el.getAttribute('aria-disabled') === 'true') return true;
+      }
+      var cls = String(el.className || '');
+      if (/(?:^|\s|[-_])disabled(?:\s|[-_]|$)/i.test(cls)) return true;
+      var par = el.parentElement;
+      if (par) {
+        if (par.getAttribute && par.getAttribute('aria-disabled') === 'true') return true;
+        var pCls = String(par.className || '');
+        if (/(?:^|\s|[-_])disabled(?:\s|[-_]|$)/i.test(pCls)) return true;
+      }
+      try {
+        var st = getComputedStyle(el);
+        if (st.pointerEvents === 'none') return true;
+        var op = parseFloat(st.opacity || '1');
+        if (!isNaN(op) && op < 0.45) return true;
+      } catch (e) {}
+      return false;
     }
 
     function els() {
@@ -66,9 +95,9 @@
     var otherNetworkRe = targetPlatform === 'tiktok'
       ? /\b(?:Instagram|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i
       : /\b(?:Tik\s*Tok|You\s*Tube|Face\s*book|Twitter|Threads|Tele\s*gram|Snap\s*chat|Linked\s*In|Reddit|Pinterest|Discord|Spotify|Twitch|VK(?:ontakte)?|Rumble|Kick)\b|𝕏|(?:sur|on)\s+X\b/i;
-    var anyTaskTitleRe = /(?:(?:Abonnement|J['’]aime|Commentaire|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Suivre|Aimer)\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|profil|vid[ée]o|publication)\s+)?(?:(?:sur|on)\s+)?)?[A-Za-zÀ-ÿ0-9𝕏 ]+|(?:Tik\s*Tok|Instagram|You\s*Tube|Face\s*book|Twitter)\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like))/i;
-    var igTaskTitleRe = /(?:Abonnement|J['’]aime|Follow|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|J['’]aime|Follow|Like)/i;
-    var ttTaskTitleRe = /(?:Abonnement|S['’]abonner|Suivre|J['’]aime|Aimer|Follow|Like)\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|profil|vid[ée]o|publication)\s+)?(?:(?:sur|on)\s+)?)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|S['’]abonner|Suivre|J['’]aime|Aimer|Follow|Like)/i;
+    var anyTaskTitleRe = /(?:(?:Abonnements?|J['’]aime|Commentaires?|Commenter|Comment|Follow|Like|Repost|Retweet|Partage|Share|Vue|View|Inscription|Sign\s*up|S['’]abonner|Suivre|Aimer)\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|profil|vid[ée]o|publication)\s+)?(?:(?:sur|on|[·\-–:])\s*)?)?[A-Za-zÀ-ÿ0-9𝕏 ]+|(?:Tik\s*Tok|Instagram|You\s*Tube|Face\s*book|Twitter)\s*[-–·:]?\s*(?:Abonnements?|J['’]aime|Follow|Like))/i;
+    var igTaskTitleRe = /(?:Abonnements?|S['’]abonner|Suivre|J['’]aime|Aimer|Follow|Like)(?:\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|profil|publication|vid[ée]o)\s+)?(?:(?:sur|on|[·\-–:])\s*)?)?)?\s*Instagram|Instagram\s*[-–·:]?\s*(?:Abonnements?|S['’]abonner|Suivre|J['’]aime|Aimer|Follow|Like)/i;
+    var ttTaskTitleRe = /(?:Abonnements?|S['’]abonner|Suivre|J['’]aime|Aimer|Follow|Like)\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|profil|vid[ée]o|publication)\s+)?(?:(?:sur|on|[·\-–:])\s*)?)?Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnements?|S['’]abonner|Suivre|J['’]aime|Aimer|Follow|Like)/i;
     var targetTaskTitleRe = targetPlatform === 'tiktok' ? ttTaskTitleRe : igTaskTitleRe;
     var screenshotTaskRe = /Ajoutez une capture d['’][ée]cran|Ajouter une capture|Upload(?: a)? screenshot|Add(?: a)? screenshot|screenshot required/i;
 
@@ -242,6 +271,9 @@
 
     function hasInstagramGradientIcon(el) {
       if (!el || !el.querySelectorAll) return false;
+      // Avoid expensive getComputedStyle scans on large layout containers
+      var rawLen = (el.textContent || '').length;
+      if (rawLen > 420) return false;
       try {
         var svgs = el.querySelectorAll('svg linearGradient stop, svg radialGradient stop');
         var hasWarm = false;
@@ -253,9 +285,11 @@
         }
         if (hasWarm && hasMagenta) return true;
         var boxes = el.querySelectorAll('div, span, img');
-        var lim = Math.min(boxes.length, 20);
+        var lim = Math.min(boxes.length, 8);
         for (var bi = 0; bi < lim; bi++) {
-          var bg = getComputedStyle(boxes[bi]).backgroundImage || '';
+          var box = boxes[bi];
+          if (box.children && box.children.length > 2) continue;
+          var bg = getComputedStyle(box).backgroundImage || '';
           if (bg.indexOf('gradient') >= 0 && /(?:240|245|250|253|254|221|225|193|131)/.test(bg)) {
             return true;
           }
@@ -302,13 +336,16 @@
       for (var d = 0; d < 8 && cur && cur.parentElement; d++) {
         var parent = cur.parentElement;
         if (!parent || parent === document.body || parent === document.documentElement) break;
-        var pt = (parent.innerText || '').replace(/\s+/g, ' ').trim();
+        var pt = fastText(parent);
         if (pt.length > 560) break;
         if (/Tous les r[ée]seaux|All networks/i.test(pt)) break;
-        var taskMatches = pt.match(/(?:Abonnement|J['’]aime|Commentaire|Follow|Like|Comment)\s+(?:sur|on)\s+[A-Za-zÀ-ÿ0-9𝕏]+/gi);
+        // Stop climbing before crossing into a container holding multiple task cards (including plural & Commenter!)
+        var taskMatches = pt.match(/(?:Abonnements?|S['’]abonner|Suivre|J['’]aime|Aimer|Commentaires?|Commenter|Follow|Like|Comment)\s+(?:sur|on|[·\-–:])\s*[A-Za-zÀ-ÿ0-9𝕏]+/gi);
         if (taskMatches && taskMatches.length > 1) break;
+        var priceMatches = pt.match(/\$\s*\d+[.,]\d+/g);
+        if (priceMatches && priceMatches.length > 1) break;
         best = parent;
-        if ((/\$\s*\d+[.,]\d+/.test(pt) || /\b(?:Tik\s*Tok|Instagram)\b/i.test(pt)) && pt.length >= 20) {
+        if ((priceMatches && priceMatches.length === 1 || /\b(?:Tik\s*Tok|Instagram)\b/i.test(pt)) && pt.length >= 20) {
           return parent;
         }
         cur = parent;
@@ -697,7 +734,7 @@
       var multiNetworkHeaderRe = /Tous les r[ée]seaux|All networks/i;
 
       function platformFlagsForElement(el) {
-        var txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
+        var txt = fastText(el);
         var markers = collectElementMarkers(el);
         return {
           text: txt,
@@ -802,12 +839,16 @@
         var rows = container.querySelectorAll('div, li, section, article');
         var bestWithDuration = null;
         var bestWithLimit = null;
+        var platformQuickRe = platform === 'tiktok' ? /tik\s*tok/i : /instagram|\big\b/i;
         for (var ri = 0; ri < rows.length; ri++) {
           var rowEl = rows[ri];
+          var rawTxt = fastText(rowEl);
+          var rLen = rawTxt.length;
+          if (rLen < 12 || rLen >= containerText.length || rLen > 260) continue;
+          // Fast pre-filter BEFORE expensive vis()/getComputedStyle()/collectElementMarkers()
+          if (!platformQuickRe.test(rawTxt) && !rowLimitHintRe.test(rawTxt) && !/\d/.test(rawTxt)) continue;
           if (!vis(rowEl) || isInsidePlatformTabStrip(rowEl)) continue;
           var rFlags = platformFlagsForElement(rowEl);
-          var rLen = rFlags.text.length;
-          if (rLen < 12 || rLen >= containerText.length || rLen > 260) continue;
           if (!matchesOnlyPlatform(rFlags, platform)) continue;
 
           var durInfo = extractDurationFromCard(rowEl, rFlags.text);
@@ -825,17 +866,19 @@
         return bestWithDuration || bestWithLimit;
       }
 
+      // Fast exit when the whole page body doesn't even contain a pause/limit headline!
+      if (!headlineRe.test(bodyTextNow)) return null;
+
       var nodes = document.querySelectorAll('div, section, article, aside, p, span, h2, h3, h4');
       var candidates = [];
       for (var p = 0; p < nodes.length; p++) {
         var el = nodes[p];
+        var txt = fastText(el);
+        if (txt.length < 18 || txt.length > 780) continue;
+        if (!headlineRe.test(txt)) continue;
         if (!vis(el)) continue;
         if (isInsidePlatformTabStrip(el)) continue;
-        var txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
-        if (txt.length < 18 || txt.length > 780) continue;
-        if (headlineRe.test(txt)) {
-          candidates.push({ el: el, len: txt.length });
-        }
+        candidates.push({ el: el, len: txt.length });
       }
       if (candidates.length === 0) return null;
       candidates.sort(function (a, b) { return a.len - b.len; });
@@ -848,9 +891,9 @@
         for (var d = 0; d < 5 && card && card.parentElement; d++) {
           var par = card.parentElement;
           if (!par || par === document.body || par === document.documentElement) break;
+          var ptRaw = fastText(par);
+          if (ptRaw.length > 780 || stopExpandRe.test(ptRaw) || multiNetworkHeaderRe.test(ptRaw)) break;
           var parFlags = platformFlagsForElement(par);
-          var pt = parFlags.text;
-          if (pt.length > 780 || stopExpandRe.test(pt) || multiNetworkHeaderRe.test(pt)) break;
           // Stop climbing before crossing from a single-platform row into a shared multi-platform pause card
           var baseCount = countDistinctPlatforms(baseFlags);
           var parCount = countDistinctPlatforms(parFlags);
@@ -861,7 +904,7 @@
         if (seenCards.indexOf(card) >= 0) continue;
         seenCards.push(card);
 
-        var cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
+        var cardText = fastText(card);
         var cardMarkers = collectElementMarkers(card);
         var hasIg = isInstagramText(cardText) || instagramIconRe.test(cardMarkers) || hasInstagramGradientIcon(card);
         var hasTt = isTikTokText(cardText) || tiktokIconRe.test(cardMarkers);
@@ -940,7 +983,9 @@
     }
 
     var prPause = detectPrPauseBanner(targetPlatform);
-    var otherPlatformPause = detectPrPauseBanner(targetPlatform === 'tiktok' ? 'instagram' : 'tiktok');
+    var otherPlatformName = targetPlatform === 'tiktok' ? 'instagram' : 'tiktok';
+    var shouldScanOtherPause = (otherPlatformName === 'instagram') || !!window.__pbTikTokConnected;
+    var otherPlatformPause = shouldScanOtherPause ? detectPrPauseBanner(otherPlatformName) : null;
     if (prPause) {
       if (prPause.scope === 'all' || (prPause.scope === 'follow' && !allowLike) || (prPause.scope === 'like' && !allowFollow)) {
         return JSON.stringify({
@@ -1030,39 +1075,71 @@
     }
 
     var reFollow = targetPlatform === 'tiktok'
-      ? /(?:Abonnement|S['’]abonner|Suivre|Follow)(?:\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|profil)\s+)?(?:(?:sur|on)\s+)?)?)?\s*Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnement|S['’]abonner|Suivre|Follow)/i
-      : /(?:Abonnement|Follow)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:Abonnement|Follow)/i;
+      ? /(?:Abonnements?|S['’]abonner|Suivre|Follow)(?:\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|cha[îi]ne|profil)\s+)?(?:(?:sur|on|[·\-–:])\s*)?)?)?\s*Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:Abonnements?|S['’]abonner|Suivre|Follow)/i
+      : /(?:Abonnements?|S['’]abonner|Suivre|Follow)(?:\s+(?:(?:[àa]\s+(?:un|une)\s+(?:compte|profil)\s+)?(?:(?:sur|on|[·\-–:])\s*)?)?)?\s*Instagram|Instagram\s*[-–·:]?\s*(?:Abonnements?|S['’]abonner|Suivre|Follow)/i;
     var reLike = targetPlatform === 'tiktok'
-      ? /(?:J['’]aime|Aimer|Like)(?:\s+(?:(?:une\s+vid[ée]o\s+)?(?:(?:sur|on)\s+)?)?)?\s*Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:J['’]aime|Aimer|Like)/i
-      : /(?:J['’]aime|Like)\s+(?:sur|on)\s+Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Like)/i;
+      ? /(?:J['’]aime|Aimer|Like)(?:\s+(?:(?:une\s+vid[ée]o\s+)?(?:(?:sur|on|[·\-–:])\s*)?)?)?\s*Tik\s*Tok|Tik\s*Tok\s*[-–·:]?\s*(?:J['’]aime|Aimer|Like)/i
+      : /(?:J['’]aime|Aimer|Like)(?:\s+(?:(?:une\s+publication\s+)?(?:(?:sur|on|[·\-–:])\s*)?)?)?\s*Instagram|Instagram\s*[-–·:]?\s*(?:J['’]aime|Aimer|Like)/i;
+    var genericTaskBtnRe = /^(?:Commencer|D[ée]marrer|Ouvrir|Voir|Faire|Start|Open|View|Go)$/i;
+    var otherTaskQuickRe = targetPlatform === 'tiktok' ? /instagram/i : /tik\s*tok/i;
 
-    var list = els();
+    var list = Array.prototype.slice.call(els());
+    // Also support SPA task cards rendered as clickable divs/list items with no role="button"
+    var extraCards = document.querySelectorAll('[data-task-id], div.cursor-pointer, li.cursor-pointer, div[onclick]');
+    for (var ei = 0; ei < extraCards.length; ei++) {
+      var ex = extraCards[ei];
+      var exTxt = fastText(ex);
+      if (exTxt.length >= 12 && exTxt.length <= 220 && (reFollow.test(exTxt) || reLike.test(exTxt))) {
+        list.push(ex);
+      }
+    }
+
     var newFollow = null;
     var newLike = null;
     var oldFollow = null;
     var oldLike = null;
     var otherTargetVisibleCount = 0;
     var otherTargetName = targetPlatform === 'tiktok' ? 'instagram' : 'tiktok';
+    var seenCardEls = [];
+    var pageTaskSnippets = [];
 
     for (var i = 0; i < list.length; i++) {
       var b = list[i];
-      if (!vis(b)) {
-        continue;
-      }
       var t = label(b);
-      if (t.length > 220) {
+      if (t.length < 2 || t.length > 220) {
         continue;
       }
+      var directFollow = reFollow.test(t);
+      var directLike = reLike.test(t) && !directFollow;
+      var maybeGenericCardBtn = !directFollow && !directLike && genericTaskBtnRe.test(t);
+      var maybeOtherTask = !directFollow && !directLike && otherTaskQuickRe.test(t) && !!window.__pbTikTokConnected;
+      // Fast pre-filter: skip header/nav/footer/pagination buttons BEFORE expensive vis()/findTaskCard()/getComputedStyle()
+      if (!directFollow && !directLike && !maybeGenericCardBtn && !maybeOtherTask) {
+        continue;
+      }
+      if (!vis(b) || isDisabledBtn(b)) {
+        continue;
+      }
+
       var cardCheck = findTaskCard(b);
-      var cardPlatformQuick = detectCardPlatform(cardCheck, b);
-      if (cardPlatformQuick === otherTargetName) {
-        otherTargetVisibleCount++;
-      }
-      var isFollow = reFollow.test(t);
-      var isLike = reLike.test(t) && !isFollow;
-      if (!isFollow && !isLike) {
+      if (!cardCheck) continue;
+      if (maybeOtherTask) {
+        var otherPlat = detectCardPlatform(cardCheck, b);
+        if (otherPlat === otherTargetName) otherTargetVisibleCount++;
         continue;
       }
+
+      var cardText = fastText(cardCheck);
+      var isFollow = directFollow;
+      var isLike = directLike;
+      if (maybeGenericCardBtn) {
+        isFollow = reFollow.test(cardText);
+        isLike = reLike.test(cardText) && !isFollow;
+        if (!isFollow && !isLike) continue;
+      }
+      // Deduplicate nested clickable elements inside the same task card
+      if (seenCardEls.indexOf(cardCheck) >= 0) continue;
+
       // Une ligne d'historique n'est pas une tache disponible (FR + EN).
       if (/il y a \d+\s*(min|h|heure|jour|sec)|ago\b/i.test(t) || /\b(Pay[ée]e?s?|Rejet[ée]e?s?|Approuv[ée]e?s?|Paid|Rejected|Approved|On review|In review|Pending|Completed)\b/i.test(t)) {
         continue;
@@ -1071,33 +1148,45 @@
         continue;
       }
 
-      var card = cardCheck;
-      var cardText = card ? (card.innerText || '').replace(/\s+/g, ' ').trim() : t;
-      var cardPlatform = cardPlatformQuick;
+      var cardPlatform = detectCardPlatform(cardCheck, b);
+      if (cardPlatform === otherTargetName) {
+        otherTargetVisibleCount++;
+      }
       if (cardPlatform !== targetPlatform || screenshotTaskRe.test(cardText) || lockedHighRewardRe.test(cardText)) {
         continue;
       }
+      seenCardEls.push(cardCheck);
+      if (pageTaskSnippets.length < 5) {
+        pageTaskSnippets.push(cardText.slice(0, 48));
+      }
+
       var priceMatch = cardText.match(/\$\s*(\d+[.,]\d+)/);
       var priceStr = priceMatch ? ('$' + priceMatch[1]) : '';
-      var linkEl = card && card.querySelector ? card.querySelector('a[href]') : null;
+      var linkEl = cardCheck.querySelector ? cardCheck.querySelector('a[href]') : null;
       var taskHref = linkEl ? (linkEl.getAttribute('href') || linkEl.href || '') : '';
       var dataId = (b.getAttribute && (b.getAttribute('data-id') || b.getAttribute('data-task-id') || b.id))
-        || (card && card.getAttribute ? (card.getAttribute('data-id') || card.getAttribute('data-task-id') || card.id || '') : '');
+        || (cardCheck.getAttribute ? (cardCheck.getAttribute('data-id') || cardCheck.getAttribute('data-task-id') || cardCheck.id || '') : '');
       var cachedTask = (dataId && window.__pbPrTaskCache) ? window.__pbPrTaskCache[String(dataId)] : null;
       var rewardNum = priceMatch ? (parseFloat(priceMatch[1].replace(',', '.')) || 0) : (cachedTask ? Number(cachedTask.reward || 0) : 0);
       var igMatch = cardText.match(/@[A-Za-z0-9_.]+/);
       var igHandle = igMatch ? igMatch[0] : '';
-      // Unique key combines id, type, handle, price, target URL, and card text snippet
-      var uniqueKey = [dataId, isFollow ? 'F' : 'L', igHandle, priceStr, taskHref.slice(0, 80), cardText.slice(0, 60)].join('|');
+      var hasStrongId = !!(dataId || igHandle || taskHref);
+      // Include slot index when PR.SOCIAL omits @handle/data-id/href so distinct $0.001 cards never collide!
+      var uniqueKey = hasStrongId
+        ? [dataId, isFollow ? 'F' : 'L', igHandle, priceStr, taskHref.slice(0, 80), cardText.slice(0, 60)].join('|')
+        : ['slot' + i, isFollow ? 'F' : 'L', priceStr, cardText.slice(0, 60)].join('|');
 
-      if (window.__pbTried[uniqueKey] || (dataId && window.__pbTried[String(dataId)]) || (b.getAttribute && b.getAttribute('data-pb-tried'))) {
+      if ((b.getAttribute && b.getAttribute('data-pb-tried'))
+        || (dataId && window.__pbTried[String(dataId)])
+        || (hasStrongId && window.__pbTried[uniqueKey])) {
         continue;
       }
 
       var isBrandNew = !window.__pbKnownTasks[uniqueKey];
       window.__pbKnownTasks[uniqueKey] = 1;
 
-      var cand = { el: b, key: uniqueKey, dataId: dataId, reward: rewardNum, label: t, kind: isFollow ? 'follow' : 'like' };
+      var candLabel = (directFollow || directLike) ? t : cardText.slice(0, 140);
+      var cand = { el: b, key: uniqueKey, dataId: dataId, hasStrongId: hasStrongId, reward: rewardNum, label: candLabel, kind: isFollow ? 'follow' : 'like' };
       if (isBrandNew) {
         if (isFollow && (!newFollow || cand.reward > newFollow.reward)) newFollow = cand;
         else if (isLike && (!newLike || cand.reward > newLike.reward)) newLike = cand;
@@ -1110,9 +1199,11 @@
     // Priorite absolue aux nouvelles taches les mieux payees (Follow puis Like).
     var chosen = newFollow || newLike || oldFollow || oldLike;
     if (chosen) {
-      window.__pbTried[chosen.key] = 1;
+      if (chosen.hasStrongId) window.__pbTried[chosen.key] = 1;
       if (chosen.dataId) window.__pbTried[String(chosen.dataId)] = 1;
       if (chosen.el.setAttribute) chosen.el.setAttribute('data-pb-tried', '1');
+      window.__pbLastPageSig = '';
+      window.__pbNextClicks = 0;
       scrollAndClick(chosen.el);
       return JSON.stringify({
         r: 'clicked',
@@ -1125,11 +1216,31 @@
       });
     }
 
-    // Page suivante de taches (FR + EN).
-    var next = find(/^(?:T[âa]ches?|Page)\s+suivante|^Next\s+(?:task|page)|^(?:Suivant|Next)$/i);
+    // Page suivante de taches (FR + EN) — ignorer strictement les boutons desactives ou bloques sur la meme page!
+    var nextRe = /^(?:T[âa]ches?|Page)\s+suivante|^Next\s+(?:task|page)|^(?:Suivant|Next)$/i;
+    var next = null;
+    var allBtnsForNext = els();
+    for (var ni2 = 0; ni2 < allBtnsForNext.length; ni2++) {
+      var nEl = allBtnsForNext[ni2];
+      var nLbl = label(nEl);
+      if (nLbl.length > 36 || !nextRe.test(nLbl)) continue;
+      if (!vis(nEl) || isDisabledBtn(nEl)) continue;
+      next = nEl;
+      break;
+    }
     if (next) {
-      scrollAndClick(next);
-      return JSON.stringify({ r: 'next' });
+      var curPageSig = [location.href, pageTaskSnippets.join('~'), bodyTextNow.slice(0, 120), bodyTextNow.length].join('#');
+      var prevClicks = window.__pbNextClicks || 0;
+      // Stop pagination if clicking Next didn't change the page OR we already hit the safe page cap
+      if ((window.__pbLastPageSig && window.__pbLastPageSig === curPageSig) || prevClicks >= 4) {
+        window.__pbLastPageSig = '';
+        window.__pbNextClicks = 0;
+      } else {
+        window.__pbLastPageSig = curPageSig;
+        window.__pbNextClicks = prevClicks + 1;
+        scrollAndClick(next);
+        return JSON.stringify({ r: 'next', pageClicks: window.__pbNextClicks });
+      }
     }
 
     // Defilement rapide (max 3 sauts, fenetre ou conteneur interne) puis retour immediat en haut pour actualiser s'il n'y a rien (FR + EN).
